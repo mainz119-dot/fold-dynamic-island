@@ -49,7 +49,9 @@ import kotlin.math.roundToInt
 /**
  * 화면 맨 위에 다이나믹 아일랜드를 띄우는 상시 실행 서비스.
  *
- * - WindowManager 의 TYPE_APPLICATION_OVERLAY 창을 상태바/카메라 홀 위까지 올립니다.
+ * - 접근성 서비스(IslandAccessibilityService)가 켜져 있으면 그 WindowManager 의
+ *   TYPE_ACCESSIBILITY_OVERLAY 창으로 상태바 맨 위에서도 터치를 직접 받습니다.
+ *   꺼져 있으면 기존 TYPE_APPLICATION_OVERLAY 창으로 자동 폴백합니다. (두 창이 동시에 뜨지 않음)
  * - 접힘(커버)/펼침(메인) 화면을 screenWidthDp 로 자동 감지해 각각 저장된 보정값을 적용합니다.
  * - 음악·알림·타이머·충전을 하나의 알약에 통합해 보여 줍니다.
  */
@@ -102,6 +104,14 @@ class IslandOverlayService : Service() {
     private lateinit var overlayOwner: OverlayLifecycleOwner
     private var composeView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    /** 지금 composeView 를 붙여 둔 WindowManager (일반 오버레이 또는 접근성 오버레이). */
+    private var hostManager: WindowManager? = null
+
+    /** 접근성 서비스가 켜지고 꺼질 때 창을 다시 붙이도록 알림을 받습니다. */
+    private val accessibilityListener: () -> Unit = {
+        mainHandler.post { rebindOverlay() }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -161,6 +171,7 @@ class IslandOverlayService : Service() {
         super.onCreate()
         IslandPrefs.init(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        IslandAccessibilityService.addConnectionListener(accessibilityListener)
 
         val config = resources.configuration
         val (main, widthDp) = computeScreen(config)
@@ -248,8 +259,10 @@ class IslandOverlayService : Service() {
         runCatching { unregisterComponentCallbacks(this) }
         runCatching { unregisterReceiver(batteryReceiver) }
         mediaMonitor?.stop()
-        composeView?.let { view -> runCatching { windowManager.removeView(view) } }
+        IslandAccessibilityService.removeConnectionListener(accessibilityListener)
+        composeView?.let { view -> runCatching { activeWindowManager.removeView(view) } }
         composeView = null
+        hostManager = null
         if (::overlayOwner.isInitialized) overlayOwner.destroy()
         scope.cancel()
         super.onDestroy()
@@ -259,12 +272,14 @@ class IslandOverlayService : Service() {
 
     private fun showOverlay() {
         if (composeView != null) return
-        if (!Settings.canDrawOverlays(this)) return
+        if (!canShowOverlay()) return
+
+        // 접근성 서비스가 연결되어 있으면 그 WindowManager(TYPE_ACCESSIBILITY_OVERLAY)에 붙입니다.
+        val host = hostWindowManager()
 
         // ComposeView 는 ViewTreeLifecycleOwner 와 ViewTreeSavedStateRegistryOwner 를 모두 요구합니다.
         // 하나라도 없으면 컴포지션을 만드는 순간 IllegalStateException 으로 프로세스가 죽습니다.
         val owner = OverlayLifecycleOwner()
-        overlayOwner = owner
         owner.onCreate()
 
         val view = ComposeView(this)
@@ -282,49 +297,120 @@ class IslandOverlayService : Service() {
         }
 
         val profile = IslandPrefs.profileFor(isMainScreen)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = dpToPx(profile.offsetX)
-            y = dpToPx(profile.offsetY)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-        }
-
         // 창이 붙는 순간 컴포지션이 바로 시작되도록 addView 전에 RESUMED 까지 올려 둡니다.
         owner.resume()
 
-        val added = runCatching { windowManager.addView(view, params) }.isSuccess
-        if (!added) {
+        var params = buildParams(profile, overlayType())
+        var addedHost: WindowManager? = host
+        if (runCatching { host.addView(view, params) }.isFailure) {
+            addedHost = null
+            // 접근성 창이 기기에서 거부되면 '다른 앱 위에 표시' 권한이 있을 때 일반 오버레이로 폴백합니다.
+            val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            if (Settings.canDrawOverlays(this) && (host !== windowManager || params.type != fallbackType)) {
+                params = buildParams(profile, fallbackType)
+                if (runCatching { windowManager.addView(view, params) }.isSuccess) {
+                    addedHost = windowManager
+                }
+            }
+        }
+        val added = addedHost
+        if (added == null) {
             owner.destroy()
             return
         }
 
+        overlayOwner = owner
         composeView = view
         layoutParams = params
+        hostManager = added
     }
 
-    private fun overlayType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun buildParams(
+        profile: ScreenProfile,
+        type: Int,
+    ): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        type,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        x = dpToPx(profile.offsetX)
+        y = dpToPx(profile.offsetY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+    }
+
+    /**
+     * 접근성 서비스가 켜지거나 꺼질 때 창을 다시 붙입니다.
+     * 두 방식은 상호 배타적이라, 한 번에 하나의 창만 유지합니다.
+     */
+    private fun rebindOverlay() {
+        val view = composeView
+        val params = layoutParams
+        if (view == null || params == null) {
+            showOverlay()
+            refreshIsland()
+            return
+        }
+        val desiredType = overlayType()
+        val desiredHost = hostWindowManager()
+        if (hostManager === desiredHost && params.type == desiredType) return
+
+        runCatching { activeWindowManager.removeView(view) }
+        composeView = null
+        layoutParams = null
+        hostManager = null
+        params.type = desiredType
+
+        val added = runCatching { desiredHost.addView(view, params) }.isSuccess
+        if (added) {
+            composeView = view
+            layoutParams = params
+            hostManager = desiredHost
+        } else if (::overlayOwner.isInitialized) {
+            // 옛 방식의 권한까지 모두 빠졌다면 창을 버리고, 권한이 있으면 새로 만듭니다.
+            overlayOwner.destroy()
+            if (canShowOverlay()) showOverlay()
+        }
+        refreshIsland()
+    }
+
+    /** 오버레이를 띄울 수 있는지: 접근성 서비스 또는 '다른 앱 위에 표시' 권한 중 하나면 됩니다. */
+    private fun canShowOverlay(): Boolean =
+        IslandAccessibilityService.isConnected() || Settings.canDrawOverlays(this)
+
+    /** 창을 붙일 WindowManager: 접근성이 연결되어 있으면 접근성 서비스 것을 우선합니다. */
+    private fun hostWindowManager(): WindowManager =
+        IslandAccessibilityService.overlayWindowManager() ?: windowManager
+
+    private val activeWindowManager: WindowManager get() = hostManager ?: windowManager
+
+    private fun overlayType(): Int = when {
+        IslandAccessibilityService.isConnected() ->
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
+        else -> {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+    }
 
     private fun dpToPx(value: Int): Int =
         (value * resources.displayMetrics.density).roundToInt()
@@ -339,7 +425,7 @@ class IslandOverlayService : Service() {
         if (!animated) {
             params.x = targetX
             params.y = targetY
-            runCatching { windowManager.updateViewLayout(view, params) }
+            runCatching { activeWindowManager.updateViewLayout(view, params) }
             return
         }
 
@@ -352,7 +438,7 @@ class IslandOverlayService : Service() {
             val fraction = animation.animatedValue as Float
             params.x = (startX + (targetX - startX) * fraction).roundToInt()
             params.y = (startY + (targetY - startY) * fraction).roundToInt()
-            runCatching { windowManager.updateViewLayout(view, params) }
+            runCatching { activeWindowManager.updateViewLayout(view, params) }
         }
         animator.start()
     }

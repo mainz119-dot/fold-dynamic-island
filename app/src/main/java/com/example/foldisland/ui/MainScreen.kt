@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
@@ -57,6 +59,7 @@ fun MainScreen(
     overlayGranted: Boolean,
     listenerGranted: Boolean,
     notificationsGranted: Boolean,
+    accessibilityGranted: Boolean,
     currentIsMain: Boolean,
     editingMain: Boolean,
     previewUi: IslandUiState,
@@ -65,6 +68,7 @@ fun MainScreen(
     onPreviewAction: (IslandAction) -> Unit,
     onRequestOverlay: () -> Unit,
     onOpenListenerSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onRequestNotifications: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onShowChargingChange: (Boolean) -> Unit,
@@ -140,6 +144,16 @@ fun MainScreen(
                 onClick = onOpenListenerSettings,
             )
             PermissionRow(
+                title = "접근성 오버레이 (상태바 터치용)",
+                description = if (accessibilityGranted)
+                    "허용됨 · 상태바 맨 위에서도 터치가 바로 됩니다"
+                else
+                    "허용하면 상태바 맨 위 자리에서도 알약이 직접 터치를 받습니다 (선택)",
+                granted = accessibilityGranted,
+                actionLabel = "설정",
+                onClick = onOpenAccessibilitySettings,
+            )
+            PermissionRow(
                 title = "알림 표시",
                 description = if (notificationsGranted) "허용됨 · 실행 알림이 보입니다" else "실행 알림 표시에 필요합니다",
                 granted = notificationsGranted,
@@ -210,6 +224,12 @@ fun MainScreen(
                 color = TextMuted,
                 fontSize = 11.sp,
             )
+            Text(
+                text = "컴팩트 알약은 220dp로 넓혀서 가운데 30dp(카메라 홀 자리)를 비우고 왼쪽·오른쪽에만 " +
+                    "글자를 배치합니다. X가 0dp일 때 카메라 홀이 알약 가운데와 겹칩니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
             SliderRow(
                 label = "가로 위치 (X)",
                 value = profile.offsetX.toFloat(),
@@ -272,9 +292,11 @@ fun MainScreen(
         }
 
         Text(
-            text = "설치 후 순서: ① 다른 앱 위에 표시 허용 → ② 알림 접근 허용 → ③ 아일랜드 표시 ON\n" +
+            text = "설치 후 순서: ① 다른 앱 위에 표시 허용 → ② 알림 접근 허용 → ③ (선택) 접근성 오버레이 허용 → ④ 아일랜드 표시 ON\n" +
                 "폴드를 접거나 펴면 screenWidthDp 로 화면을 감지해 커버/메인 보정값이 자동으로 적용됩니다.\n" +
-                "음악·알림은 알림 접근 권한을 허용해야 실제 내용이 표시됩니다.",
+                "음악·알림은 알림 접근 권한을 허용해야 실제 내용이 표시됩니다.\n" +
+                "APK로 직접 설치한 앱은 접근성 항목이 '제한된 설정'으로 막혀 있을 수 있습니다. " +
+                "접근성 설정 → 앱 목록에서 이 앱의 ⋮ → '제한된 설정 허용'을 누른 뒤 켜면 됩니다.",
             color = Color.White.copy(alpha = 0.45f),
             fontSize = 11.sp,
             lineHeight = 17.sp,
@@ -333,11 +355,25 @@ private fun PreviewPanel(
                             .padding(top = 4.dp)
                             .offset(x = travel * fraction),
                     )
+                    // 실제 카메라 홀 자리(가운데 검은 원)를 알약 위에 그려,
+                    // 글자가 홀에 가리는지 미리보기에서 바로 확인할 수 있게 합니다.
+                    val previewScale = previewUi.scale.coerceIn(0.7f, 1.35f)
+                    val holeDiameter = 26.dp * previewScale
+                    val holeCenterFromTop = 4.dp + 18.dp * previewScale
+                    Box(
+                        Modifier
+                            .padding(top = holeCenterFromTop - holeDiameter / 2)
+                            .size(holeDiameter)
+                            .clip(CircleShape)
+                            .background(Color(0xFF05070C))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                    )
                 }
             }
         }
         Text(
-            text = if (previewUi.expanded) "아일랜드를 다시 누르면 원래 크기로 줄어듭니다" else "검은 알약을 눌러 확장해 보세요",
+            text = if (previewUi.expanded) "아일랜드를 다시 누르면 원래 크기로 줄어듭니다"
+            else "검은 알약을 눌러 확장해 보세요 · 가운데 검은 원은 카메라 홀 자리입니다",
             color = Color.White.copy(alpha = 0.55f),
             fontSize = 11.sp,
             modifier = Modifier

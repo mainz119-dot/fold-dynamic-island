@@ -46,6 +46,21 @@
                 android:value="Dynamic Island floating overlay" />
         </service>
 
+        <!-- 접근성 서비스: 상태바 맨 위(카메라 홀 자리)에서도 터치를 직접 받는
+             TYPE_ACCESSIBILITY_OVERLAY 창을 띄우기 위해 사용합니다. -->
+        <service
+            android:name=".IslandAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <service
             android:name=".IslandNotificationListener"
             android:exported="true"

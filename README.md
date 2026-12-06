@@ -10,8 +10,10 @@
   왼쪽에 현재 시각(예: `18:04`), 오른쪽에 배터리 %(충전 중이면 초록 ⚡).
   필요할 때만 진동/무음·Wi-Fi 꺼짐·비행기 모드 미니 아이콘이 붙습니다.
   (끄면 예전처럼 96×30dp 점 알약)
-- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(156×36dp)
-  (v1.0.3부터 214dp → 156dp 로 줄여 삼성 Now Bar·상태바 시계와의 겹침을 줄였습니다)
+- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(**220×36dp**).
+  가운데 **카메라 홀 자리(30dp)를 비워 두고** 왼쪽·오른쪽 절반에만 글자를 배치해
+  어떤 글자도 카메라에 잘리지 않습니다.
+  (v1.0.3에서 214→156dp 로 줄였던 폭을 v1.0.5에서 220dp로 넓히며 가운데를 비웠습니다)
 - **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp × 188dp, 기본 상태는 204dp), 다시 누르거나
   `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
 
@@ -20,6 +22,7 @@
 | 기능 | 구현 위치 |
 | --- | --- |
 | 오버레이 서비스 (`TYPE_APPLICATION_OVERLAY`, Foreground Service) | `IslandOverlayService.kt` |
+| 접근성 오버레이 (`TYPE_ACCESSIBILITY_OVERLAY`) — 상태바 맨 위에서도 터치를 직접 받고, 꺼져 있으면 위 방식으로 자동 폴백 (창은 항상 하나) | `IslandAccessibilityService.kt`, `res/xml/accessibility_service_config.xml`, `IslandOverlayService.rebindOverlay()` |
 | 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) | `IslandOverlayService.showOverlay()` |
 | 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
 | 화면별 X/Y/배율 독립 저장 (`SharedPreferences`) | `IslandPrefs.kt` |
@@ -37,6 +40,9 @@
 1. APK 설치 → 앱 실행
 2. **다른 앱 위에 표시** 권한 허용 (`설정 → 앱 → 특별한 접근 → 다른 앱 위에 표시`)
 3. **알림 접근** 권한 허용 (음악·알림 표시에 필요)
+   - 추가 선택: **접근성 오버레이** (`설정 → 접근성 → 설치된 앱 → 폴드 다이나믹 아일랜드 (상태바 터치)`)
+     를 켜면 상태바 맨 위(카메라 홀 자리)에서도 알약 터치가 바로 됩니다. 접근성의 '다른 앱 위에 표시'만
+     있어도 아일랜드는 뜨고, 화면 내용은 읽지 않습니다.
 4. **아일랜드 표시** 스위치를 켭니다.
 
 권한을 주기 전에도 상단 **미리보기** 카드에서 알약을 눌러 확장/축소를 해 볼 수 있고,
@@ -75,6 +81,27 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
 
+## v1.0.5 변경
+
+### 1) 접근성 오버레이 (`TYPE_ACCESSIBILITY_OVERLAY`)
+- 새 서비스 `IslandAccessibilityService` (`res/xml/accessibility_service_config.xml`): 화면 내용은 읽지 않고
+  (`canRetrieveWindowContent="false"`) **상태바 위에 창을 붙일 수 있는 WindowManager**만 제공합니다.
+- 접근성 서비스가 켜져 있으면 `IslandOverlayService` 가 그 WindowManager 의
+  **`TYPE_ACCESSIBILITY_OVERLAY`** 창으로 알약을 띄우므로, 상태바 맨 위(카메라 홀 자리)에서도 터치가
+  SystemUI 에 먹히지 않고 알약에 바로 전달됩니다.
+- 꺼져 있으면 기존 `TYPE_APPLICATION_OVERLAY` 로 자동 폴백하며, 두 창이 동시에 뜨지 않습니다
+  (`hostManager` 하나만 유지하고 켜짐/꺼짐 때 `rebindOverlay()` 로 옮깁니다).
+  접근성 창이 기기에서 거부되면 '다른 앱 위에 표시' 권한이 있을 때 일반 오버레이로 한 번 더 시도합니다.
+- 앱 **권한 설정** 카드에 **`접근성 오버레이 (상태바 터치용)`** 항목 + `설정` 버튼(`ACTION_ACCESSIBILITY_SETTINGS`) 추가.
+- 알약을 띄우는 조건이 '다른 앱 위에 표시' **또는** 접근성 오버레이 중 하나로 완화되었습니다.
+
+### 2) 카메라 홀 회피 컴팩트 레이아웃
+- 컴팩트 알약 폭 **156dp → 220dp**, 가운데 **30dp 는 카메라 홀 자리로 비워 둡니다**.
+- 왼쪽 절반(음악: 앨범아트+이퀄라이저 / 알림: 앱 아이콘+앱명 / 타이머: 아이콘+남은시간 / 충전: ⚡+충전 중),
+  오른쪽 절반(음악: 곡 제목 / 알림: 보낸 사람·제목 / 타이머: `타이머` / 충전: 배터리 %)에만 글자를 배치합니다.
+- 기본(시계·배터리) 상태는 기존처럼 왼쪽 시각 / 가운데 여백 / 오른쪽 배터리 % 로 카메라 홀을 피합니다.
+- 앱 **미리보기에 실제 카메라 홀(검은 원)을 그대로 표시**해, 글자가 가리는지 화면에서 바로 확인할 수 있습니다.
+
 ## v1.0.4 변경
 
 - **기본(Idle) 상태에 시계·배터리 알약**: 굿락 QuickStar 에서 상태바 아이콘(시계·배터리·Wi-Fi·
@@ -104,6 +131,10 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 ## 참고 / 제약
 
 - 오버레이는 잠금 화면 위에는 표시되지 않습니다(Android 정책).
+- **접근성 오버레이**는 선택 사항입니다. 켜지 않아도 '다른 앱 위에 표시'만으로 동작하며,
+  이때는 상태바 바로 아래 띠에서는 SystemUI 가 터치를 먼저 받을 수 있습니다.
+- APK 로 직접 설치한 앱은 Android 13+ 에서 접근성 항목이 **'제한된 설정'** 으로 막혀 있을 수 있습니다.
+  `설정 → 접근성 → 설치된 앱 → 이 앱 → ⋮ → 제한된 설정 허용` 을 먼저 처리해야 켤 수 있습니다.
 - 소리 모드·알람·비행기 모드는 Android 공식 API 로 읽습니다. 기기에 따라 `nextAlarmClock` 이
   노출되지 않으면 시스템 문자열(`NEXT_ALARM_FORMATTED`)로 보완하고, 둘 다 없으면 `없음` 으로 표시됩니다.
 - 음악·알림은 **알림 접근 권한**을 허용해야 실제 내용이 뜹니다. 권한이 없으면

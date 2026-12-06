@@ -70,7 +70,6 @@ private val MutedText = Color(0xFF8B95AB)
 private val Accent = Color(0xFF38BDF8)
 private val Green = Color(0xFF34D399)
 private val Amber = Color(0xFFFBBF24)
-private val Yellow = Color(0xFFFDE047)
 
 /**
  * 시안 그대로의 다이나믹 아일랜드.
@@ -89,7 +88,7 @@ fun IslandView(
     val idleStatus = idle && ui.data.status != null
     val idleWidth = if (idleStatus) 160.dp * scale else 96.dp * scale
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
-    val compactWidth = 156.dp * scale
+    val compactWidth = 220.dp * scale
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
@@ -172,65 +171,130 @@ fun IslandView(
 }
 
 // ------------------------------------------------------------------ Compact
+//
+// 커버 화면 가운데의 카메라 홀(약 30dp)을 가운데 여백으로 비워 두고
+// 왼쪽 절반과 오른쪽 절반에만 내용을 배치합니다. 글자가 홀에 가려지지 않습니다.
+private val CompactCameraGap = 30.dp
+private val CompactSidePadding = 11.dp
 
 @Composable
 private fun CompactContent(data: IslandData, scale: Float) {
     Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 11.dp * scale),
+        modifier = Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LeadingArt(data, size = 21.dp * scale)
-        Spacer(Modifier.width(7.dp * scale))
-        Text(
-            text = compactTitle(data),
+        // 왼쪽 절반: 종류 아이콘 + 짧은 상태
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(start = CompactSidePadding * scale, end = 2.dp * scale),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            CompactLeading(data, scale)
+        }
+        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다.
+        Spacer(Modifier.width(CompactCameraGap * scale))
+        // 오른쪽 절반: 곡 제목·알림 제목·상태
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(start = 2.dp * scale, end = CompactSidePadding * scale),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            CompactRight(data, scale)
+        }
+    }
+}
+
+/** 알약 왼쪽 절반(카메라 홀 왼쪽). */
+@Composable
+private fun CompactLeading(data: IslandData, scale: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        when (data.mode) {
+            IslandMode.MUSIC -> {
+                LeadingArt(data, size = 20.dp * scale)
+                Spacer(Modifier.width(6.dp * scale))
+                Equalizer(playing = data.isPlaying, color = Green, height = 10.dp * scale)
+            }
+            IslandMode.NOTIFICATION -> {
+                LeadingArt(data, size = 18.dp * scale)
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = data.appLabel.ifEmpty { "알림" },
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IslandMode.TIMER -> {
+                LeadingArt(data, size = 18.dp * scale)
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = formatSeconds(data.timerRemainingSec),
+                    color = Amber,
+                    fontSize = (12f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+            IslandMode.CHARGING -> {
+                LeadingArt(data, size = 18.dp * scale)
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = if (data.charging) "충전 중" else "배터리",
+                    color = Green,
+                    fontSize = (11f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            IslandMode.IDLE -> Unit
+        }
+    }
+}
+
+/** 알약 오른쪽 절반(카메라 홀 오른쪽) — 글자가 한 번도 홀에 잘리지 않습니다. */
+@Composable
+private fun CompactRight(data: IslandData, scale: Float) {
+    when (data.mode) {
+        IslandMode.MUSIC -> Text(
+            text = data.title.substringBefore(" (").ifEmpty { "재생 중" },
             color = Color.White,
             fontSize = (11.5f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(6.dp * scale))
-        CompactTrailing(data, scale)
-    }
-}
-
-@Composable
-private fun CompactTrailing(data: IslandData, scale: Float) {
-    when (data.mode) {
-        IslandMode.MUSIC -> Equalizer(playing = data.isPlaying, color = Green, height = 12.dp * scale)
         IslandMode.NOTIFICATION -> Text(
-            text = "새 메시지",
-            color = Yellow,
-            fontSize = (11f * scale).sp,
+            text = data.title.ifEmpty { "새 알림" },
+            color = Color.White,
+            fontSize = (11.5f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         IslandMode.TIMER -> Text(
-            text = if (data.batteryPercent >= 0) "${data.batteryPercent}%" else "",
-            color = Green,
-            fontSize = (11f * scale).sp,
+            text = "타이머",
+            color = MutedText,
+            fontSize = (10.5f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
-        else -> Text(
+        IslandMode.CHARGING -> Text(
             text = if (data.batteryPercent >= 0) "${data.batteryPercent}%" else "",
             color = Green,
-            fontSize = (11f * scale).sp,
+            fontSize = (12f * scale).sp,
             fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
             maxLines = 1,
         )
+        IslandMode.IDLE -> Unit
     }
-}
-
-private fun compactTitle(data: IslandData): String = when (data.mode) {
-    IslandMode.MUSIC -> data.title.substringBefore(" (")
-    IslandMode.NOTIFICATION -> data.appLabel.ifEmpty { data.title }
-    IslandMode.TIMER -> formatSeconds(data.timerRemainingSec)
-    IslandMode.CHARGING -> if (data.charging) "충전 중" else "배터리"
-    IslandMode.IDLE -> ""
 }
 
 // ----------------------------------------------------------------- Expanded

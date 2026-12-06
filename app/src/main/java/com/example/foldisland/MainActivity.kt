@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
                             refreshKey++
-                            if (pendingEnable && Settings.canDrawOverlays(context)) {
+                            if (pendingEnable && canShowIsland(context)) {
                                 pendingEnable = false
                                 IslandPrefs.setEnabled(true)
                                 IslandOverlayService.start(context)
@@ -62,6 +62,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val overlayGranted = remember(refreshKey) { Settings.canDrawOverlays(context) }
+                val accessibilityGranted = remember(refreshKey) {
+                    IslandAccessibilityService.isEnabled(context)
+                }
                 val listenerGranted = remember(refreshKey) {
                     NotificationManagerCompat.getEnabledListenerPackages(context)
                         .contains(context.packageName)
@@ -136,6 +139,7 @@ class MainActivity : ComponentActivity() {
                     overlayGranted = overlayGranted,
                     listenerGranted = listenerGranted,
                     notificationsGranted = notificationsGranted,
+                    accessibilityGranted = accessibilityGranted,
                     currentIsMain = currentIsMain,
                     editingMain = editingMain,
                     previewUi = previewUi,
@@ -150,9 +154,10 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestOverlay = { openOverlaySettings(context) },
                     onOpenListenerSettings = { openListenerSettings(context) },
+                    onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
                     onRequestNotifications = { requestNotificationPermissionIfNeeded() },
                     onToggleEnabled = { value ->
-                        if (value && !Settings.canDrawOverlays(context)) {
+                        if (value && !canShowIsland(context)) {
                             pendingEnable = true
                             openOverlaySettings(context)
                         } else {
@@ -202,9 +207,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (IslandPrefs.settings.enabled && Settings.canDrawOverlays(this)) {
+        if (IslandPrefs.settings.enabled && canShowIsland(this)) {
             IslandOverlayService.start(this)
         }
+    }
+
+    /** 접근성 오버레이 또는 '다른 앱 위에 표시' 권한 중 하나만 있어도 아일랜드를 띄울 수 있습니다. */
+    private fun canShowIsland(context: Context): Boolean =
+        Settings.canDrawOverlays(context) || IslandAccessibilityService.isEnabled(context)
+
+    private fun openAccessibilitySettings(context: Context) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     }
 
     private fun openOverlaySettings(context: Context) {

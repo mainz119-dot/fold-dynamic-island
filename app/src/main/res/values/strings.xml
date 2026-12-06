@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">폴드 다이나믹 아일랜드</string>
     <string name="notification_listener_label">폴드 다이나믹 아일랜드 (음악·알림)</string>
+    <string name="accessibility_service_label">폴드 다이나믹 아일랜드 (상태바 터치)</string>
+    <string name="accessibility_service_description">상태바 맨 위 자리에서도 아일랜드 알약 터치가 바로 되도록 화면 위에 창을 띄웁니다. 화면 내용은 읽지 않습니다.</string>
     <string name="service_running">다이나믹 아일랜드가 실행 중입니다</string>
     <string name="service_running_body">탭하면 설정 화면이 열립니다</string>
     <string name="channel_name">아일랜드 오버레이</string>
