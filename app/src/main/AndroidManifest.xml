@@ -37,11 +37,7 @@
         <service
             android:name=".IslandOverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android:PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the Dynamic Island style overlay pinned above other apps until the user turns it off." />
-        </service>
+            android:foregroundServiceType="specialUse" />
 
         <service
             android:name=".IslandNotificationListener"
