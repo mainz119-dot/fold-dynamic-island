@@ -30,6 +30,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.IslandView
 import kotlinx.coroutines.CoroutineScope
@@ -249,9 +253,15 @@ class IslandOverlayService : Service() {
         if (composeView != null) return
         if (!Settings.canDrawOverlays(this)) return
 
-        overlayOwner = OverlayLifecycleOwner()
+        // ComposeView 는 ViewTreeLifecycleOwner 와 ViewTreeSavedStateRegistryOwner 를 모두 요구합니다.
+        // 하나라도 없으면 컴포지션을 만드는 순간 IllegalStateException 으로 프로세스가 죽습니다.
+        val owner = OverlayLifecycleOwner()
+        overlayOwner = owner
+        owner.onCreate()
+
         val view = ComposeView(this)
-        view.setViewTreeLifecycleOwner(overlayOwner)
+        view.setViewTreeLifecycleOwner(owner)
+        view.setViewTreeSavedStateRegistryOwner(owner)
         view.setContent {
             val ui by uiState.collectAsState()
             FoldIslandTheme {
@@ -287,12 +297,17 @@ class IslandOverlayService : Service() {
             }
         }
 
+        // 창이 붙는 순간 컴포지션이 바로 시작되도록 addView 전에 RESUMED 까지 올려 둡니다.
+        owner.resume()
+
         val added = runCatching { windowManager.addView(view, params) }.isSuccess
-        if (!added) return
+        if (!added) {
+            owner.destroy()
+            return
+        }
 
         composeView = view
         layoutParams = params
-        overlayOwner.resume()
     }
 
     private fun overlayType(): Int =
@@ -616,18 +631,49 @@ class IslandOverlayService : Service() {
     }
 }
 
-/** 오버레이 ComposeView 에 붙여 주는 최소 LifecycleOwner. */
-class OverlayLifecycleOwner : LifecycleOwner {
+/**
+ * 오버레이 ComposeView 에 붙여 주는 최소 LifecycleOwner.
+ *
+ * Compose 의 AbstractComposeView 는 ViewTreeLifecycleOwner 와 ViewTreeSavedStateRegistryOwner 를
+ * 둘 다 요구하므로, 이 클래스가 두 인터페이스를 함께 구현해 두 트리에 같은 인스턴스를 넣습니다.
+ * SavedStateRegistry 는 ON_CREATE 전에 attach/restore 를 마쳐야 합니다.
+ */
+class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
+    private val savedStateController = SavedStateRegistryController.create(this)
+    private var created = false
+    private var destroyed = false
+
     override val lifecycle: Lifecycle get() = registry
 
-    fun resume() {
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateController.savedStateRegistry
+
+    /** SavedStateRegistry attach/restore 후 ON_CREATE 까지 진행합니다. (한 번만 수행) */
+    fun onCreate() {
+        if (created || destroyed) return
+        created = true
+        savedStateController.performAttach()
+        savedStateController.performRestore(null)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+    }
+
+    fun resume() {
+        onCreate()
+        if (destroyed) return
+        if (registry.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
 
     fun destroy() {
-        registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        if (destroyed) return
+        destroyed = true
+        if (!created) return
+        runCatching {
+            if (registry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+            }
+        }
     }
 }

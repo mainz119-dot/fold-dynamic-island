@@ -37,7 +37,12 @@
         <service
             android:name=".IslandOverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <!-- Android 14+ 는 specialUse 타입에 subtype 선언을 요구합니다. 없으면 시작 시 예외로 종료됩니다. -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Dynamic Island floating overlay" />
+        </service>
 
         <service
             android:name=".IslandNotificationListener"
