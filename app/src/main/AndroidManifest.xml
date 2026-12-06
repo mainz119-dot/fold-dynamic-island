@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 기본 상태 알약에서 Wi-Fi 연결 여부를 읽기 위한 일반 권한(사용자 팝업 없음) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 알림을 보낸 앱의 이름/아이콘을 읽기 위해 필요합니다. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"

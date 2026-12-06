@@ -68,6 +68,7 @@ fun MainScreen(
     onRequestNotifications: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onShowChargingChange: (Boolean) -> Unit,
+    onShowStatusChange: (Boolean) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
@@ -158,6 +159,17 @@ fun MainScreen(
                     )
                 }
                 Switch(checked = settings.enabled, onCheckedChange = onToggleEnabled)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("기본 상태에 시계·배터리 표시", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "음악·알림이 없을 때 시계·배터리와 Wi-Fi·소리·알람·비행기 모드를 보여 줍니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(checked = settings.showStatusBarInIdle, onCheckedChange = onShowStatusChange)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -297,8 +309,13 @@ private fun PreviewPanel(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("16:25", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                    Text("5G   86%", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                    // 실제 QuickStar 로 상태바 아이콘을 끄면 시계·배터리는 아일랜드가 대신 보여 줍니다.
+                    Text(previewUi.data.status?.clock ?: "16:25", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                    Text(
+                        text = "5G   " + (previewUi.data.status?.batteryPercent?.takeIf { it >= 0 }?.let { "$it%" } ?: "86%"),
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                    )
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     IslandView(

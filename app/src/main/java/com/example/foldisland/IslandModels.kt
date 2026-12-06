@@ -24,6 +24,8 @@ data class IslandData(
     val icon: Bitmap? = null,
     /** 음악일 때 재생 중인 앱 패키지(예: com.spotify.music). '앱 열기'에 사용합니다. */
     val mediaPackageName: String = "",
+    /** Idle 알약에 표시할 기기 상태(시계·배터리·Wi-Fi·소리·알람·비행기 모드). null 이면 기존 점 알약입니다. */
+    val status: SystemStatus? = null,
 )
 
 /** 확장 화면에서 누르는 동작들. */

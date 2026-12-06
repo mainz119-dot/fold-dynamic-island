@@ -120,6 +120,7 @@ class IslandOverlayService : Service() {
     private var screenWidthDp = 360
     private var media: MediaSnapshot? = null
     private var mediaMonitor: MediaMonitor? = null
+    private val statusMonitor by lazy { SystemStatusMonitor(this) }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -527,6 +528,8 @@ class IslandOverlayService : Service() {
         val battery = if (batteryPercent >= 0) batteryPercent else 0
         val mediaData = media?.toIslandData()
         val notificationData = IslandBridge.notification.value?.let { IslandBridge.toIslandData(it) }
+        // 기본(Idle) 알약에 시계·배터리·Wi-Fi·소리·알람·비행기 모드를 넣을 때만 기기 상태를 읽습니다.
+        val status = if (settings.showStatusBarInIdle) statusMonitor.snapshot() else null
 
         val data: IslandData = when {
             simulatedScene != null -> when (simulatedScene) {
@@ -544,9 +547,16 @@ class IslandOverlayService : Service() {
             notificationActive() && notificationData != null -> notificationData
             mediaData != null && mediaData.isPlaying -> mediaData
             timerEndAt > 0L -> IslandSimulation.timer(remaining, total, batteryPercent)
-            charging && settings.showCharging -> IslandSimulation.charging(battery, true)
+            // 시계·배터리 알약을 쓰는 동안에는 알약을 충전 화면이 차지하지 않고,
+            // 시계 옆에 초록 ⚡ 와 배터리 % 로 충전 상태를 함께 보여 줍니다.
+            charging && settings.showCharging && status == null -> IslandSimulation.charging(battery, true)
             expanded && mediaData != null -> mediaData
-            else -> IslandData()
+            else -> IslandData(
+                mode = IslandMode.IDLE,
+                batteryPercent = batteryPercent,
+                charging = charging,
+                status = status,
+            )
         }
         uiState.update { it.copy(data = data) }
     }

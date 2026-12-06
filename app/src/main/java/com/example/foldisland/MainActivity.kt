@@ -79,10 +79,20 @@ class MainActivity : ComponentActivity() {
                 val currentIsMain = resources.configuration.screenWidthDp >= 600
 
                 var editingMain by remember { mutableStateOf(currentIsMain) }
-                var scene by remember { mutableStateOf<String?>(IslandSimulation.MUSIC) }
+                var scene by remember { mutableStateOf<String?>(null) }
                 var previewExpanded by remember { mutableStateOf(false) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }
                 var previewMusicPlaying by remember { mutableStateOf(true) }
+
+                // 미리보기 기본 상태에도 실제 기기 시계·배터리·Wi-Fi·소리·알람 상태를 보여 줍니다.
+                val statusMonitor = remember { SystemStatusMonitor(context) }
+                var previewStatus by remember { mutableStateOf(statusMonitor.snapshot(force = true)) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(1_000L)
+                        previewStatus = statusMonitor.snapshot()
+                    }
+                }
 
                 LaunchedEffect(scene) {
                     if (scene == IslandSimulation.TIMER) {
@@ -100,7 +110,16 @@ class MainActivity : ComponentActivity() {
                     IslandSimulation.NOTIFY -> IslandSimulation.notification()
                     IslandSimulation.TIMER -> IslandSimulation.timer(previewTimerRemaining, 169)
                     IslandSimulation.CHARGE -> IslandSimulation.charging(86)
-                    else -> IslandData()
+                    else -> if (settings.showStatusBarInIdle) {
+                        IslandData(
+                            mode = IslandMode.IDLE,
+                            batteryPercent = previewStatus.batteryPercent,
+                            charging = previewStatus.charging,
+                            status = previewStatus,
+                        )
+                    } else {
+                        IslandData()
+                    }
                 }
                 val previewUi = IslandUiState(
                     data = previewData,
@@ -147,6 +166,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onShowChargingChange = { IslandPrefs.setShowCharging(it) },
+                    onShowStatusChange = { IslandPrefs.setShowStatusBarInIdle(it) },
                     onEditProfile = {
                         editingMain = it
                         previewExpanded = false

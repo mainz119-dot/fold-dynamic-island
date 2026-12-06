@@ -16,6 +16,8 @@ data class ScreenProfile(
 data class IslandSettings(
     val enabled: Boolean = false,
     val showCharging: Boolean = true,
+    /** 음악·알림·타이머가 없을 때 시계·배터리·상태 아이콘 알약을 보여 줍니다. */
+    val showStatusBarInIdle: Boolean = true,
     val cover: ScreenProfile = ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
     val main: ScreenProfile = ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f),
 )
@@ -29,6 +31,7 @@ object IslandPrefs {
     private const val FILE = "fold_island_prefs"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_SHOW_CHARGING = "show_charging"
+    private const val KEY_SHOW_STATUS_IN_IDLE = "show_status_in_idle"
 
     private var prefs: SharedPreferences? = null
     private val _flow = MutableStateFlow(IslandSettings())
@@ -52,6 +55,10 @@ object IslandPrefs {
 
     fun setShowCharging(show: Boolean) {
         commit { it.putBoolean(KEY_SHOW_CHARGING, show) }
+    }
+
+    fun setShowStatusBarInIdle(show: Boolean) {
+        commit { it.putBoolean(KEY_SHOW_STATUS_IN_IDLE, show) }
     }
 
     fun updateProfile(isMainScreen: Boolean, profile: ScreenProfile) {
@@ -79,6 +86,7 @@ object IslandPrefs {
     private fun read(p: SharedPreferences): IslandSettings = IslandSettings(
         enabled = p.getBoolean(KEY_ENABLED, false),
         showCharging = p.getBoolean(KEY_SHOW_CHARGING, true),
+        showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
         cover = ScreenProfile(
             offsetX = p.getInt("cover_x", 0),
             offsetY = p.getInt("cover_y", 4),

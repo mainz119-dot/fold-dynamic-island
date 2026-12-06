@@ -12,6 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,9 +39,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +60,8 @@ import com.example.foldisland.IslandAction
 import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
+import com.example.foldisland.SoundMode
+import com.example.foldisland.SystemStatus
 
 // 배경은 완전 불투명 리얼 블랙입니다. 뒤에 있는 상태바 시·아이콘·삼성 Now Bar 가
 // 비쳐 보이지 않도록 alpha 를 주지 않습니다.
@@ -74,15 +84,17 @@ fun IslandView(
     onAction: (IslandAction) -> Unit = {},
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
-    val idleWidth = 96.dp * scale
-    val idleHeight = 30.dp * scale
+    val idle = ui.data.mode == IslandMode.IDLE
+    // 시계·배터리 상태 알약(기본 ON). 음악·알림·타이머·충전이 없을 때만 쓰입니다.
+    val idleStatus = idle && ui.data.status != null
+    val idleWidth = if (idleStatus) 160.dp * scale else 96.dp * scale
+    val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
     val compactWidth = 156.dp * scale
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
-    val expandedHeight = 188.dp * scale
+    val expandedHeight = if (idleStatus) 204.dp * scale else 188.dp * scale
 
-    val idle = ui.data.mode == IslandMode.IDLE
     val targetWidth = when {
         ui.expanded -> expandedWidth
         idle -> idleWidth
@@ -95,7 +107,7 @@ fun IslandView(
     }
     val targetRadius = when {
         ui.expanded -> 26.dp * scale
-        idle -> 15.dp * scale
+        idle -> if (idleStatus) 16.dp * scale else 15.dp * scale
         else -> 18.dp * scale
     }
 
@@ -126,7 +138,10 @@ fun IslandView(
             exit = fadeOut(tween(90)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (idle) {
+            if (idleStatus) {
+                val status = ui.data.status
+                if (status != null) IdleStatusCompact(status, scale)
+            } else if (idle) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier
@@ -146,7 +161,12 @@ fun IslandView(
             exit = fadeOut(tween(80)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            ExpandedContent(ui.data, scale, onAction)
+            val status = ui.data.status
+            if (idleStatus && status != null) {
+                IdleStatusExpanded(status, scale, onAction)
+            } else {
+                ExpandedContent(ui.data, scale, onAction)
+            }
         }
     }
 }
@@ -324,6 +344,388 @@ private fun expandedSubtitle(data: IslandData): String = when (data.mode) {
     IslandMode.IDLE -> "음악·알림·타이머·충전이 여기에 모입니다"
     IslandMode.TIMER -> data.subtitle.ifEmpty { "타이머가 끝나면 알려 드립니다" }
     else -> data.subtitle
+}
+
+// -------------------------------------------------- Idle 상태(시계·배터리)
+
+/**
+ * 기본 대기 알약
+ * 왼쪽 = 현재 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
+ * 가운데 = 카메라 홀 여유 공간 · 오른쪽 = 배터리 % (충전 중이면 초록 ⚡)
+ */
+@Composable
+private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp * scale),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = status.clock,
+            color = Color.White,
+            fontSize = (13f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
+        if (status.needsSoundIcon) {
+            Spacer(Modifier.width(4.dp * scale))
+            StatusGlyph(
+                glyph = if (status.soundMode == SoundMode.VIBRATE) MiniGlyph.VIBRATE else MiniGlyph.SILENT,
+                size = 11.dp * scale,
+                color = if (status.soundMode == SoundMode.VIBRATE) Amber else Color.White.copy(alpha = 0.78f),
+            )
+        }
+        if (status.needsConnectionIcon) {
+            Spacer(Modifier.width(4.dp * scale))
+            StatusGlyph(
+                glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
+                size = 11.dp * scale,
+                color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (status.charging) {
+            StatusGlyph(glyph = MiniGlyph.BOLT, size = 10.dp * scale, color = Green)
+            Spacer(Modifier.width(2.dp * scale))
+        }
+        Text(
+            text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
+            color = if (status.charging) Green else Color.White.copy(alpha = 0.92f),
+            fontSize = (12f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 기본 대기 알약을 눌러 펼쳤을 때: 시각·날짜·배터리와
+ * Wi-Fi / 소리 / 알람 / 비행기 모드 상태를 배지로 한눈에 보여 줍니다.
+ */
+@Composable
+private fun IdleStatusExpanded(
+    status: SystemStatus,
+    scale: Float,
+    onAction: (IslandAction) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp * scale, vertical = 15.dp * scale),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = status.clock,
+                    color = Color.White,
+                    fontSize = (30f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+                Text(
+                    text = status.dateText,
+                    color = MutedText,
+                    fontSize = (11.5f * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (status.charging) {
+                        StatusGlyph(glyph = MiniGlyph.BOLT, size = 14.dp * scale, color = Green)
+                        Spacer(Modifier.width(3.dp * scale))
+                    }
+                    Text(
+                        text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
+                        color = if (status.charging) Green else Color.White,
+                        fontSize = (20f * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = if (status.charging) "충전 중" else "배터리",
+                    color = MutedText,
+                    fontSize = (10f * scale).sp,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+            StatusChip(
+                modifier = Modifier.weight(1f),
+                glyph = if (status.wifiConnected) MiniGlyph.WIFI else MiniGlyph.WIFI_OFF,
+                label = "Wi-Fi",
+                value = if (status.wifiConnected) "연결됨" else "꺼짐",
+                valueColor = if (status.wifiConnected) Green else MutedText,
+                scale = scale,
+            )
+            StatusChip(
+                modifier = Modifier.weight(1f),
+                glyph = when (status.soundMode) {
+                    SoundMode.SILENT -> MiniGlyph.SILENT
+                    SoundMode.VIBRATE -> MiniGlyph.VIBRATE
+                    SoundMode.RING -> MiniGlyph.SPEAKER
+                },
+                label = "소리",
+                value = when (status.soundMode) {
+                    SoundMode.SILENT -> "무음"
+                    SoundMode.VIBRATE -> "진동"
+                    SoundMode.RING -> "벨"
+                },
+                valueColor = when (status.soundMode) {
+                    SoundMode.SILENT -> Color(0xFFF87171)
+                    SoundMode.VIBRATE -> Amber
+                    SoundMode.RING -> Green
+                },
+                scale = scale,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+            StatusChip(
+                modifier = Modifier.weight(1f),
+                glyph = MiniGlyph.ALARM,
+                label = "알람",
+                value = status.nextAlarmText.ifEmpty { "없음" },
+                valueColor = if (status.alarmSet) Accent else MutedText,
+                scale = scale,
+            )
+            StatusChip(
+                modifier = Modifier.weight(1f),
+                glyph = MiniGlyph.AIRPLANE,
+                label = "비행기 모드",
+                value = if (status.airplaneMode) "켜짐" else "꺼짐",
+                valueColor = if (status.airplaneMode) Amber else MutedText,
+                scale = scale,
+            )
+        }
+
+        Row {
+            PillButton("접기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.MINIMIZE) }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(
+    modifier: Modifier = Modifier,
+    glyph: MiniGlyph,
+    label: String,
+    value: String,
+    valueColor: Color,
+    scale: Float = 1f,
+) {
+    Row(
+        modifier = modifier
+            .height(30.dp * scale)
+            .clip(RoundedCornerShape(10.dp * scale))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(horizontal = 9.dp * scale),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusGlyph(glyph = glyph, size = 11.dp * scale, color = Color.White.copy(alpha = 0.72f))
+        Spacer(Modifier.width(5.dp * scale))
+        Text(
+            text = label,
+            color = MutedText,
+            fontSize = (10f * scale).sp,
+            maxLines = 1,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = (11f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// --------------------------------------------------------------- 미니 아이콘
+
+/** 기본 알약에 쓰는 작은 선 아이콘. 이모지 대신 직접 그려 색·굵기를 통일합니다. */
+private enum class MiniGlyph { SPEAKER, SILENT, VIBRATE, WIFI, WIFI_OFF, ALARM, AIRPLANE, BOLT }
+
+@Composable
+private fun StatusGlyph(glyph: MiniGlyph, size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val strokeWidth = minOf(w, h) * 0.12f
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (glyph) {
+            MiniGlyph.SPEAKER -> {
+                val path = Path().apply {
+                    moveTo(w * 0.12f, h * 0.40f)
+                    lineTo(w * 0.28f, h * 0.40f)
+                    lineTo(w * 0.50f, h * 0.20f)
+                    lineTo(w * 0.50f, h * 0.80f)
+                    lineTo(w * 0.28f, h * 0.60f)
+                    lineTo(w * 0.12f, h * 0.60f)
+                    close()
+                }
+                drawPath(path, color)
+                listOf(0.17f, 0.32f).forEach { factor ->
+                    val radius = w * factor
+                    drawArc(
+                        color = color,
+                        startAngle = -52f,
+                        sweepAngle = 104f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.5f - radius, h * 0.5f - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    )
+                }
+            }
+            MiniGlyph.SILENT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.06f, h * 0.42f)
+                    lineTo(w * 0.18f, h * 0.42f)
+                    lineTo(w * 0.36f, h * 0.24f)
+                    lineTo(w * 0.36f, h * 0.76f)
+                    lineTo(w * 0.18f, h * 0.58f)
+                    lineTo(w * 0.06f, h * 0.58f)
+                    close()
+                }
+                drawPath(path, color)
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.56f, h * 0.26f),
+                    end = Offset(w * 0.92f, h * 0.74f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.92f, h * 0.26f),
+                    end = Offset(w * 0.56f, h * 0.74f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+            }
+            MiniGlyph.VIBRATE -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.38f, h * 0.12f),
+                    size = Size(w * 0.24f, h * 0.76f),
+                    cornerRadius = CornerRadius(w * 0.07f, w * 0.07f),
+                    style = stroke,
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.22f, h * 0.34f),
+                    end = Offset(w * 0.22f, h * 0.66f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.78f, h * 0.34f),
+                    end = Offset(w * 0.78f, h * 0.66f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+            }
+            MiniGlyph.WIFI, MiniGlyph.WIFI_OFF -> {
+                val wifiColor = if (glyph == MiniGlyph.WIFI_OFF) color.copy(alpha = 0.5f) else color
+                val center = Offset(w * 0.5f, h * 0.84f)
+                listOf(0.20f, 0.38f, 0.56f).forEach { radiusFactor ->
+                    val radius = minOf(w, h) * radiusFactor
+                    drawArc(
+                        color = wifiColor,
+                        startAngle = 215f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - radius, center.y - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = stroke,
+                    )
+                }
+                drawCircle(color = wifiColor, radius = minOf(w, h) * 0.08f, center = center)
+                if (glyph == MiniGlyph.WIFI_OFF) {
+                    drawLine(
+                        color = color,
+                        start = Offset(w * 0.12f, h * 0.16f),
+                        end = Offset(w * 0.88f, h * 0.84f),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            MiniGlyph.ALARM -> {
+                drawCircle(
+                    color = color,
+                    radius = minOf(w, h) * 0.34f,
+                    center = Offset(w * 0.5f, h * 0.54f),
+                    style = stroke,
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.5f, h * 0.54f),
+                    end = Offset(w * 0.5f, h * 0.34f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = color,
+                    start = Offset(w * 0.5f, h * 0.54f),
+                    end = Offset(w * 0.64f, h * 0.60f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+            }
+            MiniGlyph.AIRPLANE -> {
+                // 위를 향한 비행기 실루엣(기수·주날개·꼬리날개).
+                val path = Path().apply {
+                    moveTo(w * 0.50f, h * 0.03f)
+                    lineTo(w * 0.58f, h * 0.30f)
+                    lineTo(w * 0.96f, h * 0.52f)
+                    lineTo(w * 0.96f, h * 0.62f)
+                    lineTo(w * 0.58f, h * 0.56f)
+                    lineTo(w * 0.56f, h * 0.78f)
+                    lineTo(w * 0.74f, h * 0.90f)
+                    lineTo(w * 0.74f, h * 0.96f)
+                    lineTo(w * 0.50f, h * 0.89f)
+                    lineTo(w * 0.26f, h * 0.96f)
+                    lineTo(w * 0.26f, h * 0.90f)
+                    lineTo(w * 0.44f, h * 0.78f)
+                    lineTo(w * 0.42f, h * 0.56f)
+                    lineTo(w * 0.04f, h * 0.62f)
+                    lineTo(w * 0.04f, h * 0.52f)
+                    lineTo(w * 0.42f, h * 0.30f)
+                    close()
+                }
+                drawPath(path, color)
+            }
+            MiniGlyph.BOLT -> {
+                val path = Path().apply {
+                    moveTo(w * 0.60f, h * 0.04f)
+                    lineTo(w * 0.24f, h * 0.56f)
+                    lineTo(w * 0.46f, h * 0.56f)
+                    lineTo(w * 0.38f, h * 0.96f)
+                    lineTo(w * 0.78f, h * 0.42f)
+                    lineTo(w * 0.52f, h * 0.42f)
+                    close()
+                }
+                drawPath(path, color)
+            }
+        }
+    }
 }
 
 @Composable
