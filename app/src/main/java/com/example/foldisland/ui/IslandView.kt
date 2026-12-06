@@ -104,8 +104,10 @@ fun IslandView(
     val idleStatus = idle && status != null
     val compactStatus = !idle && status != null
     val weather = status?.takeIf { it.hasWeather }
-    // 날씨(🌧️7°)까지 넣으면 글자가 넘치므로, 날씨가 있을 때만 알약을 176dp 로 조금 넓힙니다.
-    val idleWidth = if (idleStatus) (if (weather != null) 176.dp else 160.dp) * scale else 96.dp * scale
+    // Idle 도 Compact 와 같은 [좌 weight(1f)] — [카메라 홀 30dp] — [우 weight(1f)] 구조라
+    // 폭을 고정해 홀이 정확히 가운데 오게 합니다.
+    // 날씨: 좌 75 + 홀 30 + 우 75 + 패딩 24 = 204dp, 날씨 없음: 좌 59 + 홀 30 + 우 59 + 패딩 24 = 172dp.
+    val idleWidth = if (idleStatus) (if (weather != null) 204.dp else 172.dp) * scale else 96.dp * scale
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
     // 컴팩트(음악·알림·타이머·충전·내비·블루투스): 시계·배터리를 양쪽 끝에 고정하고 가운데 30dp(카메라 홀)를 비웁니다.
     // 화면 폭보다 넓어지지 않도록 minOf 로 잘라 커버/메인 모두에서 잘리지 않습니다.
@@ -850,9 +852,11 @@ private fun WeatherBadge(status: SystemStatus, scale: Float, compact: Boolean) {
 // -------------------------------------------------- Idle 상태(시계·배터리·날씨)
 
 /**
- * 기본 대기 알약
- * 왼쪽 = 현재 시각 + 날씨 아이콘·기온 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
- * 가운데 = 카메라 홀 여유 공간 · 오른쪽 = 배터리 % (충전 중이면 초록 ⚡)
+ * 기본 대기 알약 — `CompactStatusContent` 와 **완전히 같은 골격**입니다.
+ *
+ * `[시각 · 소리/비행기/Wi-Fi] — (카메라 홀 30dp) — [날씨 · 배터리 %]`
+ * 좌우 `weight(1f)` 와 정중앙 `Spacer(CompactCameraGap)` 로, 음악·문자·앱 알림·내비·타이머
+ * 어느 Compact 상태로 넘어가도 카메라 홀(정중앙 30dp) 위치가 100% 일치합니다.
  */
 @Composable
 private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
@@ -862,53 +866,57 @@ private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
             .padding(horizontal = 12.dp * scale),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = status.clock,
-            color = Color.White,
-            fontSize = (13f * scale).sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-        )
-        if (status.hasWeather) {
-            Spacer(Modifier.width(4.dp * scale))
-            Text(
-                text = status.weatherText,
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = (12f * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
+        // 왼쪽: 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드) — 좌측 정렬
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ClockCluster(status, scale, fontSize = 13f)
+            if (status.needsSoundIcon) {
+                Spacer(Modifier.width(4.dp * scale))
+                StatusGlyph(
+                    glyph = if (status.soundMode == SoundMode.VIBRATE) MiniGlyph.VIBRATE else MiniGlyph.SILENT,
+                    size = 11.dp * scale,
+                    color = if (status.soundMode == SoundMode.VIBRATE) Amber else Color.White.copy(alpha = 0.78f),
+                )
+            }
+            if (status.needsConnectionIcon) {
+                Spacer(Modifier.width(4.dp * scale))
+                StatusGlyph(
+                    glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
+                    size = 11.dp * scale,
+                    color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
+                )
+            }
         }
-        if (status.needsSoundIcon) {
-            Spacer(Modifier.width(4.dp * scale))
-            StatusGlyph(
-                glyph = if (status.soundMode == SoundMode.VIBRATE) MiniGlyph.VIBRATE else MiniGlyph.SILENT,
-                size = 11.dp * scale,
-                color = if (status.soundMode == SoundMode.VIBRATE) Amber else Color.White.copy(alpha = 0.78f),
-            )
+        // 카메라 홀 자리 — Compact 와 같은 30dp 를 비웁니다.
+        Spacer(Modifier.width(CompactCameraGap * scale))
+        // 오른쪽: 날씨 + 배터리 % (충전 중이면 초록 ⚡) — 우측 정렬
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (status.hasWeather) {
+                // 영하 두 자릿수(-12°)+100% 처럼 길어져도 홀 쪽으로 넘치지 않도록
+                // 남는 폭 안에서만 그리고, 넘치면 말줄임으로 줄입니다.
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Text(
+                        text = status.weatherText,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = (12f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(5.dp * scale))
+            }
+            BatteryCluster(status, scale, fontSize = 12f)
         }
-        if (status.needsConnectionIcon) {
-            Spacer(Modifier.width(4.dp * scale))
-            StatusGlyph(
-                glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
-                size = 11.dp * scale,
-                color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        if (status.charging) {
-            StatusGlyph(glyph = MiniGlyph.BOLT, size = 10.dp * scale, color = Green)
-            Spacer(Modifier.width(2.dp * scale))
-        }
-        Text(
-            text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
-            color = if (status.charging) Green else Color.White.copy(alpha = 0.92f),
-            fontSize = (12f * scale).sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-        )
     }
 }
 
