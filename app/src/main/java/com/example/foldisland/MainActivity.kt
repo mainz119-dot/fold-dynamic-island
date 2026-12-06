@@ -45,9 +45,17 @@ class MainActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
 
                 var refreshKey by remember { mutableStateOf(0) }
+                var pendingEnable by remember { mutableStateOf(false) }
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) refreshKey++
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            refreshKey++
+                            if (pendingEnable && Settings.canDrawOverlays(context)) {
+                                pendingEnable = false
+                                IslandPrefs.setEnabled(true)
+                                IslandOverlayService.start(context)
+                            }
+                        }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -71,7 +79,7 @@ class MainActivity : ComponentActivity() {
                 val currentIsMain = resources.configuration.screenWidthDp >= 600
 
                 var editingMain by remember { mutableStateOf(currentIsMain) }
-                var scene by remember { mutableStateOf<String?>(null) }
+                var scene by remember { mutableStateOf<String?>(IslandSimulation.MUSIC) }
                 var previewExpanded by remember { mutableStateOf(false) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }
                 var previewMusicPlaying by remember { mutableStateOf(true) }
@@ -126,6 +134,7 @@ class MainActivity : ComponentActivity() {
                     onRequestNotifications = { requestNotificationPermissionIfNeeded() },
                     onToggleEnabled = { value ->
                         if (value && !Settings.canDrawOverlays(context)) {
+                            pendingEnable = true
                             openOverlaySettings(context)
                         } else {
                             IslandPrefs.setEnabled(value)
