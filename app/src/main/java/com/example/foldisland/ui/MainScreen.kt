@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -31,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foldisland.IslandAction
@@ -185,22 +185,22 @@ fun MainScreen(
             }
             Text(
                 text = if (editingMain)
-                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp"
+                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp (X는 ±360dp까지 이동)"
                 else
-                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp",
+                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp (X는 ±360dp까지 이동)",
                 color = TextMuted,
                 fontSize = 11.sp,
             )
             SliderRow(
                 label = "가로 위치 (X)",
                 value = profile.offsetX.toFloat(),
-                range = -120f..120f,
+                range = -360f..360f,
                 valueText = "${profile.offsetX} dp",
             ) { value -> onProfileChange(editingMain, profile.copy(offsetX = value.roundToInt())) }
             SliderRow(
                 label = "세로 위치 (Y)",
                 value = profile.offsetY.toFloat(),
-                range = -30f..150f,
+                range = -60f..200f,
                 valueText = "${profile.offsetY} dp",
             ) { value -> onProfileChange(editingMain, profile.copy(offsetY = value.roundToInt())) }
             SliderRow(
@@ -282,25 +282,34 @@ private fun PreviewPanel(
             .background(Brush.linearGradient(listOf(Color(0xFF171E2E), Color(0xFF0D121D))))
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
     ) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("16:25", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                Text("5G   86%", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-            }
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                IslandView(
-                    ui = previewUi,
-                    onToggleExpanded = onTogglePreview,
-                    onAction = onPreviewAction,
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // 실제 화면 폭 대비 고른 X 의 비율만큼만 미리보기 폭 안에서 움직입니다.
+            // (±360dp 까지 확장된 범위가 미리보기에서도 끝까지 반영됩니다.)
+            val screenHalfDp = (previewUi.screenWidthDp.coerceAtLeast(320) / 2).toFloat()
+            val pillHalfDp = if (previewUi.expanded) 152.dp else 56.dp
+            val travel = (maxWidth / 2 - pillHalfDp).coerceAtLeast(0.dp)
+            val fraction = (offsetX / screenHalfDp).coerceIn(-1f, 1f)
+
+            Column(Modifier.fillMaxSize()) {
+                Row(
                     modifier = Modifier
-                        .padding(top = 4.dp)
-                        .offset(x = previewOffset(offsetX, previewUi.expanded)),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("16:25", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                    Text("5G   86%", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    IslandView(
+                        ui = previewUi,
+                        onToggleExpanded = onTogglePreview,
+                        onAction = onPreviewAction,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .offset(x = travel * fraction),
+                    )
+                }
             }
         }
         Text(
@@ -312,11 +321,6 @@ private fun PreviewPanel(
                 .padding(bottom = 12.dp),
         )
     }
-}
-
-private fun previewOffset(offsetX: Int, expanded: Boolean): Dp {
-    val effective = if (expanded) offsetX * 0.15f else offsetX.toFloat()
-    return (effective * 0.55f).coerceIn(-96f, 96f).dp
 }
 
 // ------------------------------------------------------------------- 부품

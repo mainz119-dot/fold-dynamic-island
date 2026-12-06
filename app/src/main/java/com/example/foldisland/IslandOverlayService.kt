@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.collectAsState
@@ -66,6 +67,12 @@ class IslandOverlayService : Service() {
 
         private const val CHANNEL_ID = "island_overlay"
         private const val NOTIFICATION_ID = 9101
+
+        /** 확장 상태에서 가로 오프셋을 반영하는 비율(가운데 기준으로 자연스럽게 펼쳐지도록). */
+        private const val EXPANDED_X_FACTOR = 0.15f
+
+        /** 확장 시 알약 최대 폭(dp). 창 폭을 아직 재지 못했을 때의 화면 밖 넘침 방지 기준입니다. */
+        private const val EXPANDED_MAX_WIDTH_DP = 376f
 
         fun start(context: Context) = send(context, ACTION_START, null)
 
@@ -325,7 +332,7 @@ class IslandOverlayService : Service() {
         val view = composeView ?: return
         val params = layoutParams ?: return
         val profile = IslandPrefs.profileFor(isMainScreen)
-        val targetX = dpToPx((profile.offsetX * if (expanded) 0.15f else 1f).roundToInt())
+        val targetX = targetXFor(view, profile.offsetX)
         val targetY = dpToPx(profile.offsetY)
 
         if (!animated) {
@@ -347,6 +354,27 @@ class IslandOverlayService : Service() {
             runCatching { windowManager.updateViewLayout(view, params) }
         }
         animator.start()
+    }
+
+    /**
+     * 사용자가 고른 X(dp)를 창 위치(px)로 환산합니다.
+     *
+     * - Idle/Compact: 지정한 X 를 그대로 반영합니다. (메인 화면 오른쪽 카메라 홀처럼 화면 끝 가까운 곳까지 이동)
+     * - Expanded: 알약이 넓어지므로 가운데 기준으로 펼쳐지도록 15%만 반영하고,
+     *   화면 밖으로 넘치지 않도록 창 폭 기준으로만 안전하게 제한합니다.
+     */
+    private fun targetXFor(view: View, offsetXDp: Int): Int {
+        if (!expanded) return dpToPx(offsetXDp)
+        val wanted = dpToPx((offsetXDp * EXPANDED_X_FACTOR).roundToInt())
+        val screenWidthPx = resources.displayMetrics.widthPixels
+        if (screenWidthPx <= 0) return wanted
+        val viewWidthPx = if (view.width > 0) {
+            view.width
+        } else {
+            dpToPx((EXPANDED_MAX_WIDTH_DP * IslandPrefs.profileFor(isMainScreen).scale).roundToInt())
+        }
+        val limit = ((screenWidthPx - viewWidthPx) / 2).coerceAtLeast(0)
+        return wanted.coerceIn(-limit, limit)
     }
 
     // --------------------------------------------------------------- 상태
