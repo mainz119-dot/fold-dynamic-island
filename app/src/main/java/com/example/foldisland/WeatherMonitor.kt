@@ -27,6 +27,8 @@ data class WeatherReading(
     /** '동탄' 처럼 어디 날씨인지. 마지막 위치를 못 읽으면 기본 좌표 이름입니다. */
     val locationLabel: String = WeatherMonitor.DEFAULT_LABEL,
     val fetchedAt: Long = 0L,
+    /** 위치 권한이 없어 기본 좌표로 조회했는지. 위치 권한을 나중에 허용하면 다시 받습니다. */
+    val usedDefaultLocation: Boolean = true,
 ) {
     val glyph: String get() = weatherGlyph(code)
     val text: String get() = "${temperatureC}°"
@@ -96,6 +98,9 @@ class WeatherMonitor(context: Context) {
     var lastError: String? = null
         private set
 
+    @Volatile
+    private var lastAttemptAt = 0L
+
     /** 마지막으로 성공한 날씨. 아직 없으면 null. */
     fun snapshot(): WeatherReading? = reading
 
@@ -116,14 +121,22 @@ class WeatherMonitor(context: Context) {
         scope.cancel()
     }
 
-    /** 캐시가 오래됐을 때 즉시 한 번 다시 받아 옵니다(권한 허용 직후 등). */
+    /** 캐시가 오래됐거나, 방금 위치 권한을 허용했거나, 아직 값이 없을 때만 다시 받아 옵니다. */
     fun refreshIfStale() {
+        val now = System.currentTimeMillis()
+        // 네트워크가 막혔을 때 매 tick 재시도하지 않도록 2분 간격을 둡니다.
+        if (now - lastAttemptAt < 2 * 60 * 1000L) return
         val current = reading
-        if (current != null && current.isFresh) return
+        val granted = hasLocationPermission()
+        val needs = current == null ||
+            !current.isFresh ||
+            (current.usedDefaultLocation && granted)
+        if (!needs) return
         scope.launch { runCatching { refresh() } }
     }
 
     private suspend fun refresh() {
+        lastAttemptAt = System.currentTimeMillis()
         val place = locate()
         val url = URL(
             "$API?latitude=${place.latitude}&longitude=${place.longitude}" +
@@ -151,6 +164,7 @@ class WeatherMonitor(context: Context) {
                 code = code,
                 locationLabel = place.label,
                 fetchedAt = System.currentTimeMillis(),
+                usedDefaultLocation = place.usedDefault,
             )
             lastError = null
         } catch (e: Exception) {
@@ -160,16 +174,24 @@ class WeatherMonitor(context: Context) {
         }
     }
 
-    private data class Place(val latitude: Double, val longitude: Double, val label: String)
+    private data class Place(
+        val latitude: Double,
+        val longitude: Double,
+        val label: String,
+        val usedDefault: Boolean,
+    )
+
+    private fun hasLocationPermission(): Boolean = ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
 
     /** 권한이 있고 마지막 위치를 읽을 수 있으면 그 좌표, 아니면 동탄 기본 좌표. */
     @Suppress("MissingPermission")
     private fun locate(): Place {
-        val granted = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL)
+        if (!hasLocationPermission()) {
+            return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL, usedDefault = true)
+        }
 
         val location = runCatching {
             val manager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -186,12 +208,14 @@ class WeatherMonitor(context: Context) {
                 .maxByOrNull { it.time }
         }.getOrNull()
 
-        if (location == null) return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL)
+        if (location == null) {
+            return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL, usedDefault = true)
+        }
         // 마지막 위치가 너무 오래됐으면(하루 이상) 동네가 다를 수 있어 기본 좌표를 씁니다.
         val ageMs = System.currentTimeMillis() - location.time
         if (ageMs > 24 * 60 * 60 * 1000L) {
-            return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL)
+            return Place(DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_LABEL, usedDefault = true)
         }
-        return Place(location.latitude, location.longitude, "")
+        return Place(location.latitude, location.longitude, "", usedDefault = false)
     }
 }

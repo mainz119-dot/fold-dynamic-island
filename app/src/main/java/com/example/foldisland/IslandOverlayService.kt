@@ -181,6 +181,8 @@ class IslandOverlayService : Service() {
             tick++
             // 블루투스 권한을 나중에 허용해도 다음 tick 에서 리시버가 붙도록 합니다(멱등).
             if (tick % 10 == 0) bluetoothMonitor?.start()
+            // 위치 권한을 나중에 허용하면 곧 현재 동네 날씨로 바뀝니다(30분 캐시 유지).
+            if (tick % 20 == 0) runCatching { weatherMonitor.refreshIfStale() }
             mainHandler.postDelayed(this, 500L)
         }
     }
