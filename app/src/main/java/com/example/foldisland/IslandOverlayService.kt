@@ -260,7 +260,7 @@ class IslandOverlayService : Service() {
         runCatching { unregisterReceiver(batteryReceiver) }
         mediaMonitor?.stop()
         IslandAccessibilityService.removeConnectionListener(accessibilityListener)
-        composeView?.let { view -> runCatching { activeWindowManager.removeView(view) } }
+        composeView?.let { view -> runCatching { if (view.parent != null) activeWindowManager.removeView(view) } }
         composeView = null
         hostManager = null
         if (::overlayOwner.isInitialized) overlayOwner.destroy()
@@ -372,7 +372,7 @@ class IslandOverlayService : Service() {
         val desiredHost = hostWindowManager()
         if (hostManager === desiredHost && params.type == desiredType) return
 
-        runCatching { activeWindowManager.removeView(view) }
+        runCatching { if (view.parent != null) activeWindowManager.removeView(view) }
         composeView = null
         layoutParams = null
         hostManager = null
