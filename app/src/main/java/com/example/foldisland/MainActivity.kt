@@ -1,0 +1,204 @@
+package com.example.foldisland
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.foldisland.ui.FoldIslandTheme
+import com.example.foldisland.ui.MainScreen
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        IslandPrefs.init(this)
+        requestNotificationPermissionIfNeeded()
+
+        setContent {
+            FoldIslandTheme {
+                val settings by IslandPrefs.flow.collectAsState()
+                val context = LocalContext.current
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                var refreshKey by remember { mutableStateOf(0) }
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) refreshKey++
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                val overlayGranted = remember(refreshKey) { Settings.canDrawOverlays(context) }
+                val listenerGranted = remember(refreshKey) {
+                    NotificationManagerCompat.getEnabledListenerPackages(context)
+                        .contains(context.packageName)
+                }
+                val notificationsGranted = remember(refreshKey) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    } else {
+                        true
+                    }
+                }
+                val currentIsMain = resources.configuration.screenWidthDp >= 600
+
+                var editingMain by remember { mutableStateOf(currentIsMain) }
+                var scene by remember { mutableStateOf<String?>(null) }
+                var previewExpanded by remember { mutableStateOf(false) }
+                var previewTimerRemaining by remember { mutableStateOf(142) }
+                var previewMusicPlaying by remember { mutableStateOf(true) }
+
+                LaunchedEffect(scene) {
+                    if (scene == IslandSimulation.TIMER) {
+                        if (previewTimerRemaining <= 0) previewTimerRemaining = 142
+                        while (previewTimerRemaining > 0) {
+                            delay(1000L)
+                            previewTimerRemaining -= 1
+                        }
+                    }
+                }
+
+                val profile = if (editingMain) settings.main else settings.cover
+                val previewData: IslandData = when (scene) {
+                    IslandSimulation.MUSIC -> IslandSimulation.music(playing = previewMusicPlaying)
+                    IslandSimulation.NOTIFY -> IslandSimulation.notification()
+                    IslandSimulation.TIMER -> IslandSimulation.timer(previewTimerRemaining, 169)
+                    IslandSimulation.CHARGE -> IslandSimulation.charging(86)
+                    else -> IslandData()
+                }
+                val previewUi = IslandUiState(
+                    data = previewData,
+                    expanded = previewExpanded,
+                    isMainScreen = editingMain,
+                    screenWidthDp = 300,
+                    offsetX = profile.offsetX,
+                    offsetY = profile.offsetY,
+                    scale = profile.scale,
+                )
+
+                MainScreen(
+                    settings = settings,
+                    overlayGranted = overlayGranted,
+                    listenerGranted = listenerGranted,
+                    notificationsGranted = notificationsGranted,
+                    currentIsMain = currentIsMain,
+                    editingMain = editingMain,
+                    previewUi = previewUi,
+                    activeScene = scene,
+                    onTogglePreview = { previewExpanded = !previewExpanded },
+                    onPreviewAction = { action ->
+                        when (action) {
+                            IslandAction.MEDIA_PLAY_PAUSE -> previewMusicPlaying = !previewMusicPlaying
+                            IslandAction.MINIMIZE, IslandAction.CLOSE -> previewExpanded = false
+                            else -> Unit
+                        }
+                    },
+                    onRequestOverlay = { openOverlaySettings(context) },
+                    onOpenListenerSettings = { openListenerSettings(context) },
+                    onRequestNotifications = { requestNotificationPermissionIfNeeded() },
+                    onToggleEnabled = { value ->
+                        if (value && !Settings.canDrawOverlays(context)) {
+                            openOverlaySettings(context)
+                        } else {
+                            IslandPrefs.setEnabled(value)
+                            if (value) {
+                                IslandOverlayService.start(context)
+                            } else {
+                                IslandOverlayService.stop(context)
+                            }
+                            refreshKey++
+                        }
+                    },
+                    onShowChargingChange = { IslandPrefs.setShowCharging(it) },
+                    onEditProfile = {
+                        editingMain = it
+                        previewExpanded = false
+                    },
+                    onProfileChange = { isMain, updated -> IslandPrefs.updateProfile(isMain, updated) },
+                    onResetProfile = { IslandPrefs.resetProfile(it) },
+                    onSimulate = { newScene ->
+                        scene = newScene
+                        previewExpanded = false
+                        if (newScene != null) previewTimerRemaining = 142
+                        if (settings.enabled) {
+                            if (newScene == null) {
+                                IslandOverlayService.clearSimulation(context)
+                            } else {
+                                IslandOverlayService.simulate(context, newScene)
+                            }
+                        }
+                    },
+                    onTimerStart = { minutes ->
+                        scene = IslandSimulation.TIMER
+                        previewTimerRemaining = minutes * 60
+                        previewExpanded = false
+                        if (settings.enabled) IslandOverlayService.startTimer(context, minutes)
+                    },
+                    onTimerStop = {
+                        scene = null
+                        if (settings.enabled) IslandOverlayService.stopTimer(context)
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (IslandPrefs.settings.enabled && Settings.canDrawOverlays(this)) {
+            IslandOverlayService.start(this)
+        }
+    }
+
+    private fun openOverlaySettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}"),
+        )
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun openListenerSettings(context: Context) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+    }
+}

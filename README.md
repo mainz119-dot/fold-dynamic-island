@@ -1,0 +1,75 @@
+# 🏝️ 폴드 다이나믹 아일랜드 (Fold Dynamic Island)
+
+갤럭시 Z 폴드(커버 화면 / 메인 화면)에 맞춘 **안드로이드 다이나믹 아일랜드 오버레이** 앱입니다.
+안드로이드 스튜디오 프로젝트(Kotlin + Jetpack Compose) 전체 소스이며, GitHub Actions 에서
+디버그 APK 를 자동으로 빌드합니다.
+
+## 미리보기 (시안 그대로)
+
+- **Idle**: 화면 맨 위 최소 검은 알약(96×30dp)
+- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(214×36dp)
+- **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp × 188dp), 다시 누르거나
+  `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
+
+## 핵심 기능
+
+| 기능 | 구현 위치 |
+| --- | --- |
+| 오버레이 서비스 (`TYPE_APPLICATION_OVERLAY`, Foreground Service) | `IslandOverlayService.kt` |
+| 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) | `IslandOverlayService.showOverlay()` |
+| 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
+| 화면별 X/Y/배율 독립 저장 (`SharedPreferences`) | `IslandPrefs.kt` |
+| 음악 컨트롤 (`NotificationListenerService` + `MediaSessionManager`) | `MediaMonitor.kt`, `IslandNotificationListener.kt` |
+| 알림 팝업 (카톡·문자·일반 앱) | `IslandNotificationListener.kt` → `IslandBridge` |
+| 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
+| 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
+| 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
+| 알약 UI/애니메이션 | `ui/IslandView.kt` |
+
+## 사용 방법
+
+1. APK 설치 → 앱 실행
+2. **다른 앱 위에 표시** 권한 허용 (`설정 → 앱 → 특별한 접근 → 다른 앱 위에 표시`)
+3. **알림 접근** 권한 허용 (음악·알림 표시에 필요)
+4. **아일랜드 표시** 스위치를 켭니다.
+
+권한을 주기 전에도 상단 **미리보기** 카드에서 알약을 눌러 확장/축소를 해 볼 수 있고,
+`상태 테스트` 카드의 **음악 / 카톡 알림 / 타이머 / 충전** 버튼으로 각 상태를 바로 확인할 수 있습니다.
+
+## 폴드 커버/메인 화면 보정
+
+- 앱이 `Configuration.smallestScreenWidthDp >= 600`(짧은 변 기준)이면 **메인 화면(펼침)**,
+  아니면 **커버 화면(접힘)** 으로 판단합니다. 회전해도 판정이 흔들리지 않도록 짧은 변으로
+  판단하고, `ComponentCallbacks` + 0.5초 주기 DisplayMetrics 로 접힘/펼침을 따라갑니다.
+- `화면별 위치 보정` 카드에서 **커버 / 메인** 탭을 골라 각각 `X`, `Y`, `크기`를 따로 저장합니다.
+  - 기본값: 커버 `X 0dp`, 메인 `X +74dp` (오른쪽 카메라 홀 기준), Y `4dp`, 배율 `1.00×`
+  - 슬라이더를 움직이면 오버레이 위치가 **즉시** 반영됩니다.
+- 확장할 때는 가로 오프셋이 15%로 줄어들어 화면 가운데 기준으로 자연스럽게 펼쳐집니다.
+
+## 직접 빌드하기
+
+```bash
+# JDK 17 + Android SDK 35 필요
+./gradlew assembleDebug
+# 결과: app/build/outputs/apk/debug/app-debug.apk
+```
+
+Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
+
+## GitHub Actions 자동 빌드
+
+`.github/workflows/build-apk.yml` 이 `main` 브랜치 push 마다
+`assembleDebug` 를 실행하고 `app-debug-apk` 아티팩트로 APK 를 올립니다.
+
+저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
+`ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
+`.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## 참고 / 제약
+
+- 오버레이는 잠금 화면 위에는 표시되지 않습니다(Android 정책).
+- 음악·알림은 **알림 접근 권한**을 허용해야 실제 내용이 뜹니다. 권한이 없으면
+  시뮬레이션(테스트 버튼)만 동작합니다.
+- 앱을 강제 종료하면 포그라운드 서비스도 함께 종료됩니다. 재부팅 후에는 앱을 한 번 열면
+  (아일랜드 ON 상태라면) 서비스가 다시 시작됩니다.
+- 이 프로젝트의 APK 는 디버그 서명입니다. 스토어 배포용이 아니라 개인 설치용입니다.

@@ -1,0 +1,101 @@
+package com.example.foldisland
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** 한 화면(커버 또는 메인)에 대한 위치/크기 보정값. X·Y는 dp, scale은 배율입니다. */
+data class ScreenProfile(
+    val offsetX: Int = 0,
+    val offsetY: Int = 4,
+    val scale: Float = 1f,
+)
+
+data class IslandSettings(
+    val enabled: Boolean = false,
+    val showCharging: Boolean = true,
+    val cover: ScreenProfile = ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
+    val main: ScreenProfile = ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f),
+)
+
+/**
+ * 커버 화면과 메인 화면의 보정값을 각각 독립 저장합니다.
+ * 값이 바뀌면 StateFlow로 알려 오버레이가 즉시 위치를 다시 잡습니다.
+ */
+object IslandPrefs {
+
+    private const val FILE = "fold_island_prefs"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_SHOW_CHARGING = "show_charging"
+
+    private var prefs: SharedPreferences? = null
+    private val _flow = MutableStateFlow(IslandSettings())
+    val flow: StateFlow<IslandSettings> = _flow.asStateFlow()
+
+    val settings: IslandSettings get() = _flow.value
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        prefs = p
+        _flow.value = read(p)
+    }
+
+    fun profileFor(isMainScreen: Boolean): ScreenProfile =
+        if (isMainScreen) settings.main else settings.cover
+
+    fun setEnabled(enabled: Boolean) {
+        commit { it.putBoolean(KEY_ENABLED, enabled) }
+    }
+
+    fun setShowCharging(show: Boolean) {
+        commit { it.putBoolean(KEY_SHOW_CHARGING, show) }
+    }
+
+    fun updateProfile(isMainScreen: Boolean, profile: ScreenProfile) {
+        commit {
+            if (isMainScreen) {
+                it.putInt("main_x", profile.offsetX)
+                it.putInt("main_y", profile.offsetY)
+                it.putFloat("main_scale", profile.scale)
+            } else {
+                it.putInt("cover_x", profile.offsetX)
+                it.putInt("cover_y", profile.offsetY)
+                it.putFloat("cover_scale", profile.scale)
+            }
+        }
+    }
+
+    fun resetProfile(isMainScreen: Boolean) {
+        updateProfile(
+            isMainScreen,
+            if (isMainScreen) ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f)
+            else ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
+        )
+    }
+
+    private fun read(p: SharedPreferences): IslandSettings = IslandSettings(
+        enabled = p.getBoolean(KEY_ENABLED, false),
+        showCharging = p.getBoolean(KEY_SHOW_CHARGING, true),
+        cover = ScreenProfile(
+            offsetX = p.getInt("cover_x", 0),
+            offsetY = p.getInt("cover_y", 4),
+            scale = p.getFloat("cover_scale", 1f),
+        ),
+        main = ScreenProfile(
+            offsetX = p.getInt("main_x", 74),
+            offsetY = p.getInt("main_y", 4),
+            scale = p.getFloat("main_scale", 1f),
+        ),
+    )
+
+    private fun commit(block: (SharedPreferences.Editor) -> Unit) {
+        val p = prefs ?: return
+        val editor = p.edit()
+        block(editor)
+        editor.apply()
+        _flow.value = read(p)
+    }
+}

@@ -1,0 +1,481 @@
+package com.example.foldisland.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.foldisland.IslandAction
+import com.example.foldisland.IslandSimulation
+import com.example.foldisland.IslandSettings
+import com.example.foldisland.IslandUiState
+import com.example.foldisland.ScreenProfile
+import kotlin.math.roundToInt
+
+private val Bg = Color(0xFF0C0F17)
+private val PanelBg = Color(0xFF151A26)
+private val PanelBg2 = Color(0xFF1D2434)
+private val Line = Color.White.copy(alpha = 0.08f)
+private val TextMain = Color(0xFFF3F6FC)
+private val TextMuted = Color(0xFF8B95AB)
+private val Accent = Color(0xFF38BDF8)
+private val Green = Color(0xFF34D399)
+private val Amber = Color(0xFFFBBF24)
+
+@Composable
+fun MainScreen(
+    settings: IslandSettings,
+    overlayGranted: Boolean,
+    listenerGranted: Boolean,
+    notificationsGranted: Boolean,
+    currentIsMain: Boolean,
+    editingMain: Boolean,
+    previewUi: IslandUiState,
+    activeScene: String?,
+    onTogglePreview: () -> Unit,
+    onPreviewAction: (IslandAction) -> Unit,
+    onRequestOverlay: () -> Unit,
+    onOpenListenerSettings: () -> Unit,
+    onRequestNotifications: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onShowChargingChange: (Boolean) -> Unit,
+    onEditProfile: (Boolean) -> Unit,
+    onProfileChange: (Boolean, ScreenProfile) -> Unit,
+    onResetProfile: (Boolean) -> Unit,
+    onSimulate: (String?) -> Unit,
+    onTimerStart: (Int) -> Unit,
+    onTimerStop: () -> Unit,
+) {
+    val profile = if (editingMain) settings.main else settings.cover
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .verticalScroll(rememberScrollState())
+            .systemBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "폴드 다이나믹 아일랜드",
+                    color = TextMain,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "갤럭시 Z 폴드 커버·메인 화면 전용",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (settings.enabled) Green.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (settings.enabled) "ON" else "OFF",
+                    color = if (settings.enabled) Green else TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        PreviewPanel(
+            previewUi = previewUi,
+            offsetX = profile.offsetX,
+            onTogglePreview = onTogglePreview,
+            onPreviewAction = onPreviewAction,
+        )
+
+        Panel {
+            PanelTitle("권한 설정")
+            PermissionRow(
+                title = "다른 앱 위에 표시",
+                description = if (overlayGranted) "허용됨 · 오버레이를 띄울 수 있습니다" else "아일랜드를 띄우려면 필요합니다",
+                granted = overlayGranted,
+                actionLabel = if (overlayGranted) "설정" else "허용",
+                onClick = onRequestOverlay,
+            )
+            PermissionRow(
+                title = "알림 접근",
+                description = if (listenerGranted) "허용됨 · 음악·알림을 읽습니다" else "음악·알림 표시에 필요합니다",
+                granted = listenerGranted,
+                actionLabel = "설정",
+                onClick = onOpenListenerSettings,
+            )
+            PermissionRow(
+                title = "알림 표시",
+                description = if (notificationsGranted) "허용됨 · 실행 알림이 보입니다" else "실행 알림 표시에 필요합니다",
+                granted = notificationsGranted,
+                actionLabel = if (notificationsGranted) "설정" else "허용",
+                onClick = onRequestNotifications,
+            )
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("아일랜드 표시", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (settings.enabled) "상단에 항상 떠 있습니다" else "꺼져 있으면 홈 화면에 나타나지 않습니다",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Switch(checked = settings.enabled, onCheckedChange = onToggleEnabled)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("충전 중에도 표시", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("충전할 때 배터리 %를 알약에 보여 줍니다", color = TextMuted, fontSize = 11.sp)
+                }
+                Switch(checked = settings.showCharging, onCheckedChange = onShowChargingChange)
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("화면별 위치 보정", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "지금: ${if (currentIsMain) "메인 화면" else "커버 화면"}",
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProfileTab("📱 커버 (접힘)", !editingMain, Modifier.weight(1f)) { onEditProfile(false) }
+                ProfileTab("📖 메인 (펼침)", editingMain, Modifier.weight(1f)) { onEditProfile(true) }
+            }
+            Text(
+                text = if (editingMain)
+                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp"
+                else
+                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            SliderRow(
+                label = "가로 위치 (X)",
+                value = profile.offsetX.toFloat(),
+                range = -120f..120f,
+                valueText = "${profile.offsetX} dp",
+            ) { value -> onProfileChange(editingMain, profile.copy(offsetX = value.roundToInt())) }
+            SliderRow(
+                label = "세로 위치 (Y)",
+                value = profile.offsetY.toFloat(),
+                range = -30f..150f,
+                valueText = "${profile.offsetY} dp",
+            ) { value -> onProfileChange(editingMain, profile.copy(offsetY = value.roundToInt())) }
+            SliderRow(
+                label = "알약 크기 (Scale)",
+                value = profile.scale,
+                range = 0.75f..1.25f,
+                valueText = "%.2f×".format(profile.scale),
+            ) { value -> onProfileChange(editingMain, profile.copy(scale = value)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MiniButton("기본값으로 되돌리기", false) { onResetProfile(editingMain) }
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("상태 테스트", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                if (activeScene != null) {
+                    MiniButton("끄기", false) { onSimulate(null) }
+                }
+            }
+            Text(
+                text = "권한 없이도 위 미리보기에서 바로 확인할 수 있습니다. 권한을 허용하고 아일랜드를 켜면 실제 화면 위에서도 똑같이 나옵니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SceneButton("🎵 음악 재생", activeScene == IslandSimulation.MUSIC, Modifier.weight(1f)) {
+                    onSimulate(IslandSimulation.MUSIC)
+                }
+                SceneButton("💬 카톡 알림", activeScene == IslandSimulation.NOTIFY, Modifier.weight(1f)) {
+                    onSimulate(IslandSimulation.NOTIFY)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SceneButton("⏱ 타이머", activeScene == IslandSimulation.TIMER, Modifier.weight(1f)) {
+                    onSimulate(IslandSimulation.TIMER)
+                }
+                SceneButton("⚡ 충전", activeScene == IslandSimulation.CHARGE, Modifier.weight(1f)) {
+                    onSimulate(IslandSimulation.CHARGE)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("퀵 타이머", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                MiniButton("1분", false) { onTimerStart(1) }
+                MiniButton("5분", false) { onTimerStart(5) }
+                MiniButton("정지", false) { onTimerStop() }
+            }
+        }
+
+        Text(
+            text = "설치 후 순서: ① 다른 앱 위에 표시 허용 → ② 알림 접근 허용 → ③ 아일랜드 표시 ON\n" +
+                "폴드를 접거나 펴면 screenWidthDp 로 화면을 감지해 커버/메인 보정값이 자동으로 적용됩니다.\n" +
+                "음악·알림은 알림 접근 권한을 허용해야 실제 내용이 표시됩니다.",
+            color = Color.White.copy(alpha = 0.45f),
+            fontSize = 11.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(bottom = 16.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 미리보기
+
+@Composable
+private fun PreviewPanel(
+    previewUi: IslandUiState,
+    offsetX: Int,
+    onTogglePreview: () -> Unit,
+    onPreviewAction: (IslandAction) -> Unit,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(320.dp)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFF171E2E), Color(0xFF0D121D))))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("16:25", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                Text("5G   86%", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                IslandView(
+                    ui = previewUi,
+                    onToggleExpanded = onTogglePreview,
+                    onAction = onPreviewAction,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .offset(x = previewOffset(offsetX, previewUi.expanded)),
+                )
+            }
+        }
+        Text(
+            text = if (previewUi.expanded) "아일랜드를 다시 누르면 원래 크기로 줄어듭니다" else "검은 알약을 눌러 확장해 보세요",
+            color = Color.White.copy(alpha = 0.55f),
+            fontSize = 11.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp),
+        )
+    }
+}
+
+private fun previewOffset(offsetX: Int, expanded: Boolean): Dp {
+    val effective = if (expanded) offsetX * 0.15f else offsetX.toFloat()
+    return (effective * 0.55f).coerceIn(-96f, 96f).dp
+}
+
+// ------------------------------------------------------------------- 부품
+
+@Composable
+private fun Panel(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(PanelBg)
+            .border(1.dp, Line, shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun PanelTitle(title: String) {
+    Text(title, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    description: String,
+    granted: Boolean,
+    actionLabel: String,
+    onClick: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .padding(end = 10.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (granted) Green.copy(alpha = 0.16f) else Amber.copy(alpha = 0.14f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (granted) "✓" else "!",
+                color = if (granted) Green else Amber,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextMain, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = TextMuted, fontSize = 11.sp)
+        }
+        MiniButton(actionLabel, !granted, onClick = onClick)
+    }
+}
+
+@Composable
+private fun SliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onValueChange: (Float) -> Unit,
+) {
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(valueText, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(value = value, onValueChange = onValueChange, valueRange = range)
+    }
+}
+
+@Composable
+private fun MiniButton(
+    label: String,
+    primary: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val base = modifier
+        .clip(shape)
+        .background(if (primary) Color.White else Color.White.copy(alpha = 0.08f))
+    val styled = if (primary) base else base.border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+    Box(
+        modifier = styled
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (primary) Color(0xFF0B0E14) else TextMain,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ProfileTab(
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (active) Accent.copy(alpha = 0.16f) else PanelBg2)
+            .border(1.dp, if (active) Accent else Color.White.copy(alpha = 0.08f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else TextMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SceneButton(
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (active) Accent.copy(alpha = 0.18f) else PanelBg2)
+            .border(1.dp, if (active) Accent else Color.White.copy(alpha = 0.08f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else TextMain,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}

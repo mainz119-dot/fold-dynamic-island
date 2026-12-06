@@ -1,0 +1,637 @@
+package com.example.foldisland
+
+import android.animation.ValueAnimator
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import com.example.foldisland.ui.FoldIslandTheme
+import com.example.foldisland.ui.IslandView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * 화면 맨 위에 다이나믹 아일랜드를 띄우는 상시 실행 서비스.
+ *
+ * - WindowManager 의 TYPE_APPLICATION_OVERLAY 창을 상태바/카메라 홀 위까지 올립니다.
+ * - 접힘(커버)/펼침(메인) 화면을 screenWidthDp 로 자동 감지해 각각 저장된 보정값을 적용합니다.
+ * - 음악·알림·타이머·충전을 하나의 알약에 통합해 보여 줍니다.
+ */
+class IslandOverlayService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.example.foldisland.action.START"
+        const val ACTION_STOP = "com.example.foldisland.action.STOP"
+        const val ACTION_SIMULATE = "com.example.foldisland.action.SIMULATE"
+        const val ACTION_CLEAR_SIMULATION = "com.example.foldisland.action.CLEAR_SIMULATION"
+        const val ACTION_TIMER_START = "com.example.foldisland.action.TIMER_START"
+        const val ACTION_TIMER_STOP = "com.example.foldisland.action.TIMER_STOP"
+        const val EXTRA_SCENE = "scene"
+        const val EXTRA_MINUTES = "minutes"
+
+        private const val CHANNEL_ID = "island_overlay"
+        private const val NOTIFICATION_ID = 9101
+
+        fun start(context: Context) = send(context, ACTION_START, null)
+
+        fun stop(context: Context) = send(context, ACTION_STOP, null)
+
+        fun simulate(context: Context, scene: String) = send(context, ACTION_SIMULATE, scene)
+
+        fun clearSimulation(context: Context) = send(context, ACTION_CLEAR_SIMULATION, null)
+
+        fun startTimer(context: Context, minutes: Int) {
+            val intent = Intent(context, IslandOverlayService::class.java)
+                .setAction(ACTION_TIMER_START)
+                .putExtra(EXTRA_MINUTES, minutes)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun stopTimer(context: Context) = send(context, ACTION_TIMER_STOP, null)
+
+        private fun send(context: Context, action: String, scene: String?) {
+            val intent = Intent(context, IslandOverlayService::class.java).setAction(action)
+            if (scene != null) intent.putExtra(EXTRA_SCENE, scene)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+    }
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var overlayOwner: OverlayLifecycleOwner
+    private var composeView: ComposeView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val uiState = MutableStateFlow(IslandUiState())
+
+    private var expanded = false
+    private var simulatedScene: String? = null
+    private var simulatedPlaying = true
+    private var timerEndAt = 0L
+    private var timerTotalSec = 0
+    private var notificationSince = 0L
+    private var notificationDismissed = true
+    private var batteryPercent = -1
+    private var charging = false
+    private var isMainScreen = false
+    private var screenWidthDp = 360
+    private var media: MediaSnapshot? = null
+    private var mediaMonitor: MediaMonitor? = null
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            syncScreenFromMetrics()
+            if (timerEndAt > 0L && System.currentTimeMillis() >= timerEndAt) {
+                timerEndAt = 0L
+                timerTotalSec = 0
+                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                vibrateOnce()
+            }
+            refreshIsland()
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    readBattery(intent)
+                    refreshIsland()
+                }
+                Intent.ACTION_POWER_CONNECTED -> {
+                    charging = true
+                    refreshIsland()
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    charging = false
+                    refreshIsland()
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        IslandPrefs.init(this)
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+        val config = resources.configuration
+        val (main, widthDp) = computeScreen(config)
+        isMainScreen = main
+        screenWidthDp = widthDp
+
+        val profile = IslandPrefs.profileFor(isMainScreen)
+        uiState.value = IslandUiState(
+            isMainScreen = isMainScreen,
+            screenWidthDp = screenWidthDp,
+            offsetX = profile.offsetX,
+            offsetY = profile.offsetY,
+            scale = profile.scale,
+        )
+
+        registerComponentCallbacks(this)
+        createChannel()
+        startAsForeground()
+        showOverlay()
+        observeSettings()
+        observeNotifications()
+        registerBattery()
+        startMediaMonitor()
+        mainHandler.post(ticker)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        IslandPrefs.init(this)
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopEverything()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                showOverlay()
+                refreshIsland()
+            }
+            ACTION_SIMULATE -> {
+                simulatedScene = intent.getStringExtra(EXTRA_SCENE)
+                simulatedPlaying = true
+                if (simulatedScene == IslandSimulation.TIMER && timerEndAt == 0L) {
+                    startTimerSeconds(142)
+                }
+                if (simulatedScene != IslandSimulation.TIMER && timerEndAt > 0L) {
+                    timerEndAt = 0L
+                    timerTotalSec = 0
+                }
+                setExpanded(false)
+                refreshIsland()
+            }
+            ACTION_CLEAR_SIMULATION -> {
+                simulatedScene = null
+                refreshIsland()
+            }
+            ACTION_TIMER_START -> {
+                simulatedScene = null
+                startTimerSeconds(intent.getIntExtra(EXTRA_MINUTES, 1) * 60)
+            }
+            ACTION_TIMER_STOP -> {
+                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                stopTimer()
+            }
+            else -> Unit
+        }
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val (main, widthDp) = computeScreen(newConfig)
+        isMainScreen = main
+        screenWidthDp = widthDp
+        val profile = IslandPrefs.profileFor(main)
+        uiState.update {
+            it.copy(
+                isMainScreen = main,
+                screenWidthDp = screenWidthDp,
+                offsetX = profile.offsetX,
+                offsetY = profile.offsetY,
+                scale = profile.scale,
+            )
+        }
+        applyWindowPosition(animated = false)
+        refreshIsland()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { unregisterComponentCallbacks(this) }
+        runCatching { unregisterReceiver(batteryReceiver) }
+        mediaMonitor?.stop()
+        composeView?.let { view -> runCatching { windowManager.removeView(view) } }
+        composeView = null
+        if (::overlayOwner.isInitialized) overlayOwner.destroy()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ 창
+
+    private fun showOverlay() {
+        if (composeView != null) return
+        if (!Settings.canDrawOverlays(this)) return
+
+        overlayOwner = OverlayLifecycleOwner()
+        val view = ComposeView(this)
+        view.setViewTreeLifecycleOwner(overlayOwner)
+        view.setContent {
+            val ui by uiState.collectAsState()
+            FoldIslandTheme {
+                IslandView(
+                    ui = ui,
+                    onToggleExpanded = { setExpanded(!expanded) },
+                    onAction = { handleAction(it) },
+                )
+            }
+        }
+
+        val profile = IslandPrefs.profileFor(isMainScreen)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = dpToPx(profile.offsetX)
+            y = dpToPx(profile.offsetY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        }
+
+        val added = runCatching { windowManager.addView(view, params) }.isSuccess
+        if (!added) return
+
+        composeView = view
+        layoutParams = params
+        overlayOwner.resume()
+    }
+
+    private fun overlayType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+    private fun dpToPx(value: Int): Int =
+        (value * resources.displayMetrics.density).roundToInt()
+
+    private fun applyWindowPosition(animated: Boolean) {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        val profile = IslandPrefs.profileFor(isMainScreen)
+        val targetX = dpToPx((profile.offsetX * if (expanded) 0.15f else 1f).roundToInt())
+        val targetY = dpToPx(profile.offsetY)
+
+        if (!animated) {
+            params.x = targetX
+            params.y = targetY
+            runCatching { windowManager.updateViewLayout(view, params) }
+            return
+        }
+
+        val startX = params.x
+        val startY = params.y
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 260L
+        animator.interpolator = DecelerateInterpolator()
+        animator.addUpdateListener { animation ->
+            val fraction = animation.animatedValue as Float
+            params.x = (startX + (targetX - startX) * fraction).roundToInt()
+            params.y = (startY + (targetY - startY) * fraction).roundToInt()
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
+        animator.start()
+    }
+
+    // --------------------------------------------------------------- 상태
+
+    private fun observeSettings() {
+        scope.launch {
+            IslandPrefs.flow.collect {
+                val profile = IslandPrefs.profileFor(isMainScreen)
+                uiState.update {
+                    it.copy(
+                        isMainScreen = isMainScreen,
+                        screenWidthDp = screenWidthDp,
+                        offsetX = profile.offsetX,
+                        offsetY = profile.offsetY,
+                        scale = profile.scale,
+                    )
+                }
+                applyWindowPosition(animated = false)
+                refreshIsland()
+            }
+        }
+    }
+
+    private fun observeNotifications() {
+        scope.launch {
+            IslandBridge.notification.collect { item ->
+                if (item == null) return@collect
+                notificationSince = System.currentTimeMillis()
+                notificationDismissed = false
+                simulatedScene = null
+                setExpanded(false)
+                refreshIsland()
+            }
+        }
+    }
+
+    private fun setExpanded(value: Boolean) {
+        if (expanded == value) return
+        expanded = value
+        uiState.update { it.copy(expanded = value) }
+        applyWindowPosition(animated = true)
+        if (value) notificationSince = System.currentTimeMillis()
+    }
+
+    private fun handleAction(action: IslandAction) {
+        when (action) {
+            IslandAction.CLOSE -> {
+                notificationDismissed = true
+                setExpanded(false)
+                refreshIsland()
+            }
+            IslandAction.MINIMIZE -> setExpanded(false)
+            IslandAction.OPEN_NOTIFICATION -> {
+                val intent = IslandBridge.notification.value?.contentIntent
+                if (intent != null) runCatching { intent.send() }
+                notificationDismissed = true
+                setExpanded(false)
+                refreshIsland()
+            }
+            IslandAction.MEDIA_PLAY_PAUSE -> {
+                if (simulatedScene == IslandSimulation.MUSIC) {
+                    simulatedPlaying = !simulatedPlaying
+                    refreshIsland()
+                } else {
+                    mediaMonitor?.togglePlayPause()
+                    mainHandler.postDelayed({ refreshIsland() }, 300L)
+                }
+            }
+            IslandAction.MEDIA_NEXT -> mediaMonitor?.next()
+            IslandAction.MEDIA_PREVIOUS -> mediaMonitor?.previous()
+            IslandAction.TIMER_ADD_MINUTE -> extendTimer()
+            IslandAction.TIMER_STOP -> {
+                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                stopTimer()
+            }
+            IslandAction.TIMER_START -> {
+                simulatedScene = null
+                startTimerSeconds(60)
+            }
+        }
+    }
+
+    private fun notificationActive(): Boolean {
+        if (notificationDismissed) return false
+        if (IslandBridge.notification.value == null) return false
+        val age = System.currentTimeMillis() - notificationSince
+        if (expanded && uiState.value.data.mode == IslandMode.NOTIFICATION) return true
+        val limit = if (media?.isPlaying == true) 10_000L else 30_000L
+        return age < limit
+    }
+
+    /** 현재 화면이 펼친 메인 화면인지, 오버레이가 쓸 화면 폭이 얼마인지 계산합니다. */
+    private fun computeScreen(config: Configuration): Pair<Boolean, Int> {
+        val shortSide = minOf(config.screenWidthDp, config.screenHeightDp)
+        return (shortSide >= 600) to config.screenWidthDp.coerceAtLeast(280)
+    }
+
+    /**
+     * 접힘/펼침 시 ComponentCallbacks 가 늦게 오는 기기에서도 0.5초 안에 폭 변화를 따라잡습니다.
+     * (세로/가로 회전에 흔들리지 않도록 짧은 변으로 판단합니다.)
+     */
+    private fun syncScreenFromMetrics() {
+        val metrics = resources.displayMetrics
+        if (metrics.density <= 0f) return
+        val widthPx = metrics.widthPixels
+        val heightPx = metrics.heightPixels
+        if (widthPx <= 0 || heightPx <= 0) return
+        val shortDp = (minOf(widthPx, heightPx) / metrics.density).roundToInt()
+        val widthDp = (widthPx / metrics.density).roundToInt().coerceAtLeast(280)
+        val main = shortDp >= 600
+        if (main == isMainScreen && kotlin.math.abs(widthDp - screenWidthDp) < 40) return
+        isMainScreen = main
+        screenWidthDp = widthDp
+        val profile = IslandPrefs.profileFor(main)
+        uiState.update {
+            it.copy(
+                isMainScreen = main,
+                screenWidthDp = widthDp,
+                offsetX = profile.offsetX,
+                offsetY = profile.offsetY,
+                scale = profile.scale,
+            )
+        }
+        applyWindowPosition(animated = false)
+    }
+
+    private fun refreshIsland() {
+        val settings = IslandPrefs.settings
+        val remaining = timerRemainingSec()
+        val total = if (timerTotalSec > 0) timerTotalSec else 1
+        val battery = if (batteryPercent >= 0) batteryPercent else 0
+        val mediaData = media?.toIslandData()
+        val notificationData = IslandBridge.notification.value?.let { IslandBridge.toIslandData(it) }
+
+        val data: IslandData = when {
+            simulatedScene != null -> when (simulatedScene) {
+                IslandSimulation.TIMER ->
+                    if (timerEndAt > 0L) IslandSimulation.timer(remaining, total, batteryPercent)
+                    else IslandSimulation.timer(142, 169, batteryPercent)
+                IslandSimulation.MUSIC ->
+                    IslandSimulation.music(
+                        playing = simulatedPlaying,
+                        positionMs = if (simulatedPlaying) 84_000L else 120_000L,
+                    )
+                IslandSimulation.NOTIFY -> notificationData ?: IslandSimulation.notification()
+                else -> IslandSimulation.charging(battery, charging)
+            }
+            notificationActive() && notificationData != null -> notificationData
+            mediaData != null && mediaData.isPlaying -> mediaData
+            timerEndAt > 0L -> IslandSimulation.timer(remaining, total, batteryPercent)
+            charging && settings.showCharging -> IslandSimulation.charging(battery, true)
+            expanded && mediaData != null -> mediaData
+            else -> IslandData()
+        }
+        uiState.update { it.copy(data = data) }
+    }
+
+    // -------------------------------------------------------- 음악 / 배터리
+
+    private fun startMediaMonitor() {
+        val monitor = MediaMonitor(this) { snapshot ->
+            media = snapshot
+            refreshIsland()
+        }
+        mediaMonitor = monitor
+        monitor.start()
+    }
+
+    private fun registerBattery() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(this, batteryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (sticky != null) readBattery(sticky)
+    }
+
+    private fun readBattery(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) {
+            batteryPercent = (level * 100f / scale).roundToInt().coerceIn(0, 100)
+        }
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    private fun vibrateOnce() {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            }
+            vibrator.vibrate(android.os.VibrationEffect.createOneShot(400L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    // -------------------------------------------------------------- 타이머
+
+    private fun timerRemainingSec(): Int {
+        if (timerEndAt <= 0L) return 0
+        return ((timerEndAt - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+    }
+
+    private fun startTimerSeconds(seconds: Int) {
+        val length = seconds.coerceAtLeast(1)
+        timerTotalSec = length
+        timerEndAt = System.currentTimeMillis() + length * 1000L
+        refreshIsland()
+    }
+
+    private fun extendTimer() {
+        if (timerEndAt > 0L) {
+            timerEndAt += 60_000L
+            timerTotalSec += 60
+        } else {
+            startTimerSeconds(60)
+        }
+        refreshIsland()
+    }
+
+    private fun stopTimer() {
+        timerEndAt = 0L
+        timerTotalSec = 0
+        refreshIsland()
+    }
+
+    // ------------------------------------------------------------ 포그라운드
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.channel_description)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun startAsForeground() {
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_island)
+            .setContentTitle(getString(R.string.service_running))
+            .setContentText(getString(R.string.service_running_body))
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun stopEverything() {
+        IslandPrefs.setEnabled(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+}
+
+/** 오버레이 ComposeView 에 붙여 주는 최소 LifecycleOwner. */
+class OverlayLifecycleOwner : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+
+    fun resume() {
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+
+    fun destroy() {
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+    }
+}
