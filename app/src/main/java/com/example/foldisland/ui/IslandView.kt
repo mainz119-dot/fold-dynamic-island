@@ -53,7 +53,9 @@ import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
 
-private val IslandBlack = Color(0xFF050608)
+// 배경은 완전 불투명 리얼 블랙입니다. 뒤에 있는 상태바 시·아이콘·삼성 Now Bar 가
+// 비쳐 보이지 않도록 alpha 를 주지 않습니다.
+private val IslandBlack = Color(0xFF000000)
 private val MutedText = Color(0xFF8B95AB)
 private val Accent = Color(0xFF38BDF8)
 private val Green = Color(0xFF34D399)
@@ -74,7 +76,7 @@ fun IslandView(
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     val idleWidth = 96.dp * scale
     val idleHeight = 30.dp * scale
-    val compactWidth = 214.dp * scale
+    val compactWidth = 156.dp * scale
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
@@ -115,16 +117,8 @@ fun IslandView(
                 indication = null,
             ) { onToggleExpanded() },
     ) {
-        // 유리처럼 살짝 빛나는 상단 하이라이트
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
-                    )
-                )
-        )
+        // 유리처럼 살짝 빛나는 상단 하이라이트는 넣지 않습니다.
+        // 완전 불투명 리얼 블랙을 유지해야 뒤의 상태바·Now Bar 가 비치지 않습니다.
 
         AnimatedVisibility(
             visible = !ui.expanded,
@@ -233,7 +227,23 @@ private fun ExpandedContent(
             .padding(horizontal = 18.dp * scale, vertical = 16.dp * scale),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 음악일 때는 앨범 아트·제목 영역을 눌러도 재생 앱(스포티파이 등)이 열립니다.
+        val openable = data.mode == IslandMode.MUSIC
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (openable) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onAction(IslandAction.OPEN_MEDIA_APP) }
+                    } else {
+                        Modifier
+                    }
+                ),
+        ) {
             LeadingArt(data, size = 46.dp * scale)
             Spacer(Modifier.width(12.dp * scale))
             Column(Modifier.weight(1f)) {
@@ -256,9 +266,15 @@ private fun ExpandedContent(
                     )
                 }
             }
-            if (data.badge.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp * scale))
-                Badge(data.badge, scale)
+            when {
+                openable -> {
+                    Spacer(Modifier.width(8.dp * scale))
+                    OpenAppChip(scale) { onAction(IslandAction.OPEN_MEDIA_APP) }
+                }
+                data.badge.isNotEmpty() -> {
+                    Spacer(Modifier.width(8.dp * scale))
+                    Badge(data.badge, scale)
+                }
             }
         }
 
@@ -382,6 +398,28 @@ private fun ProgressTrack(
                 .fillMaxHeight()
                 .clip(shape)
                 .background(Brush.horizontalGradient(listOf(from, to)))
+        )
+    }
+}
+
+@Composable
+private fun OpenAppChip(scale: Float, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White.copy(alpha = 0.15f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 10.dp * scale, vertical = 5.dp * scale),
+    ) {
+        Text(
+            text = "앱 열기 ↗",
+            color = Color.White,
+            fontSize = (11f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }

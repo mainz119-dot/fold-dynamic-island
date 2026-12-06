@@ -2,6 +2,7 @@ package com.example.foldisland
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -34,6 +35,7 @@ data class MediaSnapshot(
         positionMs = positionMs,
         durationMs = durationMs,
         art = art,
+        mediaPackageName = packageName,
     )
 }
 
@@ -91,6 +93,18 @@ class MediaMonitor(
         controller?.transportControls?.skipToPrevious()
     }
 
+    /**
+     * 지금 재생 중인 앱을 화면 앞으로 엽니다.
+     * 1) 세션이 준 sessionActivity 가 있으면 그대로 실행하고(앱이 스스로 맞는 화면을 엽니다),
+     * 2) 없거나 실패하면 패키지의 런처 인텐트로 앱을 엽니다.
+     */
+    fun launchCurrentApp(): Boolean {
+        val c = controller ?: return false
+        val sessionActivity = runCatching { c.sessionActivity }.getOrNull()
+        if (sessionActivity != null && runCatching { sessionActivity.send() }.isSuccess) return true
+        return context.openApp(c.packageName)
+    }
+
     private fun poll() {
         val sessions = try {
             val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
@@ -143,6 +157,14 @@ class MediaMonitor(
         packageName
     }
 }
+
+/** 패키지의 런처 화면을 엽니다. (오버레이 권한이 있으면 백그라운드 실행도 허용됩니다.) */
+fun Context.openApp(packageName: String): Boolean = runCatching {
+    val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return@runCatching false
+    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    startActivity(launch)
+    true
+}.getOrDefault(false)
 
 /** 앱 아이콘을 작은 비트맵으로 그려 아일랜드에 표시합니다. */
 fun Context.loadAppIcon(packageName: String, sizePx: Int = 96): Bitmap? = try {

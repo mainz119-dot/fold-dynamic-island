@@ -22,6 +22,8 @@ data class IslandData(
     val charging: Boolean = false,
     val art: Bitmap? = null,
     val icon: Bitmap? = null,
+    /** 음악일 때 재생 중인 앱 패키지(예: com.spotify.music). '앱 열기'에 사용합니다. */
+    val mediaPackageName: String = "",
 )
 
 /** 확장 화면에서 누르는 동작들. */
@@ -31,6 +33,8 @@ enum class IslandAction {
     MEDIA_PLAY_PAUSE,
     MEDIA_NEXT,
     MEDIA_PREVIOUS,
+    /** 지금 재생 중인 앱(스포티파이 등)을 화면 앞으로 엽니다. */
+    OPEN_MEDIA_APP,
     TIMER_ADD_MINUTE,
     TIMER_STOP,
     TIMER_START,

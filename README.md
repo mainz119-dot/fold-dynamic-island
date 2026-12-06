@@ -7,7 +7,8 @@
 ## 미리보기 (시안 그대로)
 
 - **Idle**: 화면 맨 위 최소 검은 알약(96×30dp)
-- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(214×36dp)
+- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(156×36dp)
+  (v1.0.3부터 214dp → 156dp 로 줄여 삼성 Now Bar·상태바 시계와의 겹침을 줄였습니다)
 - **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp × 188dp), 다시 누르거나
   `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
 
@@ -20,6 +21,7 @@
 | 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
 | 화면별 X/Y/배율 독립 저장 (`SharedPreferences`) | `IslandPrefs.kt` |
 | 음악 컨트롤 (`NotificationListenerService` + `MediaSessionManager`) | `MediaMonitor.kt`, `IslandNotificationListener.kt` |
+| 음악 칸에서 앱 열기 — 앨범 아트·제목 또는 `앱 열기` 를 누르면 `sessionActivity` → 런처 인텐트 순서로 재생 앱이 열림 | `ui/IslandView.kt`, `IslandOverlayService.openMediaApp()`, `MediaMonitor.launchCurrentApp()` |
 | 알림 팝업 (카톡·문자·일반 앱) | `IslandNotificationListener.kt` → `IslandBridge` |
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
@@ -68,6 +70,15 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.0.3 변경
+
+- 컴팩트 알약 배경을 **완전 불투명 리얼 블랙**(`#000000`, alpha 1.0)으로 바꿔 뒤의 상태바 시계·
+  아이콘·삼성 Now Bar 알약이 비쳐 보이지 않습니다.
+- 컴팩트 폭을 **214dp → 156dp** 로 줄여 왼쪽 시계/Now Bar 영역과의 겹침을 줄였습니다.
+  (커버 화면 368dp 기준 왼쪽 끝과 제목 시작점이 Now Bar 오른쪽 끝 뒤로 들어갑니다.)
+- 음악 확장 화면에서 **앨범 아트·곡 제목 영역** 또는 **`앱 열기 ↗`** 를 누르면 재생 중인 앱
+  (스포티파이 등)이 바로 열리고 아일랜드는 접힙니다.
 
 ## 참고 / 제약
 

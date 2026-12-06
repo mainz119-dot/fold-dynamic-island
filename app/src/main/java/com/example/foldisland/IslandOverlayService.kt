@@ -445,6 +445,7 @@ class IslandOverlayService : Service() {
             }
             IslandAction.MEDIA_NEXT -> mediaMonitor?.next()
             IslandAction.MEDIA_PREVIOUS -> mediaMonitor?.previous()
+            IslandAction.OPEN_MEDIA_APP -> openMediaApp()
             IslandAction.TIMER_ADD_MINUTE -> extendTimer()
             IslandAction.TIMER_STOP -> {
                 if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
@@ -455,6 +456,24 @@ class IslandOverlayService : Service() {
                 startTimerSeconds(60)
             }
         }
+    }
+
+    /**
+     * 재생 중인 앱(예: 스포티파이)을 화면 앞으로 엽니다.
+     *
+     * 1) 세션의 sessionActivity 로 정확한 화면을 열기 시도,
+     * 2) 실패하거나 없으면 패키지 런처 인텐트로 실행,
+     * 폴드를 접은 커버 화면에서도 앱이 바로 뜨도록 아일랜드는 먼저 접습니다.
+     */
+    private fun openMediaApp() {
+        val packageName = media?.packageName ?: uiState.value.data.mediaPackageName
+        setExpanded(false)
+        if (packageName.isNullOrBlank()) return
+
+        val opened = mediaMonitor?.launchCurrentApp() ?: false
+        if (opened) return
+        // 세션이 없거나 실패하면 패키지 런처 인텐트로 실행합니다.
+        openApp(packageName)
     }
 
     private fun notificationActive(): Boolean {
