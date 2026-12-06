@@ -192,10 +192,6 @@ class IslandOverlayService : Service() {
                 if (simulatedScene == IslandSimulation.TIMER && timerEndAt == 0L) {
                     startTimerSeconds(142)
                 }
-                if (simulatedScene != IslandSimulation.TIMER && timerEndAt > 0L) {
-                    timerEndAt = 0L
-                    timerTotalSec = 0
-                }
                 setExpanded(false)
                 refreshIsland()
             }
