@@ -108,27 +108,31 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val profile = if (editingMain) settings.main else settings.cover
-                val previewData: IslandData = when (scene) {
+                val sceneData: IslandData = when (scene) {
                     IslandSimulation.MUSIC -> IslandSimulation.music(playing = previewMusicPlaying)
                     IslandSimulation.NOTIFY -> IslandSimulation.notification()
                     IslandSimulation.TIMER -> IslandSimulation.timer(previewTimerRemaining, 169)
                     IslandSimulation.CHARGE -> IslandSimulation.charging(86)
-                    else -> if (settings.showStatusBarInIdle) {
-                        IslandData(
-                            mode = IslandMode.IDLE,
-                            batteryPercent = previewStatus.batteryPercent,
-                            charging = previewStatus.charging,
-                            status = previewStatus,
-                        )
-                    } else {
-                        IslandData()
-                    }
+                    else -> IslandData()
+                }
+                // 미리보기의 음악·알림·타이머·충전 장면에도 실제 시각·배터리를 붙여,
+                // 기기에서 보일 Compact 양쪽 끝 모습을 그대로 확인할 수 있게 합니다.
+                val previewData: IslandData = when {
+                    scene == null && settings.showStatusBarInIdle -> IslandData(
+                        mode = IslandMode.IDLE,
+                        batteryPercent = previewStatus.batteryPercent,
+                        charging = previewStatus.charging,
+                        status = previewStatus,
+                    )
+                    scene != null && settings.showStatusBarInIdle -> sceneData.copy(status = previewStatus)
+                    else -> sceneData
                 }
                 val previewUi = IslandUiState(
                     data = previewData,
                     expanded = previewExpanded,
                     isMainScreen = editingMain,
-                    screenWidthDp = 300,
+                    // 커버 화면 폭(368dp)을 기준으로 재서 292dp 컴팩트 알약이 잘리지 않게 보여 줍니다.
+                    screenWidthDp = 368,
                     offsetX = profile.offsetX,
                     offsetY = profile.offsetY,
                     scale = profile.scale,

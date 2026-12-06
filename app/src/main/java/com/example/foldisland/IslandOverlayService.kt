@@ -614,7 +614,8 @@ class IslandOverlayService : Service() {
         val battery = if (batteryPercent >= 0) batteryPercent else 0
         val mediaData = media?.toIslandData()
         val notificationData = IslandBridge.notification.value?.let { IslandBridge.toIslandData(it) }
-        // 기본(Idle) 알약에 시계·배터리·Wi-Fi·소리·알람·비행기 모드를 넣을 때만 기기 상태를 읽습니다.
+        // 시계·배터리 알약(기본 ON)을 쓰는 동안에는 Idle 뿐 아니라
+        // 음악·알림·타이머·충전 Compact 에서도 같은 시각·배터리를 함께 내려 줍니다.
         val status = if (settings.showStatusBarInIdle) statusMonitor.snapshot() else null
 
         val data: IslandData = when {
@@ -644,7 +645,9 @@ class IslandOverlayService : Service() {
                 status = status,
             )
         }
-        uiState.update { it.copy(data = data) }
+        // status 가 있으면 어떤 모드든 함께 담아, Compact 양쪽 끝의 시계·배터리가 사라지지 않게 합니다.
+        val shown = if (status != null) data.copy(status = status) else data
+        uiState.update { it.copy(data = shown) }
     }
 
     // -------------------------------------------------------- 음악 / 배터리

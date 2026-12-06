@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foldisland.IslandAction
+import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
 import com.example.foldisland.IslandUiState
@@ -176,9 +177,9 @@ fun MainScreen(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("기본 상태에 시계·배터리 표시", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("시계·배터리 상시 표시", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "음악·알림이 없을 때 시계·배터리와 Wi-Fi·소리·알람·비행기 모드를 보여 줍니다",
+                        "음악·알림·타이머가 떠 있어도 알약 양쪽 끝에 시계·배터리를 계속 보여 줍니다",
                         color = TextMuted,
                         fontSize = 11.sp,
                     )
@@ -225,8 +226,9 @@ fun MainScreen(
                 fontSize = 11.sp,
             )
             Text(
-                text = "컴팩트 알약은 220dp로 넓혀서 가운데 30dp(카메라 홀 자리)를 비우고 왼쪽·오른쪽에만 " +
-                    "글자를 배치합니다. X가 0dp일 때 카메라 홀이 알약 가운데와 겹칩니다.",
+                text = "컴팩트 알약은 292dp로 넓혀서 왼쪽 끝 시각 · 가운데 30dp(카메라 홀 자리) · " +
+                    "오른쪽 끝 배터리 % 를 고정하고, 그 사이에 음악·알림 내용을 넣습니다. " +
+                    "X가 0dp일 때 카메라 홀이 알약 가운데와 겹칩니다.",
                 color = TextMuted,
                 fontSize = 11.sp,
             )
@@ -327,7 +329,12 @@ private fun PreviewPanel(
             // 실제 화면 폭 대비 고른 X 의 비율만큼만 미리보기 폭 안에서 움직입니다.
             // (±360dp 까지 확장된 범위가 미리보기에서도 끝까지 반영됩니다.)
             val screenHalfDp = (previewUi.screenWidthDp.coerceAtLeast(320) / 2).toFloat()
-            val pillHalfDp = if (previewUi.expanded) 152.dp else 56.dp
+            val compactStatus = previewUi.data.status != null && previewUi.data.mode != IslandMode.IDLE
+            val pillHalfDp = when {
+                previewUi.expanded -> 152.dp
+                compactStatus -> 146.dp
+                else -> 56.dp
+            }
             val travel = (maxWidth / 2 - pillHalfDp).coerceAtLeast(0.dp)
             val fraction = (offsetX / screenHalfDp).coerceIn(-1f, 1f)
 

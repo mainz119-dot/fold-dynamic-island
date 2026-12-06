@@ -84,15 +84,25 @@ fun IslandView(
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     val idle = ui.data.mode == IslandMode.IDLE
-    // 시계·배터리 상태 알약(기본 ON). 음악·알림·타이머·충전이 없을 때만 쓰입니다.
-    val idleStatus = idle && ui.data.status != null
+    val status = ui.data.status
+    // 시계·배터리 상태 알약(기본 ON). 이제 Idle 뿐 아니라 음악·알림·타이머·충전 Compact 에서도
+    // 알약 양쪽 끝에 시계(왼쪽)·배터리(오른쪽)가 그대로 유지됩니다.
+    val idleStatus = idle && status != null
+    val compactStatus = !idle && status != null
     val idleWidth = if (idleStatus) 160.dp * scale else 96.dp * scale
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
-    val compactWidth = 220.dp * scale
+    // 컴팩트(음악·알림·타이머·충전): 시계·배터리를 양쪽 끝에 고정하고 가운데 30dp(카메라 홀)를 비웁니다.
+    // 화면 폭보다 넓어지지 않도록 minOf 로 잘라 커버/메인 모두에서 잘리지 않습니다.
+    val compactMaxWidth = (ui.screenWidthDp - 24).coerceAtLeast(240).dp
+    val compactWidth = if (compactStatus) minOf(292.dp * scale, compactMaxWidth) else 220.dp * scale
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
-    val expandedHeight = if (idleStatus) 204.dp * scale else 188.dp * scale
+    val expandedHeight = when {
+        idleStatus -> 204.dp * scale
+        compactStatus -> 212.dp * scale
+        else -> 188.dp * scale
+    }
 
     val targetWidth = when {
         ui.expanded -> expandedWidth
@@ -138,8 +148,8 @@ fun IslandView(
             modifier = Modifier.fillMaxSize(),
         ) {
             if (idleStatus) {
-                val status = ui.data.status
-                if (status != null) IdleStatusCompact(status, scale)
+                val idleStat = ui.data.status
+                if (idleStat != null) IdleStatusCompact(idleStat, scale)
             } else if (idle) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Box(
@@ -160,9 +170,9 @@ fun IslandView(
             exit = fadeOut(tween(80)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            val status = ui.data.status
-            if (idleStatus && status != null) {
-                IdleStatusExpanded(status, scale, onAction)
+            val expandedStatus = ui.data.status
+            if (idleStatus && expandedStatus != null) {
+                IdleStatusExpanded(expandedStatus, scale, onAction)
             } else {
                 ExpandedContent(ui.data, scale, onAction)
             }
@@ -179,6 +189,68 @@ private val CompactSidePadding = 11.dp
 
 @Composable
 private fun CompactContent(data: IslandData, scale: Float) {
+    val status = data.status
+    if (status != null) {
+        CompactStatusContent(data, status, scale)
+    } else {
+        CompactContentPlain(data, scale)
+    }
+}
+
+/**
+ * 음악·알림·타이머·충전이 떠 있는 Compact 상태.
+ *
+ * `[시각] [모드 왼쪽 요소] — (카메라 홀 30dp) — [모드 오른쪽 요소] [배터리 %]`
+ * 처럼 **양쪽 끝에 시계와 배터리를 고정**해, 다른 알림이 와도 상태바 시계·배터리 자리를
+ * 아일랜드가 계속 채워 줍니다. 가운데 30dp 는 카메라 홀 자리라 아무것도 그리지 않습니다.
+ */
+@Composable
+private fun CompactStatusContent(data: IslandData, status: SystemStatus, scale: Float) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = CompactSidePadding * scale),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 왼쪽: 맨 끝 시각 + 모드 왼쪽 요소(앨범아트·앱 아이콘·타이머 남은시간)
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ClockCluster(status, scale, fontSize = 12f)
+            Spacer(Modifier.width(5.dp * scale))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                CompactLeading(data, scale)
+            }
+        }
+        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다.
+        Spacer(Modifier.width(CompactCameraGap * scale))
+        // 오른쪽: 모드 오른쪽 요소(곡 제목·보낸 사람·'타이머') + 맨 끝 배터리 %
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (data.mode != IslandMode.CHARGING) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    CompactRight(data, scale)
+                }
+                Spacer(Modifier.width(4.dp * scale))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            BatteryCluster(status, scale, fontSize = 11f)
+        }
+    }
+}
+
+@Composable
+private fun CompactContentPlain(data: IslandData, scale: Float) {
     Row(
         modifier = Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
@@ -311,6 +383,18 @@ private fun ExpandedContent(
             .padding(horizontal = 18.dp * scale, vertical = 16.dp * scale),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
+        // 펼친 화면에서도 시각(왼쪽)·배터리(오른쪽)를 헤더에 유지합니다.
+        val status = data.status
+        if (status != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ClockCluster(status, scale, fontSize = 12f)
+                Spacer(Modifier.weight(1f))
+                BatteryCluster(status, scale, fontSize = 11f)
+            }
+        }
         // 음악일 때는 앨범 아트·제목 영역을 눌러도 재생 앱(스포티파이 등)이 열립니다.
         val openable = data.mode == IslandMode.MUSIC
         Row(
@@ -408,6 +492,44 @@ private fun expandedSubtitle(data: IslandData): String = when (data.mode) {
     IslandMode.IDLE -> "음악·알림·타이머·충전이 여기에 모입니다"
     IslandMode.TIMER -> data.subtitle.ifEmpty { "타이머가 끝나면 알려 드립니다" }
     else -> data.subtitle
+}
+
+// -------------------------------------------------- 시계·배터리(Idle·Compact 공용)
+
+/** 컴팩트·확장 헤더의 맨 왼쪽 시각. 24시간제 'H:mm' 을 monospace 로 그려 폭이 흔들리지 않습니다. */
+@Composable
+private fun ClockCluster(status: SystemStatus, scale: Float, fontSize: Float) {
+    Text(
+        text = status.clock,
+        color = Color.White,
+        fontSize = (fontSize * scale).sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = FontFamily.Monospace,
+        maxLines = 1,
+    )
+}
+
+/** 맨 오른쪽 배터리 %. 충전 중이면 초록 ⚡ + 초록 % 로 보여 줍니다. */
+@Composable
+private fun BatteryCluster(status: SystemStatus, scale: Float, fontSize: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (status.charging) {
+            StatusGlyph(
+                glyph = MiniGlyph.BOLT,
+                size = (fontSize * 0.9f).dp * scale,
+                color = Green,
+            )
+            Spacer(Modifier.width(2.dp * scale))
+        }
+        Text(
+            text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
+            color = if (status.charging) Green else Color.White.copy(alpha = 0.92f),
+            fontSize = (fontSize * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
+    }
 }
 
 // -------------------------------------------------- Idle 상태(시계·배터리)
