@@ -137,11 +137,14 @@ class BluetoothMonitor(
             addAction(ACTION_BATTERY_CHANGED)
         }
         registered = runCatching {
+            // ACL_CONNECTED·BATTERY_LEVEL_CHANGED 는 블루투스 스택(별도 앱)이 보내는 보호된 브로드캐스트라
+            // Android 14 의 NOT_EXPORTED 등록으로는 전달되지 않을 수 있습니다. 그래서 EXPORTED 로 받습니다.
+            // (받아서 하는 일은 기기명 표시·5초 팝업뿐입니다.)
             ContextCompat.registerReceiver(
                 context,
                 receiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
+                ContextCompat.RECEIVER_EXPORTED,
             )
         }.isSuccess
     }
