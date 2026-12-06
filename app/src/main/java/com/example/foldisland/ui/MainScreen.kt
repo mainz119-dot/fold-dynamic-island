@@ -61,23 +61,31 @@ fun MainScreen(
     listenerGranted: Boolean,
     notificationsGranted: Boolean,
     accessibilityGranted: Boolean,
+    locationGranted: Boolean,
+    bluetoothGranted: Boolean,
     currentIsMain: Boolean,
     editingMain: Boolean,
     previewUi: IslandUiState,
-    activeScene: String?,
+    activeScenes: Set<String>,
     onTogglePreview: () -> Unit,
     onPreviewAction: (IslandAction) -> Unit,
+    onPreviewSwipe: (Int) -> Unit,
+    onPreviewReply: (String) -> Unit,
+    onPreviewNotificationAction: (Int) -> Unit,
     onRequestOverlay: () -> Unit,
     onOpenListenerSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onRequestLocation: () -> Unit,
+    onRequestBluetooth: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onShowChargingChange: (Boolean) -> Unit,
     onShowStatusChange: (Boolean) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
-    onSimulate: (String?) -> Unit,
+    onToggleScene: (String) -> Unit,
+    onClearScenes: () -> Unit,
     onTimerStart: (Int) -> Unit,
     onTimerStop: () -> Unit,
 ) {
@@ -126,6 +134,9 @@ fun MainScreen(
             offsetX = profile.offsetX,
             onTogglePreview = onTogglePreview,
             onPreviewAction = onPreviewAction,
+            onPreviewSwipe = onPreviewSwipe,
+            onPreviewReply = onPreviewReply,
+            onPreviewNotificationAction = onPreviewNotificationAction,
         )
 
         Panel {
@@ -160,6 +171,26 @@ fun MainScreen(
                 granted = notificationsGranted,
                 actionLabel = if (notificationsGranted) "설정" else "허용",
                 onClick = onRequestNotifications,
+            )
+            PermissionRow(
+                title = "위치 (현재 동네 날씨용)",
+                description = if (locationGranted)
+                    "허용됨 · 지금 있는 동네 날씨를 읽습니다"
+                else
+                    "허용하면 현재 위치 날씨, 허용 안 해도 동탄 기본 날씨로 동작합니다 (선택)",
+                granted = locationGranted,
+                actionLabel = if (locationGranted) "설정" else "허용",
+                onClick = onRequestLocation,
+            )
+            PermissionRow(
+                title = "블루투스 기기",
+                description = if (bluetoothGranted)
+                    "허용됨 · 이어폰·워치 연결 팝업과 배터리 %를 보여 줍니다"
+                else
+                    "허용하면 이어폰·워치가 붙을 때 기기명·배터리를 띄웁니다 (선택)",
+                granted = bluetoothGranted,
+                actionLabel = if (bluetoothGranted) "설정" else "허용",
+                onClick = onRequestBluetooth,
             )
         }
 
@@ -259,29 +290,45 @@ fun MainScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("상태 테스트", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                if (activeScene != null) {
-                    MiniButton("끄기", false) { onSimulate(null) }
+                if (activeScenes.isNotEmpty()) {
+                    MiniButton("모두 끄기", false) { onClearScenes() }
                 }
             }
             Text(
-                text = "권한 없이도 위 미리보기에서 바로 확인할 수 있습니다. 권한을 허용하고 아일랜드를 켜면 실제 화면 위에서도 똑같이 나옵니다.",
+                text = "권한 없이도 위 미리보기에서 바로 확인할 수 있습니다. 여러 개를 켜면 알약을 좌우로 밀어 카드를 넘겨 볼 수 있습니다.",
                 color = TextMuted,
                 fontSize = 11.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SceneButton("🎵 음악 재생", activeScene == IslandSimulation.MUSIC, Modifier.weight(1f)) {
-                    onSimulate(IslandSimulation.MUSIC)
+                SceneButton("🎵 음악 재생", activeScenes.contains(IslandSimulation.MUSIC), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.MUSIC)
                 }
-                SceneButton("💬 카톡 알림", activeScene == IslandSimulation.NOTIFY, Modifier.weight(1f)) {
-                    onSimulate(IslandSimulation.NOTIFY)
+                SceneButton("💬 카톡 알림", activeScenes.contains(IslandSimulation.NOTIFY), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.NOTIFY)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SceneButton("⏱ 타이머", activeScene == IslandSimulation.TIMER, Modifier.weight(1f)) {
-                    onSimulate(IslandSimulation.TIMER)
+                SceneButton("🧭 내비", activeScenes.contains(IslandSimulation.NAV), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.NAV)
                 }
-                SceneButton("⚡ 충전", activeScene == IslandSimulation.CHARGE, Modifier.weight(1f)) {
-                    onSimulate(IslandSimulation.CHARGE)
+                SceneButton("🛵 배달", activeScenes.contains(IslandSimulation.DELIVERY), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.DELIVERY)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SceneButton("↩ 답장 알림", activeScenes.contains(IslandSimulation.REPLY), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.REPLY)
+                }
+                SceneButton("🎧 블루투스", activeScenes.contains(IslandSimulation.BLUETOOTH), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.BLUETOOTH)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SceneButton("⏱ 타이머", activeScenes.contains(IslandSimulation.TIMER), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.TIMER)
+                }
+                SceneButton("⚡ 충전", activeScenes.contains(IslandSimulation.CHARGE), Modifier.weight(1f)) {
+                    onToggleScene(IslandSimulation.CHARGE)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -296,7 +343,7 @@ fun MainScreen(
         Text(
             text = "설치 후 순서: ① 다른 앱 위에 표시 허용 → ② 알림 접근 허용 → ③ (선택) 접근성 오버레이 허용 → ④ 아일랜드 표시 ON\n" +
                 "폴드를 접거나 펴면 screenWidthDp 로 화면을 감지해 커버/메인 보정값이 자동으로 적용됩니다.\n" +
-                "음악·알림은 알림 접근 권한을 허용해야 실제 내용이 표시됩니다.\n" +
+                "음악·알림은 알림 접근 권한을 허용해야 실제 내용이 표시됩니다. 날씨는 위치 권한이 없으면 동탄 기준입니다.\n" +
                 "APK로 직접 설치한 앱은 접근성 항목이 '제한된 설정'으로 막혀 있을 수 있습니다. " +
                 "접근성 설정 → 앱 목록에서 이 앱의 ⋮ → '제한된 설정 허용'을 누른 뒤 켜면 됩니다.",
             color = Color.White.copy(alpha = 0.45f),
@@ -315,6 +362,9 @@ private fun PreviewPanel(
     offsetX: Int,
     onTogglePreview: () -> Unit,
     onPreviewAction: (IslandAction) -> Unit,
+    onPreviewSwipe: (Int) -> Unit,
+    onPreviewReply: (String) -> Unit,
+    onPreviewNotificationAction: (Int) -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
     Box(
@@ -358,6 +408,9 @@ private fun PreviewPanel(
                         ui = previewUi,
                         onToggleExpanded = onTogglePreview,
                         onAction = onPreviewAction,
+                        onSwipe = onPreviewSwipe,
+                        onReply = onPreviewReply,
+                        onNotificationAction = onPreviewNotificationAction,
                         modifier = Modifier
                             .padding(top = 4.dp)
                             .offset(x = travel * fraction),
@@ -379,8 +432,8 @@ private fun PreviewPanel(
             }
         }
         Text(
-            text = if (previewUi.expanded) "아일랜드를 다시 누르면 원래 크기로 줄어듭니다"
-            else "검은 알약을 눌러 확장해 보세요 · 가운데 검은 원은 카메라 홀 자리입니다",
+            text = if (previewUi.expanded) "아일랜드를 다시 누르면 원래 크기로 줄어듭니다 · 좌우로 밀면 카드 전환"
+            else "검은 알약을 눌러 확장 · 좌우로 밀면 다음 카드 · 가운데 검은 원은 카메라 홀 자리입니다",
             color = Color.White.copy(alpha = 0.55f),
             fontSize = 11.sp,
             modifier = Modifier

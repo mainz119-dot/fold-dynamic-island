@@ -33,6 +33,12 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val bluetoothPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         IslandPrefs.init(this)
@@ -79,16 +85,33 @@ class MainActivity : ComponentActivity() {
                         true
                     }
                 }
+                val locationGranted = remember(refreshKey) {
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ) == PackageManager.PERMISSION_GRANTED
+                }
+                val bluetoothGranted = remember(refreshKey) { BluetoothMonitor.hasPermission(context) }
                 val currentIsMain = resources.configuration.screenWidthDp >= 600
 
                 var editingMain by remember { mutableStateOf(currentIsMain) }
-                var scene by remember { mutableStateOf<String?>(null) }
+                // 테스트 장면은 여러 개를 동시에 켤 수 있습니다(좌우 스와이프 확인용).
+                var scenes by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var previewExpanded by remember { mutableStateOf(false) }
+                var previewIndex by remember { mutableStateOf(0) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }
                 var previewMusicPlaying by remember { mutableStateOf(true) }
+                var previewFeedback by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-                // 미리보기 기본 상태에도 실제 기기 시계·배터리·Wi-Fi·소리·알람 상태를 보여 줍니다.
-                val statusMonitor = remember { SystemStatusMonitor(context) }
+                // 미리보기 기본 상태에도 실제 기기 시계·배터리·날씨·Wi-Fi·소리·알람 상태를 보여 줍니다.
+                val previewWeather = remember { WeatherMonitor(context) }
+                DisposableEffect(Unit) {
+                    previewWeather.start()
+                    onDispose { previewWeather.stop() }
+                }
+                val statusMonitor = remember {
+                    SystemStatusMonitor(context) { previewWeather.snapshot() }
+                }
                 var previewStatus by remember { mutableStateOf(statusMonitor.snapshot(force = true)) }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -97,36 +120,53 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(scene) {
-                    if (scene == IslandSimulation.TIMER) {
+                LaunchedEffect(scenes) {
+                    if (scenes.contains(IslandSimulation.TIMER)) {
                         if (previewTimerRemaining <= 0) previewTimerRemaining = 142
-                        while (previewTimerRemaining > 0) {
+                        while (previewTimerRemaining > 0 && scenes.contains(IslandSimulation.TIMER)) {
                             delay(1000L)
                             previewTimerRemaining -= 1
                         }
                     }
                 }
+                LaunchedEffect(previewFeedback) {
+                    if (previewFeedback != null) {
+                        delay(2_500L)
+                        previewFeedback = null
+                    }
+                }
 
                 val profile = if (editingMain) settings.main else settings.cover
-                val sceneData: IslandData = when (scene) {
-                    IslandSimulation.MUSIC -> IslandSimulation.music(playing = previewMusicPlaying)
-                    IslandSimulation.NOTIFY -> IslandSimulation.notification()
-                    IslandSimulation.TIMER -> IslandSimulation.timer(previewTimerRemaining, 169)
-                    IslandSimulation.CHARGE -> IslandSimulation.charging(86)
-                    else -> IslandData()
+                // 켜 둔 장면들을 카드 목록으로 만듭니다. 2개 이상이면 미리보기에서도 밀어서 넘길 수 있습니다.
+                val sceneItems = IslandSimulation.items(
+                    scenes = scenes,
+                    timerRemainingSec = previewTimerRemaining,
+                    timerTotalSec = 169,
+                    batteryPercent = previewStatus.batteryPercent,
+                    playing = previewMusicPlaying,
+                ).map { item ->
+                    val withStatus = if (settings.showStatusBarInIdle) item.copy(status = previewStatus) else item
+                    val feedback = previewFeedback?.takeIf { it.first == withStatus.key }?.second
+                    if (feedback != null) {
+                        withStatus.copy(replyFeedback = feedback, actions = emptyList())
+                    } else {
+                        withStatus
+                    }
                 }
-                // 미리보기의 음악·알림·타이머·충전 장면에도 실제 시각·배터리를 붙여,
-                // 기기에서 보일 Compact 양쪽 끝 모습을 그대로 확인할 수 있게 합니다.
-                val previewData: IslandData = when {
-                    scene == null && settings.showStatusBarInIdle -> IslandData(
-                        mode = IslandMode.IDLE,
-                        batteryPercent = previewStatus.batteryPercent,
-                        charging = previewStatus.charging,
-                        status = previewStatus,
+                val previewItems: List<IslandData> = if (sceneItems.isEmpty()) {
+                    listOf(
+                        IslandData(
+                            mode = IslandMode.IDLE,
+                            batteryPercent = previewStatus.batteryPercent,
+                            charging = previewStatus.charging,
+                            status = if (settings.showStatusBarInIdle) previewStatus else null,
+                        )
                     )
-                    scene != null && settings.showStatusBarInIdle -> sceneData.copy(status = previewStatus)
-                    else -> sceneData
+                } else {
+                    sceneItems
                 }
+                val activeIndex = previewIndex.coerceIn(0, previewItems.size - 1)
+                val previewData = previewItems[activeIndex]
                 val previewUi = IslandUiState(
                     data = previewData,
                     expanded = previewExpanded,
@@ -136,6 +176,8 @@ class MainActivity : ComponentActivity() {
                     offsetX = profile.offsetX,
                     offsetY = profile.offsetY,
                     scale = profile.scale,
+                    itemCount = previewItems.size,
+                    activeIndex = activeIndex,
                 )
 
                 MainScreen(
@@ -144,22 +186,54 @@ class MainActivity : ComponentActivity() {
                     listenerGranted = listenerGranted,
                     notificationsGranted = notificationsGranted,
                     accessibilityGranted = accessibilityGranted,
+                    locationGranted = locationGranted,
+                    bluetoothGranted = bluetoothGranted,
                     currentIsMain = currentIsMain,
                     editingMain = editingMain,
                     previewUi = previewUi,
-                    activeScene = scene,
+                    activeScenes = scenes,
                     onTogglePreview = { previewExpanded = !previewExpanded },
                     onPreviewAction = { action ->
                         when (action) {
                             IslandAction.MEDIA_PLAY_PAUSE -> previewMusicPlaying = !previewMusicPlaying
                             IslandAction.MINIMIZE, IslandAction.CLOSE -> previewExpanded = false
+                            IslandAction.OPEN_PACKAGE -> previewFeedback =
+                                previewData.key to "앱을 여는 중 · 시뮬레이션"
+                            IslandAction.OPEN_NOTIFICATION -> previewFeedback =
+                                previewData.key to "알림 여는 중 · 시뮬레이션"
                             else -> Unit
+                        }
+                    },
+                    onPreviewSwipe = { direction ->
+                        if (previewItems.size > 1) {
+                            val target = ((activeIndex + direction) % previewItems.size + previewItems.size) %
+                                previewItems.size
+                            previewIndex = target
+                        }
+                    },
+                    onPreviewReply = { text ->
+                        previewFeedback = previewData.key to "\"$text\" 전송됨 · 시뮬레이션"
+                    },
+                    onPreviewNotificationAction = { index ->
+                        val action = previewData.actions.getOrNull(index)
+                        if (action != null) {
+                            previewFeedback = previewData.key to "\"${action.title}\" · 시뮬레이션"
                         }
                     },
                     onRequestOverlay = { openOverlaySettings(context) },
                     onOpenListenerSettings = { openListenerSettings(context) },
                     onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
                     onRequestNotifications = { requestNotificationPermissionIfNeeded() },
+                    onRequestLocation = {
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    },
+                    onRequestBluetooth = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            runCatching {
+                                bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            }
+                        }
+                    },
                     onToggleEnabled = { value ->
                         if (value && !canShowIsland(context)) {
                             pendingEnable = true
@@ -168,6 +242,7 @@ class MainActivity : ComponentActivity() {
                             IslandPrefs.setEnabled(value)
                             if (value) {
                                 IslandOverlayService.start(context)
+                                if (scenes.isNotEmpty()) IslandOverlayService.simulate(context, scenes)
                             } else {
                                 IslandOverlayService.stop(context)
                             }
@@ -182,26 +257,44 @@ class MainActivity : ComponentActivity() {
                     },
                     onProfileChange = { isMain, updated -> IslandPrefs.updateProfile(isMain, updated) },
                     onResetProfile = { IslandPrefs.resetProfile(it) },
-                    onSimulate = { newScene ->
-                        scene = newScene
+                    onToggleScene = { scene ->
+                        val wasActive = scenes.contains(scene)
+                        val next = if (wasActive) scenes - scene else scenes + scene
+                        scenes = next
                         previewExpanded = false
-                        if (newScene != null) previewTimerRemaining = 142
+                        previewFeedback = null
+                        if (!wasActive) {
+                            if (scene == IslandSimulation.TIMER) previewTimerRemaining = 142
+                            previewIndex = IslandSimulation.all.filter { next.contains(it) }
+                                .indexOf(scene)
+                                .coerceAtLeast(0)
+                        }
                         if (settings.enabled) {
-                            if (newScene == null) {
+                            if (next.isEmpty()) {
                                 IslandOverlayService.clearSimulation(context)
                             } else {
-                                IslandOverlayService.simulate(context, newScene)
+                                IslandOverlayService.simulate(context, next)
                             }
                         }
                     },
+                    onClearScenes = {
+                        scenes = emptySet()
+                        previewFeedback = null
+                        previewExpanded = false
+                        previewIndex = 0
+                        if (settings.enabled) IslandOverlayService.clearSimulation(context)
+                    },
                     onTimerStart = { minutes ->
-                        scene = IslandSimulation.TIMER
+                        scenes = scenes + IslandSimulation.TIMER
                         previewTimerRemaining = minutes * 60
                         previewExpanded = false
+                        previewIndex = IslandSimulation.all.filter { scenes.contains(it) }
+                            .indexOf(IslandSimulation.TIMER)
+                            .coerceAtLeast(0)
                         if (settings.enabled) IslandOverlayService.startTimer(context, minutes)
                     },
                     onTimerStop = {
-                        scene = null
+                        scenes = scenes - IslandSimulation.TIMER
                         if (settings.enabled) IslandOverlayService.stopTimer(context)
                     },
                 )

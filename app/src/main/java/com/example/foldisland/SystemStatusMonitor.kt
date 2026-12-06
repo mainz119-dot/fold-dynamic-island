@@ -42,7 +42,24 @@ data class SystemStatus(
     /** 다음 알람 시각 'H:mm'. 알람이 없으면 빈 문자열입니다. */
     val nextAlarmText: String = "",
     val airplaneMode: Boolean = false,
+    /** 현재 기온(℃). 날씨를 아직 못 받아 왔으면 null. */
+    val temperatureC: Int? = null,
+    /** Open-Meteo WMO weather code. 날씨를 아직 못 받아 왔으면 null. */
+    val weatherCode: Int? = null,
+    /** 날씨 이모지(예: 🌧️). temperatureC 가 null 이면 빈 문자열. */
+    val weatherGlyph: String = "",
+    /** 날씨 한글 설명(예: 비). */
+    val weatherLabel: String = "",
+    /** 어디 날씨인지(예: 동탄). 위치를 못 읽었으면 빈 문자열. */
+    val weatherPlace: String = "",
 ) {
+    /** 알약에 날씨를 붙일 수 있는지. */
+    val hasWeather: Boolean get() = temperatureC != null
+
+    /** 알약에 그릴 날씨 문구(예: `🌧️7°`). */
+    val weatherText: String
+        get() = if (temperatureC == null) "" else "$weatherGlyph${temperatureC}°"
+
     /** 알약 왼쪽에 미니 아이콘을 붙일 필요가 있는지 (평소에는 시계만). */
     val needsSoundIcon: Boolean get() = soundMode != SoundMode.RING
 
@@ -55,7 +72,11 @@ data class SystemStatus(
  * 시각은 매 호출마다 갱신하고, 나머지 값은 [POLL_INTERVAL_MS] 마다(또는 [force]) 다시 읽습니다.
  * 0.5초 티커에서 불러도 ConnectivityManager/배터리 조회가 매번 일어나지 않습니다.
  */
-class SystemStatusMonitor(context: Context) {
+class SystemStatusMonitor(
+    context: Context,
+    /** 날씨 공급자. 오버레이 서비스가 WeatherMonitor 를 물려 줍니다. 없으면 날씨 없이 동작합니다. */
+    private val weatherProvider: (() -> WeatherReading?)? = null,
+) {
 
     companion object {
         private const val POLL_INTERVAL_MS = 5_000L
@@ -94,6 +115,7 @@ class SystemStatusMonitor(context: Context) {
     private fun readDevice(): SystemStatus {
         val battery = readBattery()
         val alarm = nextAlarmText()
+        val weather = runCatching { weatherProvider?.invoke() }.getOrNull()
         return SystemStatus(
             batteryPercent = battery.first,
             charging = battery.second,
@@ -102,6 +124,11 @@ class SystemStatusMonitor(context: Context) {
             alarmSet = alarm.isNotEmpty(),
             nextAlarmText = alarm,
             airplaneMode = isAirplaneMode(),
+            temperatureC = weather?.temperatureC,
+            weatherCode = weather?.code,
+            weatherGlyph = weather?.glyph.orEmpty(),
+            weatherLabel = weather?.label.orEmpty(),
+            weatherPlace = weather?.locationLabel.orEmpty(),
         )
     }
 

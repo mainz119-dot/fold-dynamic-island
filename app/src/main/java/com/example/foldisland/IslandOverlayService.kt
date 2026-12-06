@@ -53,7 +53,8 @@ import kotlin.math.roundToInt
  *   TYPE_ACCESSIBILITY_OVERLAY 창으로 상태바 맨 위에서도 터치를 직접 받습니다.
  *   꺼져 있으면 기존 TYPE_APPLICATION_OVERLAY 창으로 자동 폴백합니다. (두 창이 동시에 뜨지 않음)
  * - 접힘(커버)/펼침(메인) 화면을 screenWidthDp 로 자동 감지해 각각 저장된 보정값을 적용합니다.
- * - 음악·알림·타이머·충전을 하나의 알약에 통합해 보여 줍니다.
+ * - 음악·알림·타이머·충전·내비·블루투스를 **카드 목록**으로 모아 하나의 알약에 보여 주고,
+ *   좌우 스와이프로 카드를 넘깁니다. (`IslandRepository`)
  */
 class IslandOverlayService : Service() {
 
@@ -64,6 +65,7 @@ class IslandOverlayService : Service() {
         const val ACTION_CLEAR_SIMULATION = "com.example.foldisland.action.CLEAR_SIMULATION"
         const val ACTION_TIMER_START = "com.example.foldisland.action.TIMER_START"
         const val ACTION_TIMER_STOP = "com.example.foldisland.action.TIMER_STOP"
+        const val EXTRA_SCENES = "scenes"
         const val EXTRA_SCENE = "scene"
         const val EXTRA_MINUTES = "minutes"
 
@@ -76,11 +78,29 @@ class IslandOverlayService : Service() {
         /** 확장 시 알약 최대 폭(dp). 창 폭을 아직 재지 못했을 때의 화면 밖 넘침 방지 기준입니다. */
         private const val EXPANDED_MAX_WIDTH_DP = 376f
 
+        /** 일반 알림 카드가 아일랜드에 머무는 시간. 이 시간이 지나면 다음 카드로 넘어갑니다. */
+        private const val NOTIFICATION_WINDOW_MS = 60_000L
+
+        /** 내비·배달 알림이 갱신되지 않은 채 이만큼 지나면 낡은 카드로 보고 내립니다. */
+        private const val LIVE_STALE_MS = 30 * 60 * 1000L
+
+        /** 블루투스 연결 팝업이 떠 있는 시간. */
+        private const val BLUETOOTH_POPUP_MS = 5_000L
+
+        /** 원터치 답장 결과를 보여 주는 시간. */
+        private const val REPLY_FEEDBACK_MS = 2_500L
+
         fun start(context: Context) = send(context, ACTION_START, null)
 
         fun stop(context: Context) = send(context, ACTION_STOP, null)
 
-        fun simulate(context: Context, scene: String) = send(context, ACTION_SIMULATE, scene)
+        /** 켜 둘 테스트 장면 목록을 통째로 넘깁니다(여러 개면 스와이프로 넘겨 볼 수 있습니다). */
+        fun simulate(context: Context, scenes: Collection<String>) {
+            val intent = Intent(context, IslandOverlayService::class.java)
+                .setAction(ACTION_SIMULATE)
+                .putStringArrayListExtra(EXTRA_SCENES, ArrayList(scenes))
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
 
         fun clearSimulation(context: Context) = send(context, ACTION_CLEAR_SIMULATION, null)
 
@@ -118,19 +138,35 @@ class IslandOverlayService : Service() {
     private val uiState = MutableStateFlow(IslandUiState())
 
     private var expanded = false
-    private var simulatedScene: String? = null
+    private var simulatedScenes = linkedSetOf<String>()
     private var simulatedPlaying = true
     private var timerEndAt = 0L
     private var timerTotalSec = 0
-    private var notificationSince = 0L
-    private var notificationDismissed = true
     private var batteryPercent = -1
     private var charging = false
     private var isMainScreen = false
     private var screenWidthDp = 360
     private var media: MediaSnapshot? = null
     private var mediaMonitor: MediaMonitor? = null
-    private val statusMonitor by lazy { SystemStatusMonitor(this) }
+    private val weatherMonitor by lazy { WeatherMonitor(this) }
+    private val statusMonitor by lazy { SystemStatusMonitor(this) { weatherMonitor.snapshot() } }
+    private var bluetoothMonitor: BluetoothMonitor? = null
+    private var bluetoothDevice: BluetoothDeviceInfo? = null
+    private var bluetoothPopupUntil = 0L
+
+    /** 새 카드가 들어오면 그 카드로 바로 넘어가도록 잠시 기억합니다. */
+    private var pendingSelectKey: String? = null
+
+    /** 사용자가 '닫기' 로 내린 내비·배달 카드(앱 알림이 사라지면 자동 해제). */
+    private val hiddenLiveKeys = mutableSetOf<String>()
+
+    /** 원터치 답장 결과 표시: 알림 키 → (문구, 만료 시각). */
+    private val replyFeedback = mutableMapOf<String, Pair<String, Long>>()
+
+    /** 시뮬레이션 장면에서 누른 버튼의 결과 표시: 모드 → (문구, 만료 시각). */
+    private val simFeedback = mutableMapOf<IslandMode, Pair<String, Long>>()
+
+    private var tick = 0
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -138,10 +174,13 @@ class IslandOverlayService : Service() {
             if (timerEndAt > 0L && System.currentTimeMillis() >= timerEndAt) {
                 timerEndAt = 0L
                 timerTotalSec = 0
-                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                simulatedScenes.remove(IslandSimulation.TIMER)
                 vibrateOnce()
             }
             refreshIsland()
+            tick++
+            // 블루투스 권한을 나중에 허용해도 다음 tick 에서 리시버가 붙도록 합니다(멱등).
+            if (tick % 10 == 0) bluetoothMonitor?.start()
             mainHandler.postDelayed(this, 500L)
         }
     }
@@ -192,9 +231,11 @@ class IslandOverlayService : Service() {
         startAsForeground()
         showOverlay()
         observeSettings()
-        observeNotifications()
+        observeBridge()
         registerBattery()
         startMediaMonitor()
+        startWeather()
+        startBluetooth()
         mainHandler.post(ticker)
     }
 
@@ -210,24 +251,37 @@ class IslandOverlayService : Service() {
                 refreshIsland()
             }
             ACTION_SIMULATE -> {
-                simulatedScene = intent.getStringExtra(EXTRA_SCENE)
+                val previous = simulatedScenes.toSet()
+                val scenes = intent.getStringArrayListExtra(EXTRA_SCENES)?.toSet()
+                    ?: intent.getStringExtra(EXTRA_SCENE)?.let { setOf(it) }
+                    ?: emptySet()
+                simulatedScenes.clear()
+                simulatedScenes.addAll(scenes)
                 simulatedPlaying = true
-                if (simulatedScene == IslandSimulation.TIMER && timerEndAt == 0L) {
+                if (scenes.contains(IslandSimulation.TIMER) && timerEndAt == 0L) {
                     startTimerSeconds(142)
                 }
+                if (!scenes.contains(IslandSimulation.TIMER) &&
+                    previous.contains(IslandSimulation.TIMER)
+                ) {
+                    stopTimer()
+                }
+                // 방금 새로 켠 장면으로 화면을 옮겨, 버튼을 누른 즉시 그 카드가 보이게 합니다.
+                val added = scenes.firstOrNull { !previous.contains(it) }
+                if (added != null) pendingSelectKey = IslandSimulation.keyFor(added)
                 setExpanded(false)
                 refreshIsland()
             }
             ACTION_CLEAR_SIMULATION -> {
-                simulatedScene = null
+                simulatedScenes.clear()
                 refreshIsland()
             }
             ACTION_TIMER_START -> {
-                simulatedScene = null
+                simulatedScenes.remove(IslandSimulation.TIMER)
                 startTimerSeconds(intent.getIntExtra(EXTRA_MINUTES, 1) * 60)
             }
             ACTION_TIMER_STOP -> {
-                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                simulatedScenes.remove(IslandSimulation.TIMER)
                 stopTimer()
             }
             else -> Unit
@@ -259,6 +313,8 @@ class IslandOverlayService : Service() {
         runCatching { unregisterComponentCallbacks(this) }
         runCatching { unregisterReceiver(batteryReceiver) }
         mediaMonitor?.stop()
+        bluetoothMonitor?.stop()
+        runCatching { weatherMonitor.stop() }
         IslandAccessibilityService.removeConnectionListener(accessibilityListener)
         composeView?.let { view -> runCatching { if (view.parent != null) activeWindowManager.removeView(view) } }
         composeView = null
@@ -292,6 +348,9 @@ class IslandOverlayService : Service() {
                     ui = ui,
                     onToggleExpanded = { setExpanded(!expanded) },
                     onAction = { handleAction(it) },
+                    onSwipe = { direction -> swipe(direction) },
+                    onReply = { text -> handleQuickReply(text) },
+                    onNotificationAction = { index -> handleNotificationAction(index) },
                 )
             }
         }
@@ -485,14 +544,31 @@ class IslandOverlayService : Service() {
         }
     }
 
-    private fun observeNotifications() {
+    /** 새 알림·내비 진행 알림이 들어오면 그 카드로 바로 넘어가도록 합니다. */
+    private fun observeBridge() {
         scope.launch {
-            IslandBridge.notification.collect { item ->
-                if (item == null) return@collect
-                notificationSince = System.currentTimeMillis()
-                notificationDismissed = false
-                simulatedScene = null
-                setExpanded(false)
+            IslandBridge.notifications.collect { list ->
+                val newest = list.firstOrNull()
+                if (newest != null) {
+                    val key = "ntf:" + newest.key
+                    if (IslandRepository.items.none { it.key == key }) {
+                        pendingSelectKey = key
+                        setExpanded(false)
+                    }
+                }
+                refreshIsland()
+            }
+        }
+        scope.launch {
+            IslandBridge.live.collect { list ->
+                val newest = list.firstOrNull()
+                if (newest != null) {
+                    val key = "live:" + newest.packageName
+                    if (IslandRepository.items.none { it.key == key }) {
+                        pendingSelectKey = key
+                    }
+                }
+                if (list.isEmpty()) hiddenLiveKeys.clear()
                 refreshIsland()
             }
         }
@@ -503,26 +579,46 @@ class IslandOverlayService : Service() {
         expanded = value
         uiState.update { it.copy(expanded = value) }
         applyWindowPosition(animated = true)
-        if (value) notificationSince = System.currentTimeMillis()
+    }
+
+    private fun swipe(direction: Int) {
+        if (direction > 0) IslandRepository.next() else IslandRepository.prev()
+        refreshIsland()
     }
 
     private fun handleAction(action: IslandAction) {
+        val current = IslandRepository.current
         when (action) {
             IslandAction.CLOSE -> {
-                notificationDismissed = true
+                closeCurrent(current)
                 setExpanded(false)
                 refreshIsland()
             }
             IslandAction.MINIMIZE -> setExpanded(false)
             IslandAction.OPEN_NOTIFICATION -> {
-                val intent = IslandBridge.notification.value?.contentIntent
-                if (intent != null) runCatching { intent.send() }
-                notificationDismissed = true
+                val sbnKey = current?.let { notificationKeyOf(it) }
+                val item = sbnKey?.let { key ->
+                    IslandBridge.notifications.value.firstOrNull { it.key == key }
+                }
+                if (item != null) {
+                    IslandNotificationGateway.openContent(this, item)
+                    IslandNotificationGateway.dismiss(item.key)
+                } else {
+                    // 시뮬레이션 카드: 화면 피드백만 보여 줍니다.
+                    current?.let { showSimFeedback(it.mode, "앱을 여는 중 · 시뮬레이션") }
+                }
+                setExpanded(false)
+                refreshIsland()
+            }
+            IslandAction.OPEN_PACKAGE -> {
+                val packageName = current?.packageName.orEmpty()
+                if (packageName.isNotBlank()) openApp(packageName)
+                else current?.let { showSimFeedback(it.mode, "앱을 여는 중 · 시뮬레이션") }
                 setExpanded(false)
                 refreshIsland()
             }
             IslandAction.MEDIA_PLAY_PAUSE -> {
-                if (simulatedScene == IslandSimulation.MUSIC) {
+                if (simulatedScenes.contains(IslandSimulation.MUSIC)) {
                     simulatedPlaying = !simulatedPlaying
                     refreshIsland()
                 } else {
@@ -535,15 +631,106 @@ class IslandOverlayService : Service() {
             IslandAction.OPEN_MEDIA_APP -> openMediaApp()
             IslandAction.TIMER_ADD_MINUTE -> extendTimer()
             IslandAction.TIMER_STOP -> {
-                if (simulatedScene == IslandSimulation.TIMER) simulatedScene = null
+                simulatedScenes.remove(IslandSimulation.TIMER)
                 stopTimer()
             }
             IslandAction.TIMER_START -> {
-                simulatedScene = null
+                simulatedScenes.remove(IslandSimulation.TIMER)
                 startTimerSeconds(60)
             }
         }
     }
+
+    /** '닫기' — 지금 카드만 내립니다(다른 카드는 그대로 남아 스와이프로 볼 수 있습니다). */
+    private fun closeCurrent(current: IslandData?) {
+        when (current?.mode) {
+            IslandMode.NOTIFICATION -> {
+                val sbnKey = notificationKeyOf(current)
+                if (sbnKey.isNotBlank() && IslandBridge.notifications.value.any { it.key == sbnKey }) {
+                    IslandNotificationGateway.dismiss(sbnKey)
+                } else {
+                    simulatedScenes.remove(IslandSimulation.NOTIFY)
+                    simulatedScenes.remove(IslandSimulation.REPLY)
+                }
+            }
+            IslandMode.LIVE -> {
+                if (current.key.startsWith("sim:")) {
+                    simulatedScenes.remove(IslandSimulation.NAV)
+                    simulatedScenes.remove(IslandSimulation.DELIVERY)
+                } else {
+                    hiddenLiveKeys.add(current.key)
+                }
+            }
+            IslandMode.BLUETOOTH -> {
+                bluetoothPopupUntil = 0L
+                simulatedScenes.remove(IslandSimulation.BLUETOOTH)
+            }
+            IslandMode.MUSIC -> simulatedScenes.remove(IslandSimulation.MUSIC)
+            IslandMode.TIMER -> {
+                simulatedScenes.remove(IslandSimulation.TIMER)
+                stopTimer()
+            }
+            IslandMode.CHARGING -> Unit
+            IslandMode.IDLE, null -> Unit
+        }
+    }
+
+    /**
+     * 알림 액션(읽음·확인) 실행. 실제 알림이면 `PendingIntent` 를 보내고 상태바에서도 지웁니다.
+     * 시뮬레이션 카드면 화면 피드백만 보여 줍니다.
+     */
+    private fun handleNotificationAction(index: Int) {
+        val current = IslandRepository.current ?: return
+        val action = current.actions.getOrNull(index) ?: return
+        if (action.isReply) {
+            // 답장 액션은 원터치 칩으로만 보냅니다.
+            return
+        }
+        val sbnKey = notificationKeyOf(current)
+        val delivered = IslandNotificationGateway.sendAction(action)
+        if (delivered) {
+            IslandNotificationGateway.dismiss(sbnKey)
+            vibrateShort()
+        } else {
+            showSimFeedback(current.mode, "\"${action.title}\" · 시뮬레이션")
+        }
+        setExpanded(false)
+        refreshIsland()
+    }
+
+    /**
+     * 원터치 빠른 답장.
+     *
+     * `RemoteInput` 결과를 담아 실제 알림 액션을 보내고, 2.5초 동안 `"응" 전송됨` 을 보여 준 뒤
+     * 카드를 내립니다. 오버레이 창이 포커스를 잡지 않아 키보드가 뜨지 않으므로 칩으로 답합니다.
+     */
+    private fun handleQuickReply(text: String) {
+        val current = IslandRepository.current ?: return
+        if (current.mode != IslandMode.NOTIFICATION) return
+        val replyAction = current.actions.firstOrNull { it.isReply }
+        val sbnKey = notificationKeyOf(current)
+        val delivered = replyAction != null && IslandNotificationGateway.sendQuickReply(replyAction, text)
+        if (delivered) {
+            replyFeedback[sbnKey] = "\"$text\" 전송됨" to (System.currentTimeMillis() + REPLY_FEEDBACK_MS)
+            vibrateShort()
+            mainHandler.postDelayed({
+                IslandBridge.removeNotification(sbnKey)
+                replyFeedback.remove(sbnKey)
+                refreshIsland()
+            }, REPLY_FEEDBACK_MS)
+        } else {
+            simFeedback[current.mode] = "\"$text\" 전송됨 · 시뮬레이션" to
+                (System.currentTimeMillis() + REPLY_FEEDBACK_MS)
+        }
+        refreshIsland()
+    }
+
+    private fun showSimFeedback(mode: IslandMode, text: String) {
+        simFeedback[mode] = text to (System.currentTimeMillis() + REPLY_FEEDBACK_MS)
+        refreshIsland()
+    }
+
+    private fun notificationKeyOf(data: IslandData): String = data.key.removePrefix("ntf:")
 
     /**
      * 재생 중인 앱(예: 스포티파이)을 화면 앞으로 엽니다.
@@ -561,15 +748,6 @@ class IslandOverlayService : Service() {
         if (opened) return
         // 세션이 없거나 실패하면 패키지 런처 인텐트로 실행합니다.
         openApp(packageName)
-    }
-
-    private fun notificationActive(): Boolean {
-        if (notificationDismissed) return false
-        if (IslandBridge.notification.value == null) return false
-        val age = System.currentTimeMillis() - notificationSince
-        if (expanded && uiState.value.data.mode == IslandMode.NOTIFICATION) return true
-        val limit = if (media?.isPlaying == true) 10_000L else 30_000L
-        return age < limit
     }
 
     /** 현재 화면이 펼친 메인 화면인지, 오버레이가 쓸 화면 폭이 얼마인지 계산합니다. */
@@ -607,47 +785,152 @@ class IslandOverlayService : Service() {
         applyWindowPosition(animated = false)
     }
 
+    /** 화면에 살아 있는 카드들을 모아 순서를 정하고, 지금 볼 카드를 그립니다. */
     private fun refreshIsland() {
+        val now = System.currentTimeMillis()
         val settings = IslandPrefs.settings
         val remaining = timerRemainingSec()
         val total = if (timerTotalSec > 0) timerTotalSec else 1
         val battery = if (batteryPercent >= 0) batteryPercent else 0
-        val mediaData = media?.toIslandData()
-        val notificationData = IslandBridge.notification.value?.let { IslandBridge.toIslandData(it) }
-        // 시계·배터리 알약(기본 ON)을 쓰는 동안에는 Idle 뿐 아니라
-        // 음악·알림·타이머·충전 Compact 에서도 같은 시각·배터리를 함께 내려 줍니다.
+        // 시계·배터리 알약(기본 ON)을 쓰는 동안에는 Idle 뿐 아니라 모든 Compact·Expanded 에서
+        // 같은 시각·배터리·날씨를 함께 내려 줍니다.
         val status = if (settings.showStatusBarInIdle) statusMonitor.snapshot() else null
 
-        val data: IslandData = when {
-            simulatedScene != null -> when (simulatedScene) {
-                IslandSimulation.TIMER ->
-                    if (timerEndAt > 0L) IslandSimulation.timer(remaining, total, batteryPercent)
-                    else IslandSimulation.timer(142, 169, batteryPercent)
-                IslandSimulation.MUSIC ->
-                    IslandSimulation.music(
-                        playing = simulatedPlaying,
-                        positionMs = if (simulatedPlaying) 84_000L else 120_000L,
-                    )
-                IslandSimulation.NOTIFY -> notificationData ?: IslandSimulation.notification()
-                else -> IslandSimulation.charging(battery, charging)
+        val items = mutableListOf<IslandData>()
+
+        // 1) 블루투스 연결 팝업 — 가장 앞(최상단)에 5초만.
+        if (now < bluetoothPopupUntil) {
+            bluetoothDevice?.let { items += IslandSimulation.bluetooth(it) }
+        }
+
+        // 2) 테스트 시뮬레이션 카드
+        val simModes = simulatedScenes.map { modeOf(it) }.toSet()
+        if (simulatedScenes.isNotEmpty()) {
+            IslandSimulation.items(
+                scenes = simulatedScenes,
+                timerRemainingSec = if (remaining > 0) remaining else 142,
+                timerTotalSec = if (total > 1) total else 169,
+                batteryPercent = batteryPercent,
+                playing = simulatedPlaying,
+            ).forEach { scene ->
+                val feedback = simFeedback[scene.mode]?.takeIf { now < it.second }?.first
+                items += if (feedback != null) scene.copy(replyFeedback = feedback) else scene
             }
-            notificationActive() && notificationData != null -> notificationData
-            mediaData != null && mediaData.isPlaying -> mediaData
-            timerEndAt > 0L -> IslandSimulation.timer(remaining, total, batteryPercent)
-            // 시계·배터리 알약을 쓰는 동안에는 알약을 충전 화면이 차지하지 않고,
-            // 시계 옆에 초록 ⚡ 와 배터리 % 로 충전 상태를 함께 보여 줍니다.
-            charging && settings.showCharging && status == null -> IslandSimulation.charging(battery, true)
-            expanded && mediaData != null -> mediaData
-            else -> IslandData(
+        }
+
+        // 3) 내비·배달 실시간 진행 (음악과 별도 칸)
+        if (!simModes.contains(IslandMode.LIVE)) {
+            IslandBridge.live.value
+                .filter { now - it.updatedAt < LIVE_STALE_MS }
+                .forEach { live ->
+                    val data = IslandBridge.liveData(live)
+                    if (data.key !in hiddenLiveKeys) items += data
+                }
+        }
+
+        // 4) 최근 일반 알림 (최대 5개)
+        if (!simModes.contains(IslandMode.NOTIFICATION)) {
+            IslandBridge.notifications.value.forEach { item ->
+                if (!notificationVisible(item, now)) return@forEach
+                val data = IslandBridge.notificationData(item)
+                val feedback = replyFeedback[item.key]?.takeIf { now < it.second }?.first
+                items += if (feedback != null) {
+                    data.copy(replyFeedback = feedback, actions = emptyList())
+                } else {
+                    data
+                }
+            }
+        }
+
+        // 5) 음악
+        val mediaData = media?.toIslandData()
+        if (!simModes.contains(IslandMode.MUSIC) &&
+            mediaData != null && mediaData.isPlaying
+        ) {
+            items += mediaData.copy(key = "media:" + mediaData.mediaPackageName)
+        }
+
+        // 6) 타이머
+        if (!simModes.contains(IslandMode.TIMER) && timerEndAt > 0L) {
+            items += IslandSimulation.timer(remaining, total, batteryPercent)
+        }
+
+        // 7) 아무 카드도 없을 때만 충전 알약 (시계·배터리 알약을 쓰지 않을 때)
+        if (items.isEmpty() && charging && settings.showCharging && status == null) {
+            items += IslandSimulation.charging(battery, true)
+        }
+
+        val wanted = pendingSelectKey
+        if (wanted != null) {
+            IslandRepository.update(items)
+            IslandRepository.select(wanted)
+            pendingSelectKey = null
+        } else {
+            IslandRepository.update(items)
+        }
+
+        val current = IslandRepository.current
+        val data = if (current != null) {
+            if (status != null) current.copy(status = status) else current
+        } else {
+            IslandData(
                 mode = IslandMode.IDLE,
                 batteryPercent = batteryPercent,
                 charging = charging,
                 status = status,
             )
         }
-        // status 가 있으면 어떤 모드든 함께 담아, Compact 양쪽 끝의 시계·배터리가 사라지지 않게 합니다.
-        val shown = if (status != null) data.copy(status = status) else data
-        uiState.update { it.copy(data = shown) }
+        val count = IslandRepository.count.coerceAtLeast(1)
+        val index = if (IslandRepository.count == 0) 0 else IslandRepository.index
+        uiState.update { it.copy(data = data, itemCount = count, activeIndex = index) }
+    }
+
+    private fun modeOf(scene: String): IslandMode = when (scene) {
+        IslandSimulation.MUSIC -> IslandMode.MUSIC
+        IslandSimulation.NOTIFY, IslandSimulation.REPLY -> IslandMode.NOTIFICATION
+        IslandSimulation.NAV, IslandSimulation.DELIVERY -> IslandMode.LIVE
+        IslandSimulation.BLUETOOTH -> IslandMode.BLUETOOTH
+        IslandSimulation.TIMER -> IslandMode.TIMER
+        else -> IslandMode.CHARGING
+    }
+
+    /** 일반 알림 카드의 수명. 펼쳐서 보고 있는 동안에는 사라지지 않습니다. */
+    private fun notificationVisible(item: IslandNotification, now: Long): Boolean {
+        if (now - item.timestamp < NOTIFICATION_WINDOW_MS) return true
+        val activeKey = IslandRepository.current?.key
+        if (expanded && activeKey == "ntf:" + item.key) return true
+        val feedback = replyFeedback[item.key]
+        if (feedback != null && now < feedback.second) return true
+        return false
+    }
+
+    // -------------------------------------------------------- 날씨 / 블루투스
+
+    private fun startWeather() {
+        runCatching { weatherMonitor.start() }
+    }
+
+    private fun startBluetooth() {
+        val monitor = BluetoothMonitor(this) { event ->
+            when (event) {
+                is BluetoothMonitor.Event.Connected -> {
+                    bluetoothDevice = event.device
+                    bluetoothPopupUntil = System.currentTimeMillis() + BLUETOOTH_POPUP_MS
+                    pendingSelectKey = "bt:" + event.device.address
+                    setExpanded(false)
+                    refreshIsland()
+                }
+                is BluetoothMonitor.Event.BatteryChanged -> {
+                    val shown = bluetoothDevice
+                    if (shown != null && shown.address == event.device.address) {
+                        bluetoothDevice = shown.copy(batteryPercent = event.device.batteryPercent)
+                        refreshIsland()
+                    }
+                }
+            }
+        }
+        bluetoothMonitor = monitor
+        monitor.start()
     }
 
     // -------------------------------------------------------- 음악 / 배터리
@@ -684,6 +967,14 @@ class IslandOverlayService : Service() {
     }
 
     private fun vibrateOnce() {
+        vibrate(400L)
+    }
+
+    private fun vibrateShort() {
+        vibrate(40L)
+    }
+
+    private fun vibrate(durationMs: Long) {
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
@@ -691,7 +982,9 @@ class IslandOverlayService : Service() {
                 @Suppress("DEPRECATION")
                 getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
             }
-            vibrator.vibrate(android.os.VibrationEffect.createOneShot(400L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator.vibrate(
+                android.os.VibrationEffect.createOneShot(durationMs, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+            )
         }
     }
 

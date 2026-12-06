@@ -8,31 +8,76 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** 알림 접근 권한 서비스가 받은 알림 한 건. */
 data class IslandNotification(
+    /** 상태바 알림의 고유 키(`StatusBarNotification.key`). 닫기·답장에 씁니다. */
+    val key: String = "",
     val appLabel: String,
     val title: String,
     val text: String,
     val icon: Bitmap?,
     val timestamp: Long,
     val contentIntent: PendingIntent?,
-)
+    val packageName: String = "",
+    val actions: List<IslandNotificationAction> = emptyList(),
+) {
+    val replyable: Boolean get() = actions.any { it.isReply }
+}
 
-/** 앱 안에서 들어온 알림을 오버레이 서비스로 넘기는 다리 역할. */
+/**
+ * 알림 접근 서비스가 받은 알림·내비·배달 진행 상황을 오버레이 서비스로 넘기는 다리 역할.
+ *
+ * 최근 알림은 최대 [MAX_RECENT] 개까지 남겨, 좌우 스와이프로 지난 알림까지 되돌아볼 수 있습니다.
+ */
 object IslandBridge {
 
-    private val _notification = MutableStateFlow<IslandNotification?>(null)
-    val notification: StateFlow<IslandNotification?> = _notification.asStateFlow()
+    const val MAX_RECENT = 5
+    private const val MAX_LIVE = 3
 
-    fun push(item: IslandNotification) {
-        _notification.value = item
+    private val _notifications = MutableStateFlow<List<IslandNotification>>(emptyList())
+    val notifications: StateFlow<List<IslandNotification>> = _notifications.asStateFlow()
+
+    private val _live = MutableStateFlow<List<LiveActivity>>(emptyList())
+    val live: StateFlow<List<LiveActivity>> = _live.asStateFlow()
+
+    /** 새 알림이 들어오면 맨 앞에 놓고, 같은 키는 갱신합니다. */
+    fun pushNotification(item: IslandNotification) {
+        _notifications.value = (listOf(item) + _notifications.value.filterNot { it.key == item.key })
+            .take(MAX_RECENT)
     }
 
-    fun toIslandData(item: IslandNotification): IslandData = IslandData(
+    fun removeNotification(key: String) {
+        if (key.isEmpty()) return
+        _notifications.value = _notifications.value.filterNot { it.key == key }
+    }
+
+    /** 내비·배달 진행 알림은 패키지당 한 칸으로 갱신합니다. */
+    fun pushLive(item: LiveActivity) {
+        _live.value = (listOf(item) + _live.value.filterNot {
+            it.packageName == item.packageName || it.key == item.key
+        }).take(MAX_LIVE)
+    }
+
+    fun removeLive(key: String) {
+        if (key.isEmpty()) return
+        _live.value = _live.value.filterNot { it.key == key }
+    }
+
+    fun notificationData(item: IslandNotification): IslandData = IslandData(
         mode = IslandMode.NOTIFICATION,
+        key = "ntf:" + item.key,
         title = item.title.ifBlank { item.appLabel },
         subtitle = item.text,
         badge = "방금",
         glyph = "💬",
         appLabel = item.appLabel,
         icon = item.icon,
+        packageName = item.packageName,
+        actions = item.actions,
     )
+
+    fun liveData(item: LiveActivity): IslandData = LiveActivityParser.toIslandData(item)
+
+    fun clearAll() {
+        _notifications.value = emptyList()
+        _live.value = emptyList()
+    }
 }

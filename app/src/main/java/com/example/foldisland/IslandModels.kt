@@ -1,11 +1,29 @@
 package com.example.foldisland
 
+import android.app.PendingIntent
 import android.graphics.Bitmap
 
 /** 아일랜드가 보여 줄 수 있는 상태들. */
-enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING }
+enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING, LIVE, BLUETOOTH }
 
-/** 아일랜드에 그릴 실제 내용. 한 번에 한 상태만 표시합니다. */
+/** 내버게이션·배달·호출 알림의 종류. 왼쪽 아이콘(🧭/🛵/🚕)을 고를 때 씁니다. */
+enum class LiveKind { NAVIGATION, DELIVERY, RIDE, TRANSPORT }
+
+/**
+ * 알림에 달린 액션 하나.
+ *
+ * - [isReply] 가 true 면 `RemoteInput`(빠른 답장)을 가진 액션이라, 아일랜드에서는
+ *   오버레이 키보드 충돌을 피하기 위해 원터치 답장 칩으로 전송합니다.
+ * - [replyKey] 는 `RemoteInput` 의 resultKey 입니다. 답장 결과를 넣을 때 필요합니다.
+ */
+data class IslandNotificationAction(
+    val title: String,
+    val actionIntent: PendingIntent? = null,
+    val isReply: Boolean = false,
+    val replyKey: String = "",
+)
+
+/** 아일랜드에 그릴 실제 내용. 동시에 여러 개가 살아 있을 수 있고, 좌우 스와이프로 고릅니다. */
 data class IslandData(
     val mode: IslandMode = IslandMode.IDLE,
     val title: String = "",
@@ -24,8 +42,27 @@ data class IslandData(
     val icon: Bitmap? = null,
     /** 음악일 때 재생 중인 앱 패키지(예: com.spotify.music). '앱 열기'에 사용합니다. */
     val mediaPackageName: String = "",
-    /** Idle 알약에 표시할 기기 상태(시계·배터리·Wi-Fi·소리·알람·비행기 모드). null 이면 기존 점 알약입니다. */
+    /** Idle 알약에 표시할 기기 상태(시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드). */
     val status: SystemStatus? = null,
+    /**
+     * 여러 카드 중에서 같은 카드를 계속 가리키기 위한 고유 키.
+     * 예: `media:com.spotify.music`, `ntf:0|com.kakao.talk|42`, `live:com.skt.tmap.ku`, `timer`.
+     */
+    val key: String = "",
+    /** '앱 열기 ↗' 로 실행할 패키지(내비·배달·알림). */
+    val packageName: String = "",
+    /** 내비·배달 진행률 0~1. -1 이면 진행률이 없는 알림입니다. */
+    val progressFraction: Float = -1f,
+    /** 남은 시간 텍스트(예: `12분`, `1:05`). */
+    val etaText: String = "",
+    /** 목적지·안내 요약(예: `강남역 3번 출구`). */
+    val destination: String = "",
+    /** 알림 액션(읽음·확인·답장 등). */
+    val actions: List<IslandNotificationAction> = emptyList(),
+    /** 내비 / 배달 / 호출 구분. LIVE 모드에서만 채웁니다. */
+    val liveKind: LiveKind? = null,
+    /** 원터치 답장을 보낸 직후의 피드백 문구(예: `"응" 전송됨`). */
+    val replyFeedback: String = "",
 )
 
 /** 확장 화면에서 누르는 동작들. */
@@ -37,6 +74,8 @@ enum class IslandAction {
     MEDIA_PREVIOUS,
     /** 지금 재생 중인 앱(스포티파이 등)을 화면 앞으로 엽니다. */
     OPEN_MEDIA_APP,
+    /** 카드의 패키지(내비·배달·알림 앱)를 화면 앞으로 엽니다. */
+    OPEN_PACKAGE,
     TIMER_ADD_MINUTE,
     TIMER_STOP,
     TIMER_START,
@@ -52,4 +91,8 @@ data class IslandUiState(
     val offsetX: Int = 0,
     val offsetY: Int = 4,
     val scale: Float = 1f,
+    /** 지금 살아 있는 카드 수(2개 이상이면 하단에 점 표시 + 좌우 스와이프). */
+    val itemCount: Int = 1,
+    /** 그중 지금 보여 주는 카드의 위치(0부터). */
+    val activeIndex: Int = 0,
 )

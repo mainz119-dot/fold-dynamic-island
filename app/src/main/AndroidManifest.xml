@@ -11,6 +11,14 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 기본 상태 알약에서 Wi-Fi 연결 여부를 읽기 위한 일반 권한(사용자 팝업 없음) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 현재 동네 날씨(Open-Meteo) 조회용. 권한이 없으면 동탄 기본 좌표로 조회합니다. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 블루투스 이어폰·워치 연결 팝업. Android 12+ 는 BLUETOOTH_CONNECT 런타임 권한이 필요합니다. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- 알림을 보낸 앱의 이름/아이콘을 읽기 위해 필요합니다. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"

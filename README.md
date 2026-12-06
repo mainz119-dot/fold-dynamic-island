@@ -6,17 +6,19 @@
 
 ## 미리보기 (시안 그대로)
 
-- **Idle**: 음악·알림·타이머가 없을 때 **시계·배터리 상태 알약**(160×32dp).
-  왼쪽에 현재 시각(예: `18:04`), 오른쪽에 배터리 %(충전 중이면 초록 ⚡).
-  필요할 때만 진동/무음·Wi-Fi 꺼짐·비행기 모드 미니 아이콘이 붙습니다.
-  (끄면 예전처럼 96×30dp 점 알약)
-- **Compact**: 음악 재생, 새 알림, 타이머, 충전 중일 때 내용이 담긴 알약(**292×36dp**, 화면 폭에 맞춰 클램핑).
+- **Idle**: 음악·알림·타이머가 없을 때 **시계·날씨·배터리 상태 알약**(176×32dp).
+  왼쪽에 현재 시각(예: `18:48`)과 **현재 날씨·기온(예: 🌧️7°)**, 오른쪽에 배터리 %(충전 중이면 초록 ⚡).
+  필요할 때만 진동/무음·Wi-Fi 꺼짐·비행기 모드 미니 아이콘이 붙습니다. (날씨가 없으면 160dp)
+- **Compact**: 음악 재생, 새 알림, 타이머, 충전, **내비·배달 진행**, **블루투스 연결 팝업**일 때 내용이 담긴 알약
+  (**292×36dp**, 화면 폭에 맞춰 클램핑).
   **맨 왼쪽 끝에 현재 시각, 맨 오른쪽 끝에 배터리 %(충전 중이면 초록 ⚡)** 가 항상 고정되고,
-  가운데 **카메라 홀 자리(30dp)를 비워 둔** 그 사이에 그 모드의 내용(음악: 앨범아트+이퀄라이저 / 곡 제목,
-  알림: 앱 아이콘+앱명 / 보낸 사람, 타이머: 아이콘+남은시간 / `타이머`)이 들어갑니다.
-  (`시계·배터리 상시 표시` 를 끄면 예전처럼 220dp 내용 알약만 나옵니다)
-- **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp × 188dp, 기본 상태는 204dp), 다시 누르거나
-  `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
+  가운데 **카메라 홀 자리(30dp)를 비워 둔** 그 사이에 그 모드의 내용이 들어갑니다.
+  (내비·배달: `🧭 티맵` / `12분 · 강남역`, 블루투스: `🎧 Galaxy Buds3 Pro` / `82%`)
+- **카드 여러 개**: 음악과 내비가 동시에 떠 있어도 서로 밀어내지 않고, **좌우로 밀면 다음 카드**로 넘어갑니다.
+  2개 이상이면 하단에 아주 작은 점(현재 위치)이 표시됩니다.
+- **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp, 날씨 배지 포함 236dp),
+  다시 누르거나 `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
+  알림 카드에는 **읽음/확인 액션 버튼**과 **원터치 답장 칩**(`응` `잠시만요` `확인했어요` `알겠어요`)이 나옵니다.
 
 ## 핵심 기능
 
@@ -27,11 +29,16 @@
 | 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) | `IslandOverlayService.showOverlay()` |
 | 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
 | 화면별 X/Y/배율 독립 저장 (`SharedPreferences`) | `IslandPrefs.kt` |
+| **카드 목록 + 좌우 스와이프 + 점 표시** (`activeItems` / `activeIndex`) | `IslandRepository.kt`, `ui/IslandView.kt` |
+| **현재 날씨·기온** — `LocationManager`(없으면 동탄 37.1634,127.1133) + Open-Meteo, 30분 캐시 | `WeatherMonitor.kt` |
+| **내비·배달 실시간 진행** — Ongoing/Navigation/주요 앱 패키지 파싱, 음악과 별도 슬롯 | `LiveActivityParser.kt`, `IslandNotificationListener.kt` |
+| **블루투스 연결 팝업** — ACL_CONNECTED / BATTERY_LEVEL_CHANGED, 5초 카드 | `BluetoothMonitor.kt` |
+| **알림 액션·원터치 답장** (`PendingIntent` + `RemoteInput.addResultsToIntent`) | `IslandNotificationListener.readActions()`, `IslandNotificationGateway`, `ui/IslandView.kt` |
 | 음악 컨트롤 (`NotificationListenerService` + `MediaSessionManager`) | `MediaMonitor.kt`, `IslandNotificationListener.kt` |
 | 음악 칸에서 앱 열기 — 앨범 아트·제목 또는 `앱 열기` 를 누르면 `sessionActivity` → 런처 인텐트 순서로 재생 앱이 열림 | `ui/IslandView.kt`, `IslandOverlayService.openMediaApp()`, `MediaMonitor.launchCurrentApp()` |
-| 알림 팝업 (카톡·문자·일반 앱) | `IslandNotificationListener.kt` → `IslandBridge` |
+| 알림 팝업 (카톡·문자·일반 앱, 최근 5개) | `IslandNotificationListener.kt` → `IslandBridge` |
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
-| 기본 상태 기기 상태 읽기 (시계·배터리·Wi-Fi·소리·알람·비행기 모드, 위험 권한 없음) | `SystemStatusMonitor.kt` |
+| 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt` |
@@ -40,14 +47,17 @@
 
 1. APK 설치 → 앱 실행
 2. **다른 앱 위에 표시** 권한 허용 (`설정 → 앱 → 특별한 접근 → 다른 앱 위에 표시`)
-3. **알림 접근** 권한 허용 (음악·알림 표시에 필요)
+3. **알림 접근** 권한 허용 (음악·알림·내비·배달 표시에 필요)
    - 추가 선택: **접근성 오버레이** (`설정 → 접근성 → 설치된 앱 → 폴드 다이나믹 아일랜드 (상태바 터치)`)
      를 켜면 상태바 맨 위(카메라 홀 자리)에서도 알약 터치가 바로 됩니다. 접근성의 '다른 앱 위에 표시'만
      있어도 아일랜드는 뜨고, 화면 내용은 읽지 않습니다.
+   - 추가 선택: **위치 (현재 동네 날씨용)** — 허용하지 않아도 동탄 기본 좌표로 날씨를 보여 줍니다.
+   - 추가 선택: **블루투스 기기** — 허용해야 이어폰·워치 연결 팝업에 기기명·배터리가 나옵니다.
 4. **아일랜드 표시** 스위치를 켭니다.
 
 권한을 주기 전에도 상단 **미리보기** 카드에서 알약을 눌러 확장/축소를 해 볼 수 있고,
-`상태 테스트` 카드의 **음악 / 카톡 알림 / 타이머 / 충전** 버튼으로 각 상태를 바로 확인할 수 있습니다.
+`상태 테스트` 카드의 **음악 / 카톡 알림 / 내비 / 배달 / 답장 알림 / 블루투스 / 타이머 / 충전** 버튼으로
+각 상태를 바로 확인할 수 있습니다. 여러 버튼을 함께 켜면 **알약을 좌우로 밀어 카드를 넘기는** 동작까지 미리보기에서 확인됩니다.
 
 ## 폴드 커버/메인 화면 보정
 
@@ -81,6 +91,49 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.1.0 변경
+
+### 1) 현재 날씨·기온 (`WeatherMonitor.kt`)
+- `LocationManager` 로 마지막 위치를 읽고(`ACCESS_COARSE_LOCATION`), 권한이 없거나 위치를 못 읽으면
+  **동탄 기본 좌표(37.1634, 127.1133)** 로 조회합니다. 마지막 위치가 하루 이상 지났으면 역시 기본 좌표입니다.
+- **Open-Meteo 무료 API**(`current=temperature_2m,weather_code`)를 코루틴 IO 에서 호출하고 **30분 캐시**합니다.
+  실패해도 앱은 그대로 돌고, 직전 값이 없으면 날씨 없이 시계만 보입니다.
+- `SystemStatus` 에 `temperatureC` / `weatherCode` (+ `weatherGlyph`, `weatherLabel`, `weatherPlace`)를 추가해
+  Idle·Compact·Expanded 헤더가 같은 값을 함께 씁니다.
+- Idle 알약: `[18:48 🌧️7°] — (카메라 홀) — [86%]`, 날씨가 있으면 폭을 **176dp** 로 조금 넓혔습니다.
+- 앱 **권한 설정** 에 **`위치 (현재 동네 날씨용)`** 버튼을 추가했습니다. (허용 안 해도 동작)
+
+### 2) 내비·배달 실시간 진행 (`LiveActivityParser.kt`, `IslandNotificationListener.kt`)
+- 주요 패키지(티맵 `com.skt.tmap.ku`, 카카오내비 `com.locnall.KimGiSa`, 네이버 지도 `com.nhn.android.nmap`,
+  배민 `com.sampleapp`, 쿠팡이츠 `com.coupang.mobile.eats`, Uber Eats `com.ubercab.eats` 등)와
+  `CATEGORY_NAVIGATION`, 그리고 진행 중 알림 + 안내/배달 단어를 LIVE 카드로 파싱합니다.
+- 음악(MediaSession)과 **별도 칸**이라 노래를 들으면서 내비를 켜도 서로 사라지지 않고 스와이프로 오갑니다.
+- Compact: 왼쪽 `[🧭/🛵 + 앱명]`, 가운데 30dp 홀, 오른쪽 `[남은시간 + 목적지]`.
+- Expanded: 큰 아이콘 + 제목 + 상세 안내 + 진행률 바(`EXTRA_PROGRESS`) + `앱 열기 ↗`.
+- 닫으면 그 카드만 내려가고, 해당 앱 알림이 사라지면 자동으로 정리됩니다.
+
+### 3) 블루투스 이어폰·워치 연결 팝업 (`BluetoothMonitor.kt`)
+- `BLUETOOTH_CONNECT`(API 31+) · `BLUETOOTH`(API 30 이하) 선언 + 앱 **권한 설정** 에 `블루투스 기기` 버튼.
+- `ACTION_ACL_CONNECTED` 로 연결을 감지해 **5초간** 최상단에 카드를 띄웠다가 원래 카드로 돌아갑니다.
+- `BATTERY_LEVEL_CHANGED`(`EXTRA_BATTERY_LEVEL`)로 배터리 %를 갱신합니다.
+- 기기 종류는 이름으로 추정합니다(이어폰 🎧 / 워치 ⌚ / 스피커 🔊). 차량(🚗)은 팝업을 띄우지 않습니다.
+- 권한이 없으면 `SecurityException` 을 조용히 넘기고 앱은 계속 동작합니다.
+
+### 4) 좌우 스와이프 전환 & 알림 빠른 답장
+- `IslandRepository` 에 `activeItems` / `activeIndex` 를 두고, 선택은 **키**로 기억합니다.
+  새 알림이 오면 그 카드로, 사용자가 밀면 이웃 카드로 이동합니다.
+- Compact·Expanded 모두 `detectHorizontalDragGestures` 로 좌우 스와이프(26dp 임계). 카드가 2개 이상이면
+  작은 점 표시(컴팩트는 카메라 홀에 가리지 않도록 왼쪽 아래, 확장은 하단 가운데).
+- 알림의 `Notification.Action` 을 `PendingIntent` + `RemoteInput` 여부까지 캐시하고,
+  - `읽음`/`확인` 같은 일반 액션 → `PendingIntent.send()` 후 알림 제거
+  - `답장`(`RemoteInput`) → 오버레이 창은 키보드를 띄울 수 없으므로 **원터치 칩**(`응` `잠시만요` `확인했어요` `알겠어요`)을
+    누르면 `RemoteInput` 에 결과를 담아 `PendingIntent.send()` 로 즉시 전송하고 `"응" 전송됨` 피드백을 보여 줍니다.
+- 기존 `앱 열기 ↗` 버튼은 모든 카드에서 유지됩니다.
+
+### 5) 테스트·버전
+- `상태 테스트` 카드에 `내비`, `배달`, `답장 알림`, `블루투스` 시뮬레이션을 추가하고 여러 개를 동시에 켤 수 있게 했습니다.
+- `versionCode = 8`, `versionName = "1.1.0"`.
 
 ## v1.0.6 변경
 
@@ -154,6 +207,12 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
   노출되지 않으면 시스템 문자열(`NEXT_ALARM_FORMATTED`)로 보완하고, 둘 다 없으면 `없음` 으로 표시됩니다.
 - 음악·알림은 **알림 접근 권한**을 허용해야 실제 내용이 뜹니다. 권한이 없으면
   시뮬레이션(테스트 버튼)만 동작합니다.
+- **내비·배달 LIVE 파싱은 알림 문구에 기대는 부분이 있습니다.** 앱이 보내는 제목·본문에 남은 시간(`12분`)이나
+  목적지가 들어 있으면 그대로 보여 주고, 없으면 앱명·제목만 나옵니다. 패키지는 `LiveActivityParser` 의
+  세 목록(내비/배달/호출)에 추가하면 바로 인식됩니다.
+- **날씨**는 위치 권한이 없으면 동탄 기준입니다. Open-Meteo 는 API 키가 필요 없고 30분에 한 번만 호출합니다.
+- **블루투스 배터리 %** 는 기기가 `BATTERY_LEVEL_CHANGED` 를 보내는 경우에만 표시됩니다(갤럭시 버즈·워치는 대부분 지원).
+- **원터치 답장**은 알림이 `RemoteInput`(빠른 답장)을 제공할 때만 칩이 나옵니다. 자유 입력이 막힌 앱은 버튼만 동작합니다.
 - 앱을 강제 종료하면 포그라운드 서비스도 함께 종료됩니다. 재부팅 후에는 앱을 한 번 열면
   (아일랜드 ON 상태라면) 서비스가 다시 시작됩니다.
 - 이 프로젝트의 APK 는 디버그 서명입니다. 스토어 배포용이 아니라 개인 설치용입니다.

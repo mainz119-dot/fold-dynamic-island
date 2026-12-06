@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +50,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +63,7 @@ import com.example.foldisland.IslandAction
 import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
+import com.example.foldisland.LiveKind
 import com.example.foldisland.SoundMode
 import com.example.foldisland.SystemStatus
 
@@ -70,10 +74,16 @@ private val MutedText = Color(0xFF8B95AB)
 private val Accent = Color(0xFF38BDF8)
 private val Green = Color(0xFF34D399)
 private val Amber = Color(0xFFFBBF24)
+private val Violet = Color(0xFFA78BFA)
+
+/** 원터치 빠른 답장 칩 문구. 오버레이 창은 키보드를 띄울 수 없어 자주 쓰는 네 가지로 답합니다. */
+private val QuickReplies = listOf("응", "잠시만요", "확인했어요", "알겠어요")
 
 /**
  * 시안 그대로의 다이나믹 아일랜드.
- * Idle(최소 알약) / Compact(음악·알림·타이머·충전) / Expanded(스프링으로 확장) 세 상태를 그립니다.
+ * Idle(최소 알약) / Compact(음악·알림·타이머·충전·내비·블루투스) / Expanded 세 상태를 그립니다.
+ *
+ * 카드가 2개 이상이면 좌우로 밀어 다른 카드로 넘길 수 있고, 하단에 작은 점으로 위치를 보여 줍니다.
  */
 @Composable
 fun IslandView(
@@ -81,28 +91,37 @@ fun IslandView(
     modifier: Modifier = Modifier,
     onToggleExpanded: () -> Unit = {},
     onAction: (IslandAction) -> Unit = {},
+    onSwipe: (Int) -> Unit = {},
+    onReply: (String) -> Unit = {},
+    onNotificationAction: (Int) -> Unit = {},
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
-    val idle = ui.data.mode == IslandMode.IDLE
-    val status = ui.data.status
-    // 시계·배터리 상태 알약(기본 ON). 이제 Idle 뿐 아니라 음악·알림·타이머·충전 Compact 에서도
+    val data = ui.data
+    val idle = data.mode == IslandMode.IDLE
+    val status = data.status
+    // 시계·배터리 상태 알약(기본 ON). Idle 뿐 아니라 음악·알림·타이머·충전·내비 Compact 에서도
     // 알약 양쪽 끝에 시계(왼쪽)·배터리(오른쪽)가 그대로 유지됩니다.
     val idleStatus = idle && status != null
     val compactStatus = !idle && status != null
-    val idleWidth = if (idleStatus) 160.dp * scale else 96.dp * scale
+    val weather = status?.takeIf { it.hasWeather }
+    // 날씨(🌧️7°)까지 넣으면 글자가 넘치므로, 날씨가 있을 때만 알약을 176dp 로 조금 넓힙니다.
+    val idleWidth = if (idleStatus) (if (weather != null) 176.dp else 160.dp) * scale else 96.dp * scale
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
-    // 컴팩트(음악·알림·타이머·충전): 시계·배터리를 양쪽 끝에 고정하고 가운데 30dp(카메라 홀)를 비웁니다.
+    // 컴팩트(음악·알림·타이머·충전·내비·블루투스): 시계·배터리를 양쪽 끝에 고정하고 가운데 30dp(카메라 홀)를 비웁니다.
     // 화면 폭보다 넓어지지 않도록 minOf 로 잘라 커버/메인 모두에서 잘리지 않습니다.
     val compactMaxWidth = (ui.screenWidthDp - 24).coerceAtLeast(240).dp
     val compactWidth = if (compactStatus) minOf(292.dp * scale, compactMaxWidth) else 220.dp * scale
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
-    val expandedHeight = when {
-        idleStatus -> 204.dp * scale
-        compactStatus -> 212.dp * scale
-        else -> 188.dp * scale
+    val expandedBaseHeight = when {
+        idleStatus -> if (weather != null) 236.dp else 212.dp
+        compactStatus -> 240.dp
+        else -> 208.dp
     }
+    // 답장 칩 줄이 하나 더 붙는 알림은 그만큼 높입니다.
+    val replyExtra = if (data.mode == IslandMode.NOTIFICATION && data.actions.any { it.isReply }) 34.dp else 0.dp
+    val expandedHeight = (expandedBaseHeight + replyExtra) * scale
 
     val targetWidth = when {
         ui.expanded -> expandedWidth
@@ -126,6 +145,8 @@ fun IslandView(
     val radius by animateDpAsState(targetValue = targetRadius, animationSpec = springSpec, label = "islandRadius")
     val shape = RoundedCornerShape(radius)
 
+    val swipeThreshold = with(LocalDensity.current) { 26.dp.toPx() }
+
     Box(
         modifier = modifier
             .width(width)
@@ -133,6 +154,23 @@ fun IslandView(
             .clip(shape)
             .background(IslandBlack)
             .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            // 좌우 스와이프: 왼쪽으로 밀면 다음 카드, 오른쪽으로 밀면 이전 카드.
+            // 카드가 하나뿐이면 제스처를 아예 달지 않아 탭(확장)만 남습니다.
+            .pointerInput(ui.itemCount) {
+                if (ui.itemCount < 2) return@pointerInput
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                    onDragEnd = {
+                        when {
+                            total <= -swipeThreshold -> onSwipe(1)
+                            total >= swipeThreshold -> onSwipe(-1)
+                        }
+                    },
+                    onDragCancel = { total = 0f },
+                )
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -147,20 +185,33 @@ fun IslandView(
             exit = fadeOut(tween(90)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (idleStatus) {
-                val idleStat = ui.data.status
-                if (idleStat != null) IdleStatusCompact(idleStat, scale)
-            } else if (idle) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier
-                            .size(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.20f))
+            Box(Modifier.fillMaxSize()) {
+                if (idleStatus) {
+                    val idleStat = data.status
+                    if (idleStat != null) IdleStatusCompact(idleStat, scale)
+                } else if (idle) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.20f))
+                        )
+                    }
+                } else {
+                    CompactContent(data, scale)
+                }
+                // 카메라 홀(가운데)에는 점이 가려지므로, 컴팩트의 점은 알약 왼쪽 아래에 작게 그립니다.
+                if (ui.itemCount >= 2) {
+                    PageDots(
+                        count = ui.itemCount,
+                        index = ui.activeIndex,
+                        scale = scale,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp * scale, bottom = 2.5.dp * scale),
                     )
                 }
-            } else {
-                CompactContent(ui.data, scale)
             }
         }
 
@@ -170,12 +221,46 @@ fun IslandView(
             exit = fadeOut(tween(80)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            val expandedStatus = ui.data.status
-            if (idleStatus && expandedStatus != null) {
-                IdleStatusExpanded(expandedStatus, scale, onAction)
-            } else {
-                ExpandedContent(ui.data, scale, onAction)
+            Box(Modifier.fillMaxSize()) {
+                val expandedStatus = data.status
+                if (idleStatus && expandedStatus != null) {
+                    IdleStatusExpanded(expandedStatus, scale, onAction)
+                } else {
+                    ExpandedContent(data, scale, onAction, onReply, onNotificationAction)
+                }
+                if (ui.itemCount >= 2) {
+                    PageDots(
+                        count = ui.itemCount,
+                        index = ui.activeIndex,
+                        scale = scale,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 7.dp * scale),
+                    )
+                }
             }
+        }
+    }
+}
+
+/** 카드가 몇 개 중 몇 번째인지 알려 주는 아주 작은 점. */
+@Composable
+private fun PageDots(count: Int, index: Int, scale: Float, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count.coerceAtMost(6)) { dot ->
+            Box(
+                Modifier
+                    .size(3.dp * scale)
+                    .clip(CircleShape)
+                    .background(
+                        if (dot == index) Color.White.copy(alpha = 0.90f)
+                        else Color.White.copy(alpha = 0.30f)
+                    )
+            )
         }
     }
 }
@@ -198,7 +283,7 @@ private fun CompactContent(data: IslandData, scale: Float) {
 }
 
 /**
- * 음악·알림·타이머·충전이 떠 있는 Compact 상태.
+ * 음악·알림·타이머·충전·내비·블루투스가 떠 있는 Compact 상태.
  *
  * `[시각] [모드 왼쪽 요소] — (카메라 홀 30dp) — [모드 오른쪽 요소] [배터리 %]`
  * 처럼 **양쪽 끝에 시계와 배터리를 고정**해, 다른 알림이 와도 상태바 시계·배터리 자리를
@@ -302,6 +387,30 @@ private fun CompactLeading(data: IslandData, scale: Float) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            IslandMode.LIVE -> {
+                LeadingArt(data, size = 18.dp * scale)
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = data.appLabel.ifEmpty { liveKindLabel(data.liveKind) },
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IslandMode.BLUETOOTH -> {
+                LeadingArt(data, size = 18.dp * scale)
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = data.title.ifEmpty { "블루투스" },
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             IslandMode.TIMER -> {
                 LeadingArt(data, size = 18.dp * scale)
                 Spacer(Modifier.width(5.dp * scale))
@@ -350,6 +459,49 @@ private fun CompactRight(data: IslandData, scale: Float) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        IslandMode.LIVE -> Row(verticalAlignment = Alignment.CenterVertically) {
+            // 남은 시간(강조) · 목적지/안내 요약
+            if (data.etaText.isNotEmpty()) {
+                Text(
+                    text = data.etaText,
+                    color = liveAccent(data.liveKind),
+                    fontSize = (11f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+                if (data.destination.isNotEmpty()) Spacer(Modifier.width(4.dp * scale))
+            }
+            Text(
+                text = data.destination.ifEmpty { data.title },
+                color = Color.White,
+                fontSize = (11f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IslandMode.BLUETOOTH -> Row(verticalAlignment = Alignment.CenterVertically) {
+            if (data.batteryPercent >= 0) {
+                Text(
+                    text = "${data.batteryPercent}%",
+                    color = if (data.batteryPercent >= 30) Green else Amber,
+                    fontSize = (11.5f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            } else {
+                Text(
+                    text = data.subtitle.ifEmpty { "연결됨" },
+                    color = MutedText,
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         IslandMode.TIMER -> Text(
             text = "타이머",
             color = MutedText,
@@ -369,6 +521,20 @@ private fun CompactRight(data: IslandData, scale: Float) {
     }
 }
 
+private fun liveKindLabel(kind: LiveKind?): String = when (kind) {
+    LiveKind.NAVIGATION -> "내비"
+    LiveKind.DELIVERY -> "배달"
+    LiveKind.RIDE -> "호출"
+    LiveKind.TRANSPORT -> "운행"
+    null -> "진행 중"
+}
+
+private fun liveAccent(kind: LiveKind?): Color = when (kind) {
+    LiveKind.DELIVERY -> Amber
+    LiveKind.RIDE -> Violet
+    else -> Accent
+}
+
 // ----------------------------------------------------------------- Expanded
 
 @Composable
@@ -376,14 +542,22 @@ private fun ExpandedContent(
     data: IslandData,
     scale: Float,
     onAction: (IslandAction) -> Unit,
+    onReply: (String) -> Unit,
+    onNotificationAction: (Int) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp * scale, vertical = 16.dp * scale),
+            .padding(
+                start = 18.dp * scale,
+                end = 18.dp * scale,
+                top = 14.dp * scale,
+                // 하단 점 표시 자리를 비워 둡니다.
+                bottom = 20.dp * scale,
+            ),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // 펼친 화면에서도 시각(왼쪽)·배터리(오른쪽)를 헤더에 유지합니다.
+        // 펼친 화면에서도 시각(왼쪽)·배터리(오른쪽)를 헤더에 유지하고, 날씨 배지를 함께 보여 줍니다.
         val status = data.status
         if (status != null) {
             Row(
@@ -391,12 +565,16 @@ private fun ExpandedContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ClockCluster(status, scale, fontSize = 12f)
+                if (status.hasWeather) {
+                    Spacer(Modifier.width(6.dp * scale))
+                    WeatherBadge(status, scale, compact = true)
+                }
                 Spacer(Modifier.weight(1f))
                 BatteryCluster(status, scale, fontSize = 11f)
             }
         }
         // 음악일 때는 앨범 아트·제목 영역을 눌러도 재생 앱(스포티파이 등)이 열립니다.
-        val openable = data.mode == IslandMode.MUSIC
+        val openable = data.mode == IslandMode.MUSIC || data.mode == IslandMode.LIVE
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -406,7 +584,12 @@ private fun ExpandedContent(
                         Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { onAction(IslandAction.OPEN_MEDIA_APP) }
+                        ) {
+                            onAction(
+                                if (data.mode == IslandMode.MUSIC) IslandAction.OPEN_MEDIA_APP
+                                else IslandAction.OPEN_PACKAGE
+                            )
+                        }
                     } else {
                         Modifier
                     }
@@ -423,11 +606,12 @@ private fun ExpandedContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (expandedSubtitle(data).isNotEmpty()) {
+                val subtitle = expandedSubtitle(data)
+                if (subtitle.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = expandedSubtitle(data),
-                        color = MutedText,
+                        text = subtitle,
+                        color = if (data.replyFeedback.isNotEmpty()) Green else MutedText,
                         fontSize = (12f * scale).sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -435,9 +619,17 @@ private fun ExpandedContent(
                 }
             }
             when {
-                openable -> {
+                data.mode == IslandMode.MUSIC -> {
                     Spacer(Modifier.width(8.dp * scale))
                     OpenAppChip(scale) { onAction(IslandAction.OPEN_MEDIA_APP) }
+                }
+                data.mode == IslandMode.LIVE -> {
+                    Spacer(Modifier.width(8.dp * scale))
+                    OpenAppChip(scale) { onAction(IslandAction.OPEN_PACKAGE) }
+                }
+                data.mode == IslandMode.NOTIFICATION && data.packageName.isNotBlank() -> {
+                    Spacer(Modifier.width(8.dp * scale))
+                    OpenAppChip(scale) { onAction(IslandAction.OPEN_PACKAGE) }
                 }
                 data.badge.isNotEmpty() -> {
                     Spacer(Modifier.width(8.dp * scale))
@@ -449,7 +641,14 @@ private fun ExpandedContent(
         when (data.mode) {
             IslandMode.MUSIC -> MusicProgress(data, scale)
             IslandMode.TIMER -> TimerProgress(data, scale)
+            IslandMode.LIVE -> LiveProgress(data, scale)
+            IslandMode.BLUETOOTH -> BluetoothBattery(data, scale)
             else -> Spacer(Modifier.height(4.dp))
+        }
+
+        // 답장 가능한 알림이면 액션 버튼 위에 원터치 답장 칩 줄을 하나 더 둡니다.
+        if (data.mode == IslandMode.NOTIFICATION && data.actions.any { it.isReply }) {
+            QuickReplyRow(data, scale, onReply)
         }
 
         when (data.mode) {
@@ -463,9 +662,31 @@ private fun ExpandedContent(
                 ) { onAction(IslandAction.MEDIA_PLAY_PAUSE) }
                 PillButton("다음 ⏭", false, scale, Modifier.weight(1f)) { onAction(IslandAction.MEDIA_NEXT) }
             }
-            IslandMode.NOTIFICATION -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
-                PillButton("확인", true, scale, Modifier.weight(1f)) { onAction(IslandAction.OPEN_NOTIFICATION) }
+            IslandMode.NOTIFICATION -> {
+                val plainActions = data.actions.withIndex().filter { !it.value.isReply }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+                    if (plainActions.isEmpty()) {
+                        PillButton("확인", true, scale, Modifier.weight(1f)) { onAction(IslandAction.OPEN_NOTIFICATION) }
+                        PillButton("닫기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.CLOSE) }
+                    } else {
+                        plainActions.take(2).forEachIndexed { position, entry ->
+                            PillButton(
+                                text = entry.value.title,
+                                primary = position == 0,
+                                scale = scale,
+                                modifier = Modifier.weight(1f),
+                            ) { onNotificationAction(entry.index) }
+                        }
+                        PillButton("닫기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.CLOSE) }
+                    }
+                }
+            }
+            IslandMode.LIVE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+                PillButton("앱 열기 ↗", true, scale, Modifier.weight(1f)) { onAction(IslandAction.OPEN_PACKAGE) }
                 PillButton("닫기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.CLOSE) }
+            }
+            IslandMode.BLUETOOTH -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
+                PillButton("접기", true, scale, Modifier.weight(1f)) { onAction(IslandAction.MINIMIZE) }
             }
             IslandMode.TIMER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
                 PillButton("+1분", false, scale, Modifier.weight(1f)) { onAction(IslandAction.TIMER_ADD_MINUTE) }
@@ -485,13 +706,71 @@ private fun ExpandedContent(
 private fun expandedTitle(data: IslandData): String = when (data.mode) {
     IslandMode.TIMER -> "${formatSeconds(data.timerRemainingSec)} 남음"
     IslandMode.IDLE -> "다이나믹 아일랜드"
+    IslandMode.LIVE -> data.title.ifEmpty { liveKindLabel(data.liveKind) }
+    IslandMode.BLUETOOTH -> data.title.ifEmpty { "블루투스 기기" }
     else -> data.title.ifEmpty { "다이나믹 아일랜드" }
 }
 
 private fun expandedSubtitle(data: IslandData): String = when (data.mode) {
     IslandMode.IDLE -> "음악·알림·타이머·충전이 여기에 모입니다"
     IslandMode.TIMER -> data.subtitle.ifEmpty { "타이머가 끝나면 알려 드립니다" }
-    else -> data.subtitle
+    IslandMode.LIVE -> {
+        val parts = mutableListOf<String>()
+        if (data.etaText.isNotEmpty()) parts += "남은 ${data.etaText}"
+        if (data.destination.isNotEmpty()) parts += data.destination
+        val head = parts.joinToString(" · ")
+        listOf(head, data.subtitle)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+    }
+    IslandMode.BLUETOOTH -> data.subtitle.ifEmpty { "연결됨" }
+    else -> if (data.replyFeedback.isNotEmpty()) data.replyFeedback else data.subtitle
+}
+
+/** 원터치 답장 칩 — 누르면 바로 전송됩니다. 이미 보냈으면 결과만 보여 줍니다. */
+@Composable
+private fun QuickReplyRow(data: IslandData, scale: Float, onReply: (String) -> Unit) {
+    if (data.replyFeedback.isNotEmpty()) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Green.copy(alpha = 0.16f))
+                .padding(horizontal = 10.dp * scale, vertical = 5.dp * scale),
+        ) {
+            Text(
+                text = "✓ ${data.replyFeedback}",
+                color = Green,
+                fontSize = (11f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp * scale)) {
+        QuickReplies.forEach { reply ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(26.dp * scale)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onReply(reply) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = reply,
+                    color = Color.White,
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 // -------------------------------------------------- 시계·배터리(Idle·Compact 공용)
@@ -532,11 +811,47 @@ private fun BatteryCluster(status: SystemStatus, scale: Float, fontSize: Float) 
     }
 }
 
-// -------------------------------------------------- Idle 상태(시계·배터리)
+/** 날씨 배지: 🌧️ 7° (펼친 화면에서는 '비 · 동탄'까지). */
+@Composable
+private fun WeatherBadge(status: SystemStatus, scale: Float, compact: Boolean) {
+    if (!status.hasWeather) return
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(horizontal = 7.dp * scale, vertical = 2.dp * scale),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${status.weatherGlyph} ${status.temperatureC}°",
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = (10.5f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        if (!compact) {
+            val tail = listOf(status.weatherLabel, status.weatherPlace)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            if (tail.isNotEmpty()) {
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = tail,
+                    color = MutedText,
+                    fontSize = (10f * scale).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// -------------------------------------------------- Idle 상태(시계·배터리·날씨)
 
 /**
  * 기본 대기 알약
- * 왼쪽 = 현재 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
+ * 왼쪽 = 현재 시각 + 날씨 아이콘·기온 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
  * 가운데 = 카메라 홀 여유 공간 · 오른쪽 = 배터리 % (충전 중이면 초록 ⚡)
  */
 @Composable
@@ -555,6 +870,16 @@ private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
         )
+        if (status.hasWeather) {
+            Spacer(Modifier.width(4.dp * scale))
+            Text(
+                text = status.weatherText,
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = (12f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
         if (status.needsSoundIcon) {
             Spacer(Modifier.width(4.dp * scale))
             StatusGlyph(
@@ -588,7 +913,7 @@ private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
 }
 
 /**
- * 기본 대기 알약을 눌러 펼쳤을 때: 시각·날짜·배터리와
+ * 기본 대기 알약을 눌러 펼쳤을 때: 시각·날짜·날씨·배터리와
  * Wi-Fi / 소리 / 알람 / 비행기 모드 상태를 배지로 한눈에 보여 줍니다.
  */
 @Composable
@@ -600,7 +925,12 @@ private fun IdleStatusExpanded(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp * scale, vertical = 15.dp * scale),
+            .padding(
+                start = 18.dp * scale,
+                end = 18.dp * scale,
+                top = 15.dp * scale,
+                bottom = 20.dp * scale,
+            ),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -623,6 +953,10 @@ private fun IdleStatusExpanded(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
+                if (status.hasWeather) {
+                    Spacer(Modifier.height(4.dp * scale))
+                    WeatherBadge(status, scale, compact = false)
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -965,6 +1299,83 @@ private fun TimerProgress(data: IslandData, scale: Float) {
     }
 }
 
+/** 내비·배달 진행률. 진행률이 없는 알림은 남은 시간·목적지만 한 줄로 보여 줍니다. */
+@Composable
+private fun LiveProgress(data: IslandData, scale: Float) {
+    val accent = liveAccent(data.liveKind)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp * scale),
+    ) {
+        Text(
+            text = data.etaText.ifEmpty { "이동 중" },
+            color = accent,
+            fontSize = (11f * scale).sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+        )
+        if (data.progressFraction >= 0f) {
+            ProgressTrack(data.progressFraction, scale, Modifier.weight(1f), from = accent, to = Green)
+        } else {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(5.dp * scale)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+            )
+        }
+        Text(
+            text = data.destination.ifEmpty { liveKindLabel(data.liveKind) },
+            color = MutedText,
+            fontSize = (10f * scale).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 블루투스 기기 배터리 — 큰 % 와 막대. 배터리를 못 읽는 기기는 '연결됨'만 보여 줍니다. */
+@Composable
+private fun BluetoothBattery(data: IslandData, scale: Float) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp * scale),
+    ) {
+        if (data.batteryPercent < 0) {
+            Text(
+                text = "배터리 정보를 읽을 수 없는 기기입니다",
+                color = MutedText,
+                fontSize = (10.5f * scale).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            return@Row
+        }
+        Text(
+            text = "${data.batteryPercent}%",
+            color = if (data.batteryPercent >= 30) Green else Amber,
+            fontSize = (13f * scale).sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+        )
+        ProgressTrack(
+            fraction = data.batteryPercent / 100f,
+            scale = scale,
+            modifier = Modifier.weight(1f),
+            from = if (data.batteryPercent >= 30) Green else Amber,
+            to = if (data.batteryPercent >= 30) Accent else Color(0xFFEF4444),
+        )
+        Text(
+            text = "배터리",
+            color = MutedText,
+            fontSize = (10f * scale).sp,
+        )
+    }
+}
+
 @Composable
 private fun ProgressTrack(
     fraction: Float,
@@ -1068,6 +1479,12 @@ private fun LeadingArt(data: IslandData, size: Dp) {
         IslandMode.NOTIFICATION -> Brush.linearGradient(listOf(Color(0xFFFEE500), Color(0xFFF7D000)))
         IslandMode.TIMER -> Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEF4444)))
         IslandMode.CHARGING -> Brush.linearGradient(listOf(Color(0xFF10B981), Color(0xFF059669)))
+        IslandMode.LIVE -> when (data.liveKind) {
+            LiveKind.DELIVERY -> Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
+            LiveKind.RIDE -> Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6366F1)))
+            else -> Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF22D3EE)))
+        }
+        IslandMode.BLUETOOTH -> Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF6366F1)))
         IslandMode.IDLE -> Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
     }
     Box(
