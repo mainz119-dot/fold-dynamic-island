@@ -174,7 +174,14 @@ fun MainScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("충전 중에도 표시", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("충전할 때 배터리 %를 알약에 보여 줍니다", color = TextMuted, fontSize = 11.sp)
+                    Text(
+                        if (settings.showStatusBarInIdle)
+                            "기본 알약은 충전 중에도 시계 옆에 초록 ⚡와 %를 보여 줍니다"
+                        else
+                            "충전할 때 배터리 %를 알약에 보여 줍니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
                 }
                 Switch(checked = settings.showCharging, onCheckedChange = onShowChargingChange)
             }
