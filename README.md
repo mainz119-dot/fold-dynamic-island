@@ -92,6 +92,21 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
 
+## v1.1.1 변경
+
+### 1) 평상시(Idle) 알약도 가운데 30dp 카메라 홀을 비웁니다 (`ui/IslandView.kt`)
+- 문제: v1.1.0 의 Idle 알약은 왼쪽에 `시각 + 날씨 + 아이콘` 을 한꺼번에 몰고 `Spacer(weight)` 하나만 둬서,
+  날씨가 알약 정중앙(카메라 홀 자리)까지 지나갔습니다. 날씨를 피해 X 를 옮기면
+  반대로 음악·문자·앱 알림(`CompactStatusContent`, 고정 30dp 빈자리)이 카메라에 가려졌습니다.
+- `IdleStatusCompact` 를 `CompactStatusContent` 와 **똑같은 구조**로 바꿨습니다.
+  `[왼쪽 weight(1f): 시각 + 진동/무음·Wi-Fi 꺼짐·비행기 아이콘] — [가운데 30dp 비움] — [오른쪽 weight(1f), End 정렬: 날씨 + 배터리 %]`
+- Idle 폭: 날씨가 있으면 **204dp**(좌 75 + 홀 30 + 우 75 + 패딩 24), 없으면 **172dp**(좌 59 + 홀 30 + 우 59 + 패딩 24).
+  좌우 `weight` 가 같아 폭이 달라져도 홀 중심은 항상 알약 정중앙입니다.
+- 영하 두 자릿수(`-12°`) + `100%` 처럼 길어져도 홀 쪽으로 넘치지 않도록, 날씨는 오른쪽 영역의 남는 폭 안에서만 그리고
+  넘치면 말줄임으로 줄입니다.
+- 결과: Idle·음악·문자·앱 알림·내비·타이머 **모든 상태에서 정중앙 30dp 카메라 홀 위치가 일치**합니다.
+- `versionCode = 9`, `versionName = "1.1.1"`.
+
 ## v1.1.0 변경
 
 ### 1) 현재 날씨·기온 (`WeatherMonitor.kt`)
