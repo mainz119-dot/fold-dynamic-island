@@ -100,6 +100,9 @@ class IslandOverlayService : Service() {
         /** 전자 앨범이 스스로 다음 사진으로 넘어가는 간격. */
         private const val ALBUM_INTERVAL_MS = 10_000L
 
+        /** 전자 앨범 카드의 키([IslandData.key]). 닫을 때 이 키로 시선을 옮깁니다. */
+        private const val ALBUM_KEY = "album"
+
         fun start(context: Context) = send(context, ACTION_START, null)
 
         fun stop(context: Context) = send(context, ACTION_STOP, null)
@@ -973,7 +976,7 @@ class IslandOverlayService : Service() {
 
     private fun albumData(thumb: Bitmap?): IslandData = IslandData(
         mode = IslandMode.ALBUM,
-        key = "album",
+        key = ALBUM_KEY,
         title = "전자 앨범",
         subtitle = "${albumIndex + 1} / ${albumPhotos.size}",
         glyph = "🖼",
@@ -991,11 +994,7 @@ class IslandOverlayService : Service() {
     private fun handleAction(action: IslandAction) {
         val current = IslandRepository.current
         when (action) {
-            IslandAction.CLOSE -> {
-                closeCurrent(current)
-                setExpanded(false)
-                refreshIsland()
-            }
+            IslandAction.CLOSE -> closeCurrentAndReturn(current)
             IslandAction.MINIMIZE -> setExpanded(false)
             IslandAction.OPEN_NOTIFICATION -> {
                 val sbnKey = current?.let { notificationKeyOf(it) }
@@ -1066,6 +1065,39 @@ class IslandOverlayService : Service() {
             }
             IslandAction.OPEN_ALBUM -> openAlbum()
         }
+    }
+
+    /**
+     * CLOSE — 지금 보고 있는 카드를 닫고, 그 카드가 아닌 곳으로 돌아갑니다.
+     *
+     * 전자 앨범은 큰 사진만 접는 것이 아니라 **앨범 모드 자체를 끝냅니다**(`albumActive = false`).
+     * v1.3.0 까지는 `albumActive` 만 내려서, 알림·음악과 함께 앨범 카드가 목록에 남아 있으면
+     * ✕·닫기를 눌러도 알약이 계속 `전자 앨범 17 / 20` 카드를 보여 주었습니다(v1.3.1 수정).
+     */
+    private fun closeCurrentAndReturn(current: IslandData?) {
+        if (albumActive || current?.mode == IslandMode.ALBUM) {
+            dismissAlbum()
+            return
+        }
+        closeCurrent(current)
+        setExpanded(false)
+        refreshIsland()
+    }
+
+    /**
+     * 확장된 전자 앨범의 ✕·하단 `닫기` 칩·사진 가운데 탭: 앨범을 완전히 끕니다.
+     *
+     * 앨범을 끄면 `refreshIsland()` 가 목록을 다시 만들고(앨범 카드는 스와이프 카드로 한 칸 남습니다),
+     * 그다음 보던 앨범 카드 대신 이웃 카드(알림·음악·타이머)로 시선을 옮깁니다. 남는 카드가 없으면
+     * 목록이 비어 IDLE(시계·날씨) 알약이 됩니다.
+     */
+    private fun dismissAlbum() {
+        albumActive = false
+        albumLastAdvance = 0L
+        setExpanded(false)
+        refreshIsland()
+        // 목록을 다시 만든 뒤에 옮겨야 앨범 카드의 이웃(알림·음악·타이머)이 있습니다.
+        if (IslandRepository.selectAside(ALBUM_KEY)) refreshIsland()
     }
 
     /** '닫기' — 지금 카드만 내립니다(다른 카드는 그대로 남아 스와이프로 볼 수 있습니다). */

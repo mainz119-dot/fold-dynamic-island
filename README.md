@@ -42,7 +42,7 @@
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
 | **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행 | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt` |
 | **상용구 · 빠른 메모 (v1.3.0)** — 꾹 누른 패널 위쪽 탭에서 바로 전환, 상용구 한 번 탭 = 클립보드 복사, ＋ 새 메모는 키보드로 입력 | `SnippetStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `ui/MainScreen.kt` |
-| **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1), ✕ 터치 영역 40dp·가운데 탭 닫기 (v1.3.0) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt` |
+| **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1), ✕ 터치 영역 40dp·가운데 탭 닫기 (v1.3.0), ✕·닫기 = **앨범 모드 완전 종료** (v1.3.1) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt`, `IslandRepository.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt` |
 
@@ -76,6 +76,16 @@
 - 저장은 `SharedPreferences`(한 줄씩 이스케이프한 자체 형식)로 하며, 탭·줄바꿈·역슬래시가 들어가도 그대로 다시 읽힙니다.
   같은 제목의 상용구를 다시 추가하면 새로 쌓지 않고 그 항목을 고칩니다.
 - 처음 한 번만 예시 상용구 3개(인사말·감사 인사·자리 비움)를 넣습니다. 주소·회사명처럼 확인되지 않은 정보는 넣지 않았습니다.
+
+## 전자 앨범 닫기 (v1.3.1)
+
+- 확장된 앨범에서 `✕` · 아래 `닫기` 칩 · **사진 가운데 짧은 탭** 은 모두 `IslandAction.CLOSE` 로
+  **전자 앨범 모드를 완전히 끝냅니다** (`albumActive = false`, `albumLastAdvance = 0L`, 확장 해제).
+- v1.3.0 까지는 큰 사진만 접혀도 알림·음악과 함께 있던 앨범 카드가 목록에 그대로 남아, 알약이 계속
+  `전자 앨범 17 / 20` 을 보여 주었습니다. 이제 닫으면 그 카드 대신 이웃 카드(알림·음악·타이머)를 보고,
+  남는 카드가 없으면 평소 **시계·날씨(IDLE)** 알약으로 돌아갑니다(`IslandRepository.selectAside`).
+- 앨범 카드는 목록에 한 칸 남아 있어 필요하면 좌우 스와이프로 다시 만나 열 수 있습니다.
+- 회귀 테스트 `IslandRepositoryTest` 6개 추가.
 
 ## 전자 앨범 닫기 (v1.3.0)
 
@@ -115,6 +125,21 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.3.1 변경
+
+### 전자 앨범 ✕·닫기 뒤에도 알약이 `전자 앨범 17 / 20` 으로 남던 문제 (`IslandOverlayService.kt`, `IslandRepository.kt`)
+- **증상**: 확장된 전자 앨범에서 `✕`·`닫기` 를 누르면 큰 사진 창은 접히는데, 알약은 계속
+  `전자 앨범 17 / 20` 카드를 보여 주었습니다.
+- **원인**: 닫기 동작은 `IslandAction.CLOSE` 로 들어와 `albumActive` 를 내렸지만, 알림·음악·타이머 카드가
+  함께 떠 있으면 `refreshIsland()` 가 앨범을 **스와이프 카드**로 목록에 다시 넣고, `IslandRepository` 의
+  선택 키(`selectedKey = "album"`)가 그대로라 앨범 카드가 계속 현재 카드로 남았습니다.
+- **수정**: `IslandOverlayService.closeCurrentAndReturn()` 이 `albumActive` 또는 현재 카드가 `ALBUM` 이면
+  `dismissAlbum()` 으로 처리하고, 새로 만든 `IslandRepository.selectAside("album")` 로 **닫은 앨범이 아닌
+  이웃 카드**로 시선을 옮깁니다. 남는 카드가 없으면 목록이 비어 IDLE 알약이 됩니다.
+- `IslandAction.CLOSE` 분기를 `closeCurrentAndReturn()` 으로 모아 다른 카드 닫기 동작은 그대로 두었습니다.
+- 단위 테스트 `IslandRepositoryTest` 6개(앨범 뒤/앞 카드로 이동, 앨범 하나뿐일 때, 없는 키, 닫은 뒤 스와이프 복귀).
+- `versionCode = 15`, `versionName = "1.3.1"`.
 
 ## v1.3.0 변경
 

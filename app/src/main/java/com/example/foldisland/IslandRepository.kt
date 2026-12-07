@@ -55,6 +55,28 @@ object IslandRepository {
         selectedKey = key
     }
 
+    /**
+     * [key] 카드를 닫았을 때 그 카드를 보지 않도록 이웃 카드로 시선을 옮깁니다.
+     *
+     * 바로 다음 카드부터 한 바퀴 돌며 [key] 가 아닌 첫 카드를 고릅니다(닫은 카드는 목록에 남아
+     * 스와이프로 다시 만날 수 있습니다). 옮겨 갈 다른 카드가 없으면(그 카드 하나뿐) false 입니다.
+     * v1.3.1: 전자 앨범을 ✕·닫기로 끈 뒤에도 `전자 앨범 17 / 20` 카드가 그대로 보이던 문제를
+     * 서비스가 이 함수로 정리합니다.
+     */
+    fun selectAside(key: String): Boolean {
+        val items = _activeItems.value
+        val from = items.indexOfFirst { keyOf(it) == key }
+        if (from < 0 || items.size < 2) return false
+        for (step in 1 until items.size) {
+            val target = (from + step) % items.size
+            if (keyOf(items[target]) == key) continue
+            _activeIndex.value = target
+            selectedKey = keyOf(items[target])
+            return true
+        }
+        return false
+    }
+
     fun next() = shift(1)
 
     fun prev() = shift(-1)
