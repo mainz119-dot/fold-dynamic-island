@@ -740,8 +740,8 @@ class IslandOverlayService : Service() {
             albumThumb = AlbumStore.loadThumb(file)
         }
         if (albumPreviewPath != file.path) {
+            // 다음 사진을 읽는 동안에는 직전 사진을 그대로 두어, 10초마다 '불러오는 중'이 번쩍이지 않게 합니다.
             albumPreviewPath = file.path
-            albumPreview = null
             albumPreviewFailed = ""
             loadAlbumPreview(file)
         } else if (albumPreview == null &&
