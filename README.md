@@ -41,7 +41,7 @@
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
 | **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행 | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt` |
-| **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·새 알림 시 자동 꺼짐 | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt` |
+| **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt` |
 
@@ -94,6 +94,28 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
 
+## v1.2.1 변경
+
+### 전자 앨범이 저절로 접히던 문제 수정 (`IslandOverlayService.kt`, `AlertKeyTracker.kt`)
+- **증상**: 전자 앨범을 확장해 보는 동안, 새 알림이 없는데도 앨범이 혼자 접혀 Idle 알약으로 돌아갔습니다.
+- **원인**: ‘새 알림인지’를 `IslandRepository.items.none { it.key == key }` 로 판단했습니다. 그런데 앨범을 보는
+  동안에는 `IslandRepository` 에 `ALBUM` 카드 **한 장만** 들어 있습니다(`refreshIsland()` 의 앨범 분기).
+  그래서 (1) 이미 있던 알림이 내용만 갱신되어 다시 올라오거나, (2) 다른 알림이 지워지기만 해도
+  `none { … } == true` 가 되어 `leaveAlbumForAlert()` 가 불렸습니다. 알림 접근 서비스는 이런 갱신·삭제도
+  매번 `IslandBridge` 로 흘려보내므로, 알림이 잦은 앱을 쓰는 동안 앨범이 계속 접혔습니다.
+  같은 이유로 **앱 서랍**도 새 알림 없이 닫힐 수 있었습니다.
+- **수정**
+  - `AlertKeyTracker` 로 **지금까지 본 알림 키·LIVE 키**를 기억하고, **처음 보는 키가 생겼을 때만**
+    앨범·서랍을 닫고 그 카드로 넘어갑니다. 같은 키의 내용 갱신은 새 알림이 아니고, 목록에서 사라진 키는
+    잊었다가 다시 뜨면 그때는 새 알림으로 봅니다. 서비스가 켜질 때 이미 떠 있던 알림도 ‘처음부터 아는 키’ 입니다.
+  - 내비·배달 LIVE 도 같은 규칙이라, 진행 상황이 갱신될 때마다 접히지 않고 **새 LIVE 가 시작될 때만** 접힙니다.
+  - 미디어는 **곡이 실제로 바뀔 때만**(패키지+곡+가수 변경) 앨범을 닫습니다. 재생/일시정지, 앨범아트·재생 위치
+    갱신, 세션이 잠깐 사라지는 것(스냅샷 null)으로는 접히지 않습니다.
+  - 타이머 시작·충전 연결·블루투스 연결 팝업은 지금처럼 새 알림으로 보고 접습니다.
+  - 회귀 테스트 6개(`app/src/test/.../AlertKeyTrackerTest.kt`) 추가.
+- 테스트: `./gradlew testDebugUnitTest` 6/6 통과, `lintDebug` 0 errors 14 warnings, `assembleDebug` 성공.
+- `versionCode = 12`, `versionName = "1.2.1"`.
+
 ## v1.2.0 변경
 
 ### 1) 꾹 누르기 → 앱 서랍 (최대 5개) (`AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt`)
@@ -118,6 +140,7 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
   좌우 스와이프·좌/우 탭으로 직접 넘기고, `n / m` 표시·하단 점·`✕` 닫기 버튼을 제공합니다.
 - **새 알림이 들어오면 전자 앨범은 자동으로 꺼집니다**: 알림 접근 서비스의 새 알림, 내비·배달 LIVE 갱신,
   미디어 곡/재생 상태 변경, 타이머 시작, 충전 연결, 블루투스 연결 팝업. (`leaveAlbumForAlert()`)
+  → v1.2.1 에서 그중 **처음 보는 알림·LIVE 키, 실제 곡 변경**만 해당하도록 고쳤습니다(아래 v1.2.1 항목).
 - `versionCode = 11`, `versionName = "1.2.0"`.
 
 ## v1.1.2 변경

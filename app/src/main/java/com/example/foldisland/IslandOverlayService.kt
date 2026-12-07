@@ -184,6 +184,16 @@ class IslandOverlayService : Service() {
     /** 사용자가 '닫기' 로 내린 내비·배달 카드(앱 알림이 사라지면 자동 해제). */
     private val hiddenLiveKeys = mutableSetOf<String>()
 
+    /**
+     * 지금까지 아일랜드가 본 알림 키 / LIVE 키.
+     *
+     * '새 알림인지'를 `IslandRepository.items` 가 아니라 이 집합으로 판단합니다. 앨범을 보는 동안에는
+     * `IslandRepository` 에 `ALBUM` 한 장만 들어 있어 `items.none { … }` 이 항상 true 가 되고,
+     * 같은 알림의 내용 갱신·다른 알림의 삭제만으로도 앨범이 접히던 v1.2.0 버그의 원인입니다.
+     */
+    private val notificationKeys = AlertKeyTracker()
+    private val liveKeys = AlertKeyTracker()
+
     /** 원터치 답장 결과 표시: 알림 키 → (문구, 만료 시각). */
     private val replyFeedback = mutableMapOf<String, Pair<String, Long>>()
 
@@ -627,36 +637,48 @@ class IslandOverlayService : Service() {
 
     /** 새 알림·내비 진행 알림이 들어오면 그 카드로 바로 넘어가도록 합니다. */
     private fun observeBridge() {
+        // 서비스가 켜질 때 이미 떠 있던 알림은 '새 알림'이 아니므로 처음부터 알고 있는 키로 둡니다.
+        notificationKeys.reset(IslandBridge.notifications.value.map { it.key })
+        liveKeys.reset(IslandBridge.live.value.map { liveKeyOf(it) })
+
         scope.launch {
             IslandBridge.notifications.collect { list ->
-                val newest = list.firstOrNull()
-                if (newest != null) {
-                    val key = "ntf:" + newest.key
-                    if (IslandRepository.items.none { it.key == key }) {
-                        // 새 알림이 오면 전자 앨범·앱 서랍은 자동으로 끕니다.
-                        leaveAlbumForAlert()
-                        closeDrawer()
-                        pendingSelectKey = key
-                        setExpanded(false)
-                    }
+                // 처음 보는 키만 새 알림입니다. 같은 키의 내용 갱신·다른 알림의 삭제는 무시합니다.
+                val fresh = notificationKeys.freshKeys(list.map { it.key })
+                fresh.firstOrNull()?.let { freshKey ->
+                    list.firstOrNull { it.key == freshKey }?.let { onNewAlert("ntf:" + it.key) }
                 }
                 refreshIsland()
             }
         }
         scope.launch {
             IslandBridge.live.collect { list ->
-                val newest = list.firstOrNull()
-                if (newest != null) {
-                    val key = "live:" + newest.packageName
-                    if (IslandRepository.items.none { it.key == key }) {
-                        leaveAlbumForAlert()
-                        closeDrawer()
-                        pendingSelectKey = key
-                    }
-                }
+                val fresh = liveKeys.freshKeys(list.map { liveKeyOf(it) })
                 if (list.isEmpty()) hiddenLiveKeys.clear()
+                fresh.firstOrNull()?.let { onNewAlert(it) }
                 refreshIsland()
             }
+        }
+    }
+
+    /** 내비·배달 LIVE 카드의 키(`IslandData.key` 와 같은 규칙). */
+    private fun liveKeyOf(live: LiveActivity): String = "live:" + live.packageName
+
+    /**
+     * **정말 새 알림·새 LIVE 가 생겼을 때만** 부릅니다.
+     *
+     * 전자 앨범·앱 서랍을 닫고 새 카드를 고릅니다. 같은 알림이 갱신되거나 다른 알림이 사라지기만 하는
+     * 경우에는 불리지 않으므로, 앨범을 보는 도중 저절로 접히지 않습니다.
+     */
+    private fun onNewAlert(key: String) {
+        // refreshIsland() 안에서 곧바로 새 카드가 선택되도록 먼저 기억합니다.
+        pendingSelectKey = key
+        closeDrawer()
+        if (albumActive) {
+            leaveAlbumForAlert()
+        } else {
+            setExpanded(false)
+            refreshIsland()
         }
     }
 
@@ -724,7 +746,10 @@ class IslandOverlayService : Service() {
         refreshIsland()
     }
 
-    /** 새 알림·음악 변화·타이머·충전이 들어오면 전자 앨범을 자동으로 끕니다. */
+    /**
+     * 새 알림·새 LIVE·새 곡·타이머·충전 연결이 들어오면 전자 앨범을 닫습니다.
+     * 이미 알던 알림의 갱신이나 삭제만으로는 부르지 마세요(v1.2.1).
+     */
     private fun leaveAlbumForAlert() {
         if (!albumActive) return
         albumActive = false
@@ -1165,16 +1190,23 @@ class IslandOverlayService : Service() {
             val previousKey = media?.let { mediaKey(it) }
             val nextKey = snapshot?.let { mediaKey(it) }
             media = snapshot
-            // 곱·가수·재생 상태가 바뀌면(앨범아트·재생 위치 틱 제외) 새 알림으로 보고 앨범을 끕니다.
-            if (albumActive && previousKey != nextKey) leaveAlbumForAlert()
+            // 곡이 실제로 바뀐 경우(이전 곡 → 다른 곡)에만 앨범을 끕니다.
+            // 세션이 잠깐 사라지거나(스냅샷 null) 재생/일시정지·앨범아트·재생 위치가 바뀌는 것으로는 접지 않습니다.
+            if (albumActive && previousKey != null && nextKey != null && previousKey != nextKey) {
+                leaveAlbumForAlert()
+            }
             refreshIsland()
         }
         mediaMonitor = monitor
         monitor.start()
     }
 
+    /**
+     * '곡이 바뀌었는지' 만 보는 키. 재생/일시정지·재생 위치·앨범아트는 넣지 않습니다.
+     * (v1.2.0 은 재생 상태까지 넣어, 음악을 잠깐 멈추는 것만으로도 앨범이 접혔습니다.)
+     */
     private fun mediaKey(snapshot: MediaSnapshot): String =
-        snapshot.packageName + "|" + snapshot.title + "|" + snapshot.artist + "|" + snapshot.isPlaying
+        snapshot.packageName + "|" + snapshot.title + "|" + snapshot.artist
 
     private fun registerBattery() {
         val filter = IntentFilter().apply {
