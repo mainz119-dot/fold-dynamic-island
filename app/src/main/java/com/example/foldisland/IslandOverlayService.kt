@@ -81,8 +81,8 @@ class IslandOverlayService : Service() {
         /** 확장 시 알약 최대 폭(dp). 창 폭을 아직 재지 못했을 때의 화면 밖 넘침 방지 기준입니다. */
         private const val EXPANDED_MAX_WIDTH_DP = 376f
 
-        /** 일반 알림 카드가 아일랜드에 머무는 시간. 이 시간이 지나면 다음 카드로 넘어갑니다. */
-        private const val NOTIFICATION_WINDOW_MS = 60_000L
+        /** 알림 화면을 연 뒤, 카드·상태바 알림을 정리하기까지의 짧은 여유. */
+        private const val OPEN_DISMISS_DELAY_MS = 400L
 
         /** 내비·배달 알림이 갱신되지 않은 채 이만큼 지나면 낡은 카드로 보고 내립니다. */
         private const val LIVE_STALE_MS = 30 * 60 * 1000L
@@ -645,9 +645,11 @@ class IslandOverlayService : Service() {
             IslandBridge.notifications.collect { list ->
                 // 처음 보는 키만 새 알림입니다. 같은 키의 내용 갱신·다른 알림의 삭제는 무시합니다.
                 val fresh = notificationKeys.freshKeys(list.map { it.key })
-                fresh.firstOrNull()?.let { freshKey ->
-                    list.firstOrNull { it.key == freshKey }?.let { onNewAlert("ntf:" + it.key) }
+                // 리스너 재연결로 조용히 채운 기존 알림(fromSync)은 앨범을 접거나 화면을 빼앗지 않습니다.
+                val freshKey = fresh.firstOrNull { key ->
+                    list.firstOrNull { it.key == key }?.fromSync == false
                 }
+                freshKey?.let { onNewAlert("ntf:" + it) }
                 refreshIsland()
             }
         }
@@ -826,10 +828,34 @@ class IslandOverlayService : Service() {
                     IslandBridge.notifications.value.firstOrNull { it.key == key }
                 }
                 if (item != null) {
-                    IslandNotificationGateway.openContent(this, item)
-                    IslandNotificationGateway.dismiss(item.key)
+                    // 알림의 contentIntent 로 그 화면(채팅·이벤트)을 엽니다.
+                    // 성공했을 때만 잠시 뒤 카드·상태바 알림을 정리해, PendingIntent 가 처리되기 전에
+                    // 알림이 먼저 지워지는 일이 없게 합니다.
+                    val opened = IslandNotificationGateway.openContent(this, item)
+                    if (opened) {
+                        dismissAfterOpen(item.key)
+                    } else {
+                        showSimFeedback(current.mode, "알림을 열 수 없습니다")
+                    }
                 } else {
                     // 시뮬레이션 카드: 화면 피드백만 보여 줍니다.
+                    current?.let { showSimFeedback(it.mode, "앱을 여는 중 · 시뮬레이션") }
+                }
+                setExpanded(false)
+                refreshIsland()
+            }
+            IslandAction.OPEN_LIVE -> {
+                val key = current?.key.orEmpty()
+                val live = IslandBridge.live.value.firstOrNull { liveKeyOf(it) == key }
+                if (live != null) {
+                    // 내비·배달은 진행 중(ongoing) 알림이라 상태바에서는 지우지 않고 아일랜드 카드만 내립니다.
+                    val opened = IslandNotificationGateway.openContent(this, live)
+                    if (opened) {
+                        hiddenLiveKeys.add(key)
+                    } else {
+                        current?.let { showSimFeedback(it.mode, "앱을 열 수 없습니다") }
+                    }
+                } else {
                     current?.let { showSimFeedback(it.mode, "앱을 여는 중 · 시뮬레이션") }
                 }
                 setExpanded(false)
@@ -917,7 +943,7 @@ class IslandOverlayService : Service() {
             return
         }
         val sbnKey = notificationKeyOf(current)
-        val delivered = IslandNotificationGateway.sendAction(action)
+        val delivered = IslandNotificationGateway.sendAction(action, this)
         if (delivered) {
             IslandNotificationGateway.dismiss(sbnKey)
             vibrateShort()
@@ -939,7 +965,8 @@ class IslandOverlayService : Service() {
         if (current.mode != IslandMode.NOTIFICATION) return
         val replyAction = current.actions.firstOrNull { it.isReply }
         val sbnKey = notificationKeyOf(current)
-        val delivered = replyAction != null && IslandNotificationGateway.sendQuickReply(replyAction, text)
+        val delivered = replyAction != null &&
+            IslandNotificationGateway.sendQuickReply(replyAction, text, this)
         if (delivered) {
             replyFeedback[sbnKey] = "\"$text\" 전송됨" to (System.currentTimeMillis() + REPLY_FEEDBACK_MS)
             vibrateShort()
@@ -961,6 +988,18 @@ class IslandOverlayService : Service() {
     }
 
     private fun notificationKeyOf(data: IslandData): String = data.key.removePrefix("ntf:")
+
+    /**
+     * 알림 화면을 연 뒤 짧은 여유를 두고 카드·상태바 알림을 정리합니다.
+     * 바로 `dismiss()` 하면 일부 앱에서 `contentIntent` 가 처리되기 전에 알림이 지워질 수 있습니다.
+     */
+    private fun dismissAfterOpen(key: String) {
+        if (key.isBlank()) return
+        mainHandler.postDelayed({
+            IslandNotificationGateway.dismiss(key)
+            refreshIsland()
+        }, OPEN_DISMISS_DELAY_MS)
+    }
 
     /**
      * 재생 중인 앱(예: 스포티파이)을 화면 앞으로 엽니다.
@@ -1059,9 +1098,10 @@ class IslandOverlayService : Service() {
         }
 
         // 4) 최근 일반 알림 (최대 5개)
+        //    상태바에 남아 있는 동안은 계속 보여 줍니다. v1.2.1 까지의 60초 자동 만료를 없애,
+        //    사용자가 아일랜드에서 닫기·열기·답장을 하거나 알림이 상태바에서 사라질 때만 빠집니다.
         if (!simModes.contains(IslandMode.NOTIFICATION)) {
             IslandBridge.notifications.value.forEach { item ->
-                if (!notificationVisible(item, now)) return@forEach
                 val data = IslandBridge.notificationData(item)
                 val feedback = replyFeedback[item.key]?.takeIf { now < it.second }?.first
                 items += if (feedback != null) {
@@ -1140,16 +1180,6 @@ class IslandOverlayService : Service() {
         IslandSimulation.BLUETOOTH -> IslandMode.BLUETOOTH
         IslandSimulation.TIMER -> IslandMode.TIMER
         else -> IslandMode.CHARGING
-    }
-
-    /** 일반 알림 카드의 수명. 펼쳐서 보고 있는 동안에는 사라지지 않습니다. */
-    private fun notificationVisible(item: IslandNotification, now: Long): Boolean {
-        if (now - item.timestamp < NOTIFICATION_WINDOW_MS) return true
-        val activeKey = IslandRepository.current?.key
-        if (expanded && activeKey == "ntf:" + item.key) return true
-        val feedback = replyFeedback[item.key]
-        if (feedback != null && now < feedback.second) return true
-        return false
     }
 
     // -------------------------------------------------------- 날씨 / 블루투스

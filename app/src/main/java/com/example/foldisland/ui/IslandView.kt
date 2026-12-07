@@ -685,8 +685,11 @@ private fun ExpandedContent(
                 BatteryCluster(status, scale, fontSize = 11f)
             }
         }
-        // 음악일 때는 앨범 아트·제목 영역을 눌러도 재생 앱(스포티파이 등)이 열립니다.
-        val openable = data.mode == IslandMode.MUSIC || data.mode == IslandMode.LIVE
+        // 음악은 재생 앱, LIVE·알림은 그 알림의 contentIntent 화면으로 열립니다.
+        // (알림 카드에서 '앱 열기'가 앱 첫 화면만 열던 v1.2.1 문제 → 알림 화면으로 직행)
+        val openable = data.mode == IslandMode.MUSIC ||
+            data.mode == IslandMode.LIVE ||
+            data.mode == IslandMode.NOTIFICATION
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -697,10 +700,7 @@ private fun ExpandedContent(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            onAction(
-                                if (data.mode == IslandMode.MUSIC) IslandAction.OPEN_MEDIA_APP
-                                else IslandAction.OPEN_PACKAGE
-                            )
+                            onAction(openActionFor(data.mode))
                         }
                     } else {
                         Modifier
@@ -737,11 +737,11 @@ private fun ExpandedContent(
                 }
                 data.mode == IslandMode.LIVE -> {
                     Spacer(Modifier.width(8.dp * scale))
-                    OpenAppChip(scale) { onAction(IslandAction.OPEN_PACKAGE) }
+                    OpenAppChip(scale) { onAction(IslandAction.OPEN_LIVE) }
                 }
-                data.mode == IslandMode.NOTIFICATION && data.packageName.isNotBlank() -> {
+                data.mode == IslandMode.NOTIFICATION -> {
                     Spacer(Modifier.width(8.dp * scale))
-                    OpenAppChip(scale) { onAction(IslandAction.OPEN_PACKAGE) }
+                    OpenAppChip(scale) { onAction(IslandAction.OPEN_NOTIFICATION) }
                 }
                 data.badge.isNotEmpty() -> {
                     Spacer(Modifier.width(8.dp * scale))
@@ -794,7 +794,7 @@ private fun ExpandedContent(
                 }
             }
             IslandMode.LIVE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
-                PillButton("앱 열기 ↗", true, scale, Modifier.weight(1f)) { onAction(IslandAction.OPEN_PACKAGE) }
+                PillButton("앱 열기 ↗", true, scale, Modifier.weight(1f)) { onAction(IslandAction.OPEN_LIVE) }
                 PillButton("닫기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.CLOSE) }
             }
             IslandMode.BLUETOOTH -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp * scale)) {
@@ -814,6 +814,18 @@ private fun ExpandedContent(
             }
         }
     }
+}
+
+/**
+ * 카드 본문·'앱 열기 ↗' 가 부를 액션.
+ *
+ * 예전에는 LIVE·알림 카드도 `OPEN_PACKAGE`(런처 인텐트)를 불러 **앱 첫 화면**만 열렸습니다.
+ * 이제는 그 알림의 `contentIntent` 를 타는 액션을 불러 해당 알림·이벤트 화면으로 직행합니다.
+ */
+private fun openActionFor(mode: IslandMode): IslandAction = when (mode) {
+    IslandMode.MUSIC -> IslandAction.OPEN_MEDIA_APP
+    IslandMode.LIVE -> IslandAction.OPEN_LIVE
+    else -> IslandAction.OPEN_NOTIFICATION
 }
 
 private fun expandedTitle(data: IslandData): String = when (data.mode) {

@@ -18,6 +18,11 @@ data class IslandNotification(
     val contentIntent: PendingIntent?,
     val packageName: String = "",
     val actions: List<IslandNotificationAction> = emptyList(),
+    /**
+     * 리스너 재연결 시 상태바에 남아 있던 알림을 채우며 넣은 항목입니다.
+     * '새 알림'이 아니므로 전자 앨범을 접거나 카드를 빼앗지 않습니다.
+     */
+    val fromSync: Boolean = false,
 ) {
     val replyable: Boolean get() = actions.any { it.isReply }
 }
@@ -47,6 +52,23 @@ object IslandBridge {
     fun removeNotification(key: String) {
         if (key.isEmpty()) return
         _notifications.value = _notifications.value.filterNot { it.key == key }
+    }
+
+    /**
+     * 리스너가 다시 붙었을 때 상태바에 이미 떠 있던 알림을 목록에 조용히 채웁니다.
+     *
+     * 이미 알고 있는 키는 건드리지 않고, 새로 안 키만 최신순(`timestamp`)으로 합칩니다.
+     * 이렇게 들어온 항목은 `fromSync = true` 라 '새 알림'으로 보지 않습니다.
+     */
+    fun syncNotifications(items: List<IslandNotification>) {
+        if (items.isEmpty()) return
+        val current = _notifications.value
+        val known = current.map { it.key }.toSet()
+        val added = items.filterNot { it.key in known }
+        if (added.isEmpty()) return
+        _notifications.value = (current + added)
+            .sortedByDescending { it.timestamp }
+            .take(MAX_RECENT)
     }
 
     /** 내비·배달 진행 알림은 패키지당 한 칸으로 갱신합니다. */

@@ -36,7 +36,7 @@
 | **알림 액션·원터치 답장** (`PendingIntent` + `RemoteInput.addResultsToIntent`) | `IslandNotificationListener.readActions()`, `IslandNotificationGateway`, `ui/IslandView.kt` |
 | 음악 컨트롤 (`NotificationListenerService` + `MediaSessionManager`) | `MediaMonitor.kt`, `IslandNotificationListener.kt` |
 | 음악 칸에서 앱 열기 — 앨범 아트·제목 또는 `앱 열기` 를 누르면 `sessionActivity` → 런처 인텐트 순서로 재생 앱이 열림 | `ui/IslandView.kt`, `IslandOverlayService.openMediaApp()`, `MediaMonitor.launchCurrentApp()` |
-| 알림 팝업 (카톡·문자·일반 앱, 최근 5개) | `IslandNotificationListener.kt` → `IslandBridge` |
+| 알림 팝업 (카톡·문자·일반 앱, 최근 5개) — 상태바에 남아 있는 동안 유지, 누르면 그 알림 화면으로 (v1.2.2) | `IslandNotificationListener.kt` → `IslandBridge` |
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
@@ -93,6 +93,42 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.2.2 변경
+
+### 1) 알림을 눌러도 해당 알림·이벤트 화면으로 가지 않고 앱 첫 화면만 열리던 문제 (`IslandView.kt`, `IslandNotificationListener.kt`, `IslandOverlayService.kt`)
+- **증상**: “알림이 와서 누르면 연결이 되질 않음. 앱열기가 있으나 앱만 열릴뿐 해당 이벤트나 알림 부분으로 이동되질 않음.”
+- **원인 1 — 버튼이 `contentIntent` 를 안 탔습니다**: 알림 카드 본문과 `앱 열기 ↗`(헤더 칩·하단 버튼), LIVE 카드가
+  `IslandAction.OPEN_PACKAGE` 를 불러 `packageManager.getLaunchIntentForPackage()`(런처 인텐트)로
+  **앱 첫 화면**만 열었습니다. 알림이 가리키는 채팅·이벤트 화면은 `notification.contentIntent` 에 있는데 쓰지 않았습니다.
+  → 알림 카드는 `OPEN_NOTIFICATION`, LIVE 카드는 새 `OPEN_LIVE` 로 바꿔 그 알림의 `contentIntent` 를 통해
+  해당 화면으로 직행하게 했습니다(본문 탭·헤더 `앱 열기 ↗`·하단 `앱 열기 ↗` 전부).
+- **원인 2 — Android 14 백그라운드 액티비티 실행(BAL) 제한**: 오버레이 서비스는 ‘백그라운드 앱’이라
+  `PendingIntent.send()` 가 알림 화면 실행을 막을 수 있고, 그러면 런처 인텐트 폴백(앱 첫 화면)으로 빠집니다.
+  → `IslandNotificationGateway.sendPending()` 이 API 34+ 에서
+  `ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(MODE_BACKGROUND_ACTIVITY_START_ALLOWED)`
+  번들을 실어 `PendingIntent.send(context, 0, fillIn, null, null, null, options)` 로 보냅니다. (API 33 이하는 기존 방식)
+  읽음·확인 액션과 원터치 답장도 같은 경로를 탑니다.
+- **열기 직후 정리 순서**: 예전에는 `openContent()` 직후 바로 `dismiss()` 로 상태바 알림까지 지웠습니다.
+  이제 **열기에 성공했을 때만**, 400ms 뒤에 카드·상태바 알림을 정리합니다(`dismissAfterOpen`).
+  열지 못하면 카드를 남기고 `알림을 열 수 없습니다` 를 보여 줘 다시 누를 수 있습니다.
+  LIVE 카드는 진행 중 알림이라 상태바에서 지우지 않고 아일랜드 카드만 내립니다.
+
+### 2) 사용자가 닫지 않았는데 아일랜드에서 알림이 사라지던 문제 (`IslandOverlayService.kt`, `IslandBridge.kt`, `IslandNotificationListener.kt`)
+- **증상**: “알림이 내가 지우거나 닫지 않아도 사라짐. 왼쪽 상단을 위에서 아래로 쓸어내리면 알림이 뜨는데
+  그쪽은 그대로 남아 있으나 다이나믹 아일랜드에는 남아 있지 않음.”
+- **원인**: `NOTIFICATION_WINDOW_MS = 60_000L` — 받은 지 60초가 지나면 상태바에 그대로 있어도 목록에서 내렸습니다.
+- **수정**: 60초 자동 만료를 없앴습니다. 일반 알림 카드는 **상태바에서 사라지거나**(`onNotificationRemoved`),
+  사용자가 아일랜드에서 닫기·열기·답장으로 정리할 때까지 계속 남습니다(최대 `IslandBridge.MAX_RECENT = 5` 장).
+- **리스너 재연결 동기화**: `onListenerConnected()` 에서 `activeNotifications` 를 읽어 상태바에 남아 있던 알림을
+  목록에 채웁니다(`IslandBridge.syncNotifications`, 최신순·중복 키 제외). 이때 채운 항목은 `fromSync = true` 라
+  ‘새 알림’으로 보지 않아 **전자 앨범·앱 서랍을 접거나 보던 카드를 빼앗지 않습니다**(`AlertKeyTracker` 와 조화).
+- 새 알림과 동기화가 같은 판정 규칙을 쓰도록 `NotificationCardFilter` 로 분리했습니다(진행 중·묶음 요약·진행률·빈 알림 제외).
+
+### 검증
+- 단위 테스트 15개 통과(`AlertKeyTrackerTest` 6, `IslandBridgeSyncTest` 4, `NotificationCardFilterTest` 5).
+- `lintDebug` 0 errors(14 warnings), `assembleDebug` 성공, `apksigner verify` 통과.
+- `versionCode = 13`, `versionName = "1.2.2"`.
 
 ## v1.2.1 변경
 

@@ -76,7 +76,10 @@ data class IslandData(
 /** 확장 화면에서 누르는 동작들. */
 enum class IslandAction {
     CLOSE,
+    /** 알림 카드의 본문·'앱 열기' — 알림의 `contentIntent` 로 그 화면을 엽니다. */
     OPEN_NOTIFICATION,
+    /** 내비·배달 LIVE 카드의 본문·'앱 열기' — LIVE 알림의 `contentIntent` 로 그 화면을 엽니다. */
+    OPEN_LIVE,
     MEDIA_PLAY_PAUSE,
     MEDIA_NEXT,
     MEDIA_PREVIOUS,

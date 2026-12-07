@@ -274,6 +274,8 @@ class MainActivity : ComponentActivity() {
                                 previewData.key to "앱을 여는 중 · 시뮬레이션"
                             IslandAction.OPEN_NOTIFICATION -> previewFeedback =
                                 previewData.key to "알림 여는 중 · 시뮬레이션"
+                            IslandAction.OPEN_LIVE -> previewFeedback =
+                                previewData.key to "앱을 여는 중 · 시뮬레이션"
                             else -> Unit
                         }
                     },
