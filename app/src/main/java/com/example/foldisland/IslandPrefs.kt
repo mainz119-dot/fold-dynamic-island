@@ -24,6 +24,8 @@ data class IslandSettings(
     val drawerPackages: List<String> = emptyList(),
     /** 한 번이라도 기본값을 채웠는지. 전부 지운 뒤에도 다시 채우지 않습니다. */
     val drawerInitialized: Boolean = false,
+    /** 마지막으로 보던 패널 탭. 다음에 꾹 누를 때 그 탭으로 바로 엽니다. */
+    val drawerTab: DrawerTab = DrawerTab.APPS,
 )
 
 /**
@@ -38,6 +40,7 @@ object IslandPrefs {
     private const val KEY_SHOW_STATUS_IN_IDLE = "show_status_in_idle"
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
+    private const val KEY_DRAWER_TAB = "drawer_tab"
 
     private var prefs: SharedPreferences? = null
     private val _flow = MutableStateFlow(IslandSettings())
@@ -76,6 +79,11 @@ object IslandPrefs {
             )
             it.putBoolean(KEY_DRAWER_INIT, true)
         }
+    }
+
+    /** 마지막으로 보던 패널 탭을 기억합니다. */
+    fun setDrawerTab(tab: DrawerTab) {
+        commit { it.putString(KEY_DRAWER_TAB, tab.name) }
     }
 
     fun updateProfile(isMainScreen: Boolean, profile: ScreenProfile) {
@@ -119,6 +127,9 @@ object IslandPrefs {
             .split("\n")
             .filter { it.isNotBlank() },
         drawerInitialized = p.getBoolean(KEY_DRAWER_INIT, false),
+        drawerTab = runCatching {
+            DrawerTab.valueOf(p.getString(KEY_DRAWER_TAB, DrawerTab.APPS.name).orEmpty())
+        }.getOrDefault(DrawerTab.APPS),
     )
 
     private fun commit(block: (SharedPreferences.Editor) -> Unit) {

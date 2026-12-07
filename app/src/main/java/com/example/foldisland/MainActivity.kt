@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -50,12 +51,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         IslandPrefs.init(this)
         AlbumStore.init(this)
+        SnippetStore.init(this)
         AppDrawer.ensureDefaults(this)
         requestNotificationPermissionIfNeeded()
 
         setContent {
             FoldIslandTheme {
                 val settings by IslandPrefs.flow.collectAsState()
+                val snippets by SnippetStore.snippets.collectAsState()
+                val memos by SnippetStore.memos.collectAsState()
                 val context = LocalContext.current
                 val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -406,6 +410,15 @@ class MainActivity : ComponentActivity() {
                             AlbumStore.remove(context, file)
                         }
                     },
+                    snippets = snippets,
+                    memos = memos,
+                    onAddSnippet = { title, body -> SnippetStore.addSnippet(title, body) },
+                    onUpdateSnippet = { id, title, body ->
+                        SnippetStore.updateSnippet(id, title, body)
+                    },
+                    onRemoveSnippet = { id -> SnippetStore.removeSnippet(id) },
+                    onRemoveMemo = { id -> SnippetStore.removeMemo(id) },
+                    onCopyText = { text -> copyToClipboard(text) },
                 )
             }
         }
@@ -415,6 +428,15 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (IslandPrefs.settings.enabled && canShowIsland(this)) {
             IslandOverlayService.start(this)
+        }
+    }
+
+    /** 설정 앱에서 상용구·메모를 복사할 때. 오버레이의 복사와 같은 문구를 띄웁니다. */
+    private fun copyToClipboard(text: String) {
+        runCatching {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("상용구", text))
+            Toast.makeText(this, "복사됨!", Toast.LENGTH_SHORT).show()
         }
     }
 

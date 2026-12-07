@@ -59,7 +59,9 @@ import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
 import com.example.foldisland.IslandUiState
+import com.example.foldisland.QuickMemo
 import com.example.foldisland.ScreenProfile
+import com.example.foldisland.Snippet
 import kotlin.math.roundToInt
 
 private val Bg = Color(0xFF0C0F17)
@@ -120,9 +122,18 @@ fun MainScreen(
     albumMessage: String?,
     onPickPhotos: () -> Unit,
     onRemovePhoto: (String) -> Unit,
+    // 상용구 · 빠른 메모
+    snippets: List<Snippet>,
+    memos: List<QuickMemo>,
+    onAddSnippet: (String, String) -> Unit,
+    onUpdateSnippet: (String, String, String) -> Unit,
+    onRemoveSnippet: (String) -> Unit,
+    onRemoveMemo: (String) -> Unit,
+    onCopyText: (String) -> Unit,
 ) {
     val profile = if (editingMain) settings.main else settings.cover
     var pickerOpen by remember { mutableStateOf(false) }
+    var snippetDraft by remember { mutableStateOf<SnippetDraft?>(null) }
 
     Column(
         modifier = Modifier
@@ -408,6 +419,66 @@ fun MainScreen(
 
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("상용구 · 빠른 메모", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "상용구 ${snippets.size} · 메모 ${memos.size}",
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "아일랜드를 꾹 누른 뒤 위쪽 '상용구·메모' 탭을 누르면 바로 열립니다. " +
+                    "상용구를 한 번 탭하면 본문이 클립보드에 복사되고 '복사됨!'이 뜨며 서랍이 닫힙니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            if (snippets.isEmpty()) {
+                Text(
+                    text = "아직 상용구가 없습니다. '상용구 추가'로 자주 쓰는 문장을 등록해 두세요.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            } else {
+                snippets.forEach { snippet ->
+                    SnippetManageRow(
+                        snippet = snippet,
+                        onEdit = {
+                            snippetDraft = SnippetDraft(snippet.id, snippet.title, snippet.body)
+                        },
+                        onRemove = { onRemoveSnippet(snippet.id) },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MiniButton("상용구 추가", true) { snippetDraft = SnippetDraft(null, "", "") }
+            }
+            if (memos.isEmpty()) {
+                Text(
+                    text = "저장된 메모가 없습니다. 아일랜드의 '＋ 새 메모'로 적으면 여기에 쌓이고, " +
+                        "여기서 복사하거나 지울 수 있습니다.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Text(
+                    text = "빠른 메모 ${memos.size}개 · 최근에 손댄 것이 위",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                memos.forEach { memo ->
+                    MemoManageRow(
+                        memo = memo,
+                        onCopy = { onCopyText(memo.text) },
+                        onRemove = { onRemoveMemo(memo.id) },
+                    )
+                }
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("상태 테스트", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 if (activeScenes.isNotEmpty()) {
@@ -481,6 +552,22 @@ fun MainScreen(
             canAddMore = drawerShortcuts.size < AppDrawer.MAX,
             onDismiss = { pickerOpen = false },
             onAdd = onAddDrawerApp,
+        )
+    }
+
+    val editing = snippetDraft
+    if (editing != null) {
+        SnippetEditDialog(
+            draft = editing,
+            onDismiss = { snippetDraft = null },
+            onSave = { title, body ->
+                if (editing.id == null) {
+                    onAddSnippet(title, body)
+                } else {
+                    onUpdateSnippet(editing.id, title, body)
+                }
+                snippetDraft = null
+            },
         )
     }
 }
@@ -943,4 +1030,138 @@ private fun ShortcutIcon(app: IslandAppShortcut, size: Dp) {
             )
         }
     }
+}
+
+// ------------------------------------------------------------ 상용구 · 메모
+
+/** 상용구 편집 다이얼로그에 넘길 초안. [id] 가 null 이면 새로 추가하는 것입니다. */
+private data class SnippetDraft(
+    val id: String?,
+    val title: String,
+    val body: String,
+)
+
+/** 설정 앱의 상용구 한 줄 — 제목·본문 미리보기 + 수정/삭제. */
+@Composable
+private fun SnippetManageRow(
+    snippet: Snippet,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PanelBg2)
+            .padding(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = snippet.title,
+                color = TextMain,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            MiniButton("수정", false) { onEdit() }
+            Spacer(Modifier.width(6.dp))
+            MiniButton("삭제", false) { onRemove() }
+        }
+        Text(
+            text = snippet.body,
+            color = TextMuted,
+            fontSize = 11.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 설정 앱의 저장된 메모 한 줄 — 복사·삭제. */
+@Composable
+private fun MemoManageRow(
+    memo: QuickMemo,
+    onCopy: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PanelBg2)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = memo.text,
+            color = TextMain,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(6.dp))
+        MiniButton("복사", false) { onCopy() }
+        Spacer(Modifier.width(6.dp))
+        MiniButton("삭제", false) { onRemove() }
+    }
+}
+
+/** 상용구 추가·수정 다이얼로그. 본문이 비어 있으면 저장할 수 없습니다. */
+@Composable
+private fun SnippetEditDialog(
+    draft: SnippetDraft,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var title by remember(draft) { mutableStateOf(draft.title) }
+    var body by remember(draft) { mutableStateOf(draft.body) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (draft.id == null) "상용구 추가" else "상용구 수정",
+                color = TextMain,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("제목") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text("본문") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "제목을 비우면 본문 첫 줄이 제목이 됩니다.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(title, body) },
+                enabled = body.isNotBlank(),
+            ) {
+                Text("저장")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        },
+    )
 }

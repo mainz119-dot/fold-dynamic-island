@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 /** 아일랜드가 보여 줄 수 있는 상태들. */
 enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING, LIVE, BLUETOOTH, ALBUM }
 
+/** 꾹 눌러 연 패널의 위쪽 탭. 앱 서랍과 상용구·메모를 한 번 탭으로 오갑니다. */
+enum class DrawerTab { APPS, SNIPPETS }
+
 /** 내버게이션·배달·호출 알림의 종류. 왼쪽 아이콘(🧭/🛵/🚕)을 고를 때 씁니다. */
 enum class LiveKind { NAVIGATION, DELIVERY, RIDE, TRANSPORT }
 
@@ -112,4 +115,16 @@ data class IslandUiState(
     val drawerOpen: Boolean = false,
     /** 앱 서랍에 놓인 앱들(최대 5개). */
     val drawerApps: List<IslandAppShortcut> = emptyList(),
+    /** 패널 위쪽에서 고른 탭(앱 서랍 / 상용구·메모). */
+    val drawerTab: DrawerTab = DrawerTab.APPS,
+    /** 상용구 목록(한 번 탭하면 복사). */
+    val snippets: List<Snippet> = emptyList(),
+    /** 빠른 메모 목록(최근 것이 위). */
+    val memos: List<QuickMemo> = emptyList(),
+    /** 메모 입력창이 열려 있는지(이때만 창이 키보드를 받습니다). */
+    val memoEditing: Boolean = false,
+    /** 수정 중인 메모 id. 새 메모면 null. */
+    val memoEditingId: String? = null,
+    /** 수정을 시작할 때 입력창에 채워 둘 기존 내용. */
+    val memoEditingText: String = "",
 )

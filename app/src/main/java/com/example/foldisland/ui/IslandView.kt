@@ -33,24 +33,32 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -58,20 +66,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.example.foldisland.DrawerTab
 import com.example.foldisland.IslandAction
 import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
 import com.example.foldisland.LiveKind
+import com.example.foldisland.QuickMemo
+import com.example.foldisland.Snippet
 import com.example.foldisland.SoundMode
 import com.example.foldisland.SystemStatus
+import kotlinx.coroutines.delay
 
 // 배경은 완전 불투명 리얼 블랙입니다. 뒤에 있는 상태바 시·아이콘·삼성 Now Bar 가
 // 비쳐 보이지 않도록 alpha 를 주지 않습니다.
@@ -111,6 +125,22 @@ fun IslandView(
     onOpenAlbum: () -> Unit = {},
     /** 전자 앨범에서 다음(+1)/이전(-1) 사진으로 넘깁니다. */
     onAlbumStep: (Int) -> Unit = {},
+    /** 꾹 누른 패널의 위쪽 탭(앱 서랍 / 상용구·메모)을 바꿉니다. */
+    onSelectDrawerTab: (DrawerTab) -> Unit = {},
+    /** 상용구를 한 번 탭했을 때 — 본문을 클립보드로 복사합니다. */
+    onCopySnippet: (String) -> Unit = {},
+    /** 메모를 한 번 탭했을 때 — 내용을 클립보드로 복사합니다. */
+    onCopyMemo: (String) -> Unit = {},
+    /** '＋ 새 메모' — 입력창을 열고 키보드를 띄웁니다. */
+    onNewMemo: () -> Unit = {},
+    /** 기존 메모의 연필 — 입력창에 그 내용을 채워 엽니다. */
+    onEditMemo: (String) -> Unit = {},
+    /** 입력창의 '저장' — 새 메모면 추가, 수정이면 덮어씁니다. */
+    onSaveMemo: (String) -> Unit = {},
+    /** 입력창의 '취소'. */
+    onCancelMemo: () -> Unit = {},
+    /** 메모 옆 ✕ — 그 메모를 지웁니다. */
+    onDeleteMemo: (String) -> Unit = {},
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     val data = ui.data
@@ -322,9 +352,23 @@ fun IslandView(
             ) {
                 DrawerPanel(
                     apps = ui.drawerApps,
+                    tab = ui.drawerTab,
+                    snippets = ui.snippets,
+                    memos = ui.memos,
+                    memoEditing = ui.memoEditing,
+                    memoEditingId = ui.memoEditingId,
+                    memoEditingText = ui.memoEditingText,
                     scale = scale,
                     width = minOf(288.dp * scale, (ui.screenWidthDp - 16).coerceAtLeast(200).dp),
+                    onSelectTab = onSelectDrawerTab,
                     onLaunchApp = onLaunchApp,
+                    onCopySnippet = onCopySnippet,
+                    onCopyMemo = onCopyMemo,
+                    onNewMemo = onNewMemo,
+                    onEditMemo = onEditMemo,
+                    onSaveMemo = onSaveMemo,
+                    onCancelMemo = onCancelMemo,
+                    onDeleteMemo = onDeleteMemo,
                     onClose = onCloseDrawer,
                 )
             }
@@ -1695,13 +1739,27 @@ private fun formatMillis(millis: Long): String {
 
 // ------------------------------------------------------- 앱 서랍 / 전자 앨범
 
-/** 꾹 누르면 알약 아래로 펼쳐지는 앱 서랍. 실제 앱 아이콘 + 이름 5칸. */
+/** 꾹 누르면 알약 아래로 펼쳐지는 패널. 위쪽 탭으로 앱 서랍 ↔ 상용구·메모를 오갑니다. */
 @Composable
 private fun DrawerPanel(
     apps: List<IslandAppShortcut>,
+    tab: DrawerTab,
+    snippets: List<Snippet>,
+    memos: List<QuickMemo>,
+    memoEditing: Boolean,
+    memoEditingId: String?,
+    memoEditingText: String,
     scale: Float,
     width: Dp,
+    onSelectTab: (DrawerTab) -> Unit,
     onLaunchApp: (String) -> Unit,
+    onCopySnippet: (String) -> Unit,
+    onCopyMemo: (String) -> Unit,
+    onNewMemo: () -> Unit,
+    onEditMemo: (String) -> Unit,
+    onSaveMemo: (String) -> Unit,
+    onCancelMemo: () -> Unit,
+    onDeleteMemo: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp * scale)
@@ -1718,69 +1776,373 @@ private fun DrawerPanel(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "앱 서랍",
-                color = MutedText,
-                fontSize = (10f * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
+            DrawerTabChip("앱 서랍", tab == DrawerTab.APPS, scale) { onSelectTab(DrawerTab.APPS) }
+            Spacer(Modifier.width(4.dp * scale))
+            DrawerTabChip("상용구·메모", tab == DrawerTab.SNIPPETS, scale) {
+                onSelectTab(DrawerTab.SNIPPETS)
+            }
             Spacer(Modifier.weight(1f))
+            // 닫기 ✕ 도 터치 영역 30dp 로 넉넉하게 잡습니다(보이는 원은 20dp).
             Box(
                 modifier = Modifier
-                    .size(20.dp * scale)
+                    .size(30.dp * scale)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onClose() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("✕", color = Color.White.copy(alpha = 0.8f), fontSize = (10f * scale).sp)
+                Box(
+                    modifier = Modifier
+                        .size(20.dp * scale)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("✕", color = Color.White.copy(alpha = 0.8f), fontSize = (10f * scale).sp)
+                }
             }
         }
         Spacer(Modifier.height(6.dp * scale))
-        if (apps.isEmpty()) {
-            Text(
-                text = "등록된 앱이 없습니다. 앱 설정에서 앱 추가를 눌러 주세요.",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = (10.5f * scale).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp * scale)) {
-            val shown = apps.take(5)
-            shown.forEach { app ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp * scale))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { onLaunchApp(app.packageName) }
-                        .padding(vertical = 5.dp * scale),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    AppIcon(app, size = 38.dp * scale)
-                    Spacer(Modifier.height(4.dp * scale))
-                    Text(
-                        text = app.label,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = (9.5f * scale).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            // 5개보다 적으면 빈칸으로 두어 아이콘 크기가 흘들리지 않게 합니다.
-            repeat((5 - shown.size).coerceAtLeast(0)) {
-                Spacer(Modifier.weight(1f))
+        when (tab) {
+            DrawerTab.APPS -> DrawerApps(apps, scale, onLaunchApp)
+            DrawerTab.SNIPPETS -> if (memoEditing) {
+                MemoEditor(
+                    editingId = memoEditingId,
+                    initialText = memoEditingText,
+                    scale = scale,
+                    onSave = onSaveMemo,
+                    onCancel = onCancelMemo,
+                )
+            } else {
+                SnippetMemoList(
+                    snippets = snippets,
+                    memos = memos,
+                    scale = scale,
+                    onCopySnippet = onCopySnippet,
+                    onCopyMemo = onCopyMemo,
+                    onNewMemo = onNewMemo,
+                    onEditMemo = onEditMemo,
+                    onDeleteMemo = onDeleteMemo,
+                )
             }
         }
+    }
+}
+
+/** 앱 서랍 탭 — 실제 앱 아이콘 + 이름 5칸. */
+@Composable
+private fun DrawerApps(
+    apps: List<IslandAppShortcut>,
+    scale: Float,
+    onLaunchApp: (String) -> Unit,
+) {
+    if (apps.isEmpty()) {
+        Text(
+            text = "등록된 앱이 없습니다. 앱 설정에서 앱 추가를 눌러 주세요.",
+            color = Color.White.copy(alpha = 0.72f),
+            fontSize = (10.5f * scale).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp * scale)) {
+        val shown = apps.take(5)
+        shown.forEach { app ->
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp * scale))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onLaunchApp(app.packageName) }
+                    .padding(vertical = 5.dp * scale),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AppIcon(app, size = 38.dp * scale)
+                Spacer(Modifier.height(4.dp * scale))
+                Text(
+                    text = app.label,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = (9.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 5개보다 적으면 빈칸으로 두어 아이콘 크기가 흔들리지 않게 합니다.
+        repeat((5 - shown.size).coerceAtLeast(0)) {
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** 패널 위쪽의 탭 칩. 고른 탭만 밝게 보입니다. */
+@Composable
+private fun DrawerTabChip(
+    label: String,
+    selected: Boolean,
+    scale: Float,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (selected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 9.dp * scale, vertical = 6.dp * scale),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else MutedText,
+            fontSize = (10f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 패널 안의 작은 동작 칩(＋ 새 메모, 저장, 취소). */
+@Composable
+private fun DrawerChip(
+    label: String,
+    primary: Boolean,
+    scale: Float,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (primary) Accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 9.dp * scale, vertical = 6.dp * scale),
+    ) {
+        Text(
+            text = label,
+            color = if (primary) Accent else Color.White.copy(alpha = 0.85f),
+            fontSize = (9.5f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 메모 옆 연필·✕ 같은 작은 아이콘 버튼. */
+@Composable
+private fun MiniIconButton(
+    glyph: String,
+    scale: Float,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(26.dp * scale)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(glyph, color = color, fontSize = (9.5f * scale).sp)
+    }
+}
+
+/** 상용구·메모 탭 — 상용구는 한 번 탭하면 복사, 메모는 복사·수정·삭제. */
+@Composable
+private fun SnippetMemoList(
+    snippets: List<Snippet>,
+    memos: List<QuickMemo>,
+    scale: Float,
+    onCopySnippet: (String) -> Unit,
+    onCopyMemo: (String) -> Unit,
+    onNewMemo: () -> Unit,
+    onEditMemo: (String) -> Unit,
+    onDeleteMemo: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp * scale)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DrawerChip("＋ 새 메모", true, scale) { onNewMemo() }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "상용구 ${snippets.size} · 메모 ${memos.size}",
+                color = MutedText,
+                fontSize = (8.5f * scale).sp,
+                maxLines = 1,
+            )
+        }
+        if (snippets.isEmpty() && memos.isEmpty()) {
+            Text(
+                text = "설정 앱에서 상용구를 추가하거나\n＋ 새 메모로 바로 적어 두세요.",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = (9.5f * scale).sp,
+                lineHeight = (13f * scale).sp,
+            )
+        }
+        snippets.take(3).forEach { snippet ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp * scale))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onCopySnippet(snippet.id) }
+                    .padding(horizontal = 8.dp * scale, vertical = 6.dp * scale),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = snippet.title,
+                        color = Color.White,
+                        fontSize = (10.5f * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "복사",
+                        color = Accent,
+                        fontSize = (8.5f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = snippet.body.replace("\n", " "),
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = (9.5f * scale).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        memos.take(3).forEach { memo ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp * scale))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onCopyMemo(memo.id) }
+                    .padding(start = 8.dp * scale, end = 2.dp * scale, top = 4.dp * scale, bottom = 4.dp * scale),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = memo.text.replace("\n", " "),
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = (9.5f * scale).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                MiniIconButton("✎", scale, Color.White.copy(alpha = 0.72f)) {
+                    onEditMemo(memo.id)
+                }
+                MiniIconButton("✕", scale, Color.White.copy(alpha = 0.6f)) {
+                    onDeleteMemo(memo.id)
+                }
+            }
+        }
+        if (snippets.size > 3 || memos.size > 3) {
+            Text(
+                text = "나머지는 앱 설정에서 볼 수 있어요",
+                color = MutedText,
+                fontSize = (8.5f * scale).sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * 빠른 메모 입력창.
+ *
+ * 오버레이 창은 평소 `FLAG_NOT_FOCUSABLE` 이라 키보드를 받지 못합니다. 서비스가 이 입력창을 열 때만
+ * 플래그를 잠시 풀고(`SOFT_INPUT_STATE_ALWAYS_VISIBLE`) 키보드를 올리며, 저장·취소·서랍 닫힘에서
+ * 곧바로 되돌립니다. 여기서는 뜨자마자 입력창에 포커스를 준비만 합니다.
+ */
+@Composable
+private fun MemoEditor(
+    editingId: String?,
+    initialText: String,
+    scale: Float,
+    onSave: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var text by remember(editingId) { mutableStateOf(initialText) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(editingId) {
+        // 창이 포커스를 받을 시간을 조금 준 뒤 입력창으로 커서를 옮깁니다.
+        delay(260L)
+        runCatching { focusRequester.requestFocus() }
+    }
+    val shape = RoundedCornerShape(12.dp * scale)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Accent.copy(alpha = 0.45f), shape)
+            .padding(horizontal = 8.dp * scale, vertical = 6.dp * scale),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 30.dp * scale),
+        ) {
+            if (text.isEmpty()) {
+                Text(
+                    text = "메모를 입력하세요",
+                    color = MutedText,
+                    fontSize = (10f * scale).sp,
+                )
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = { value -> if (value.length <= 500) text = value },
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = (10.5f * scale).sp,
+                ),
+                cursorBrush = SolidColor(Accent),
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 30.dp * scale)
+                    .focusRequester(focusRequester),
+            )
+        }
+        Spacer(Modifier.height(4.dp * scale))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${text.length} / 500",
+                color = MutedText,
+                fontSize = (8.5f * scale).sp,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            DrawerChip("저장", true, scale) { onSave(text) }
+            Spacer(Modifier.width(4.dp * scale))
+            DrawerChip("취소", false, scale) { onCancel() }
         }
     }
 }
@@ -1873,7 +2235,8 @@ private fun AlbumExpanded(
             }
         }
 
-        // 사진 위 좌우 탭 영역 — 왼쪽은 이전, 오른쪽은 다음 사진.
+        // 사진 위 탭 영역 — 왼쪽은 이전, 가운데는 닫기, 오른쪽은 다음 사진.
+        // v1.3.0: ✕ 를 찾지 않아도 사진 가운데를 한 번 짧게 탭하면 앨범이 닫힙니다.
         Row(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
@@ -1883,6 +2246,15 @@ private fun AlbumExpanded(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onStep(-1) },
+            )
+            Box(
+                modifier = Modifier
+                    .width(84.dp * scale)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onClose() },
             )
             Box(
                 modifier = Modifier
@@ -1910,7 +2282,13 @@ private fun AlbumExpanded(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp * scale, end = 8.dp * scale, top = 8.dp * scale),
+                // 상단 바 여백을 눌러도 사진이 넘어가지 않도록 이 줄이 탭을 직접 받습니다.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {}
+                .padding(start = 12.dp * scale, end = 10.dp * scale, top = 10.dp * scale)
+                .zIndex(2f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -1930,24 +2308,57 @@ private fun AlbumExpanded(
                 maxLines = 1,
             )
             Spacer(Modifier.weight(1f))
+            // v1.3.0: 터치 영역 40dp(보이는 원 30dp). 모서리에서 살짝 빗나가도 닫기가 눌립니다.
             Box(
                 modifier = Modifier
-                    .size(26.dp * scale)
+                    .size(40.dp * scale)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onClose() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "✕",
-                    color = Color.White,
-                    fontSize = (12f * scale).sp,
-                    fontWeight = FontWeight.Bold,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp * scale)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        color = Color.White,
+                        fontSize = (13f * scale).sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
+        }
+
+        // 상단 ✕ 까지 손이 안 가도 되도록 아래쪽에도 작은 '닫기' 칩을 둡니다.
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 10.dp * scale, bottom = 10.dp * scale)
+                .zIndex(2f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.Black.copy(alpha = 0.5f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onClose() }
+                .padding(horizontal = 10.dp * scale, vertical = 5.dp * scale),
+        ) {
+            Text(
+                text = "닫기",
+                color = Color.White,
+                fontSize = (9.5f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
 
         if (data.photoCount > 1) {

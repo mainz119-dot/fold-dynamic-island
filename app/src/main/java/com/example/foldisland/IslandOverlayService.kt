@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -23,6 +25,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -165,6 +169,14 @@ class IslandOverlayService : Service() {
     private var drawerOpen = false
     /** 앱 서랍에 그릴 아이콘·이름(최대 5개). */
     private var drawerShortcuts: List<IslandAppShortcut> = emptyList()
+    /** 패널 위쪽에서 고른 탭. 마지막으로 본 탭을 기억해 다음에 그 탭으로 엽니다. */
+    private var drawerTab = DrawerTab.APPS
+    /** 빠른 메모 입력창이 열려 있는지. */
+    private var memoEditing = false
+    private var memoEditingId: String? = null
+    private var memoEditingText = ""
+    /** 메모 입력 때문에 오버레이 창에서 FLAG_NOT_FOCUSABLE 을 잠시 풀어 둔 상태인지. */
+    private var keyboardFocused = false
     /** 등록된 전자 앨범 사진 파일들(순서대로). */
     private var albumPhotos: List<File> = emptyList()
     /** 전자 앨범을 확장해 보고 있는 중인지. 새 알림이 오면 꺼집니다. */
@@ -255,6 +267,7 @@ class IslandOverlayService : Service() {
         super.onCreate()
         IslandPrefs.init(this)
         AlbumStore.init(this)
+        SnippetStore.init(this)
         AppDrawer.ensureDefaults(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
@@ -265,12 +278,16 @@ class IslandOverlayService : Service() {
         screenWidthDp = widthDp
 
         val profile = IslandPrefs.profileFor(isMainScreen)
+        drawerTab = IslandPrefs.settings.drawerTab
         uiState.value = IslandUiState(
             isMainScreen = isMainScreen,
             screenWidthDp = screenWidthDp,
             offsetX = profile.offsetX,
             offsetY = profile.offsetY,
             scale = profile.scale,
+            drawerTab = drawerTab,
+            snippets = SnippetStore.snippets.value,
+            memos = SnippetStore.memos.value,
         )
 
         registerComponentCallbacks(this)
@@ -280,6 +297,7 @@ class IslandOverlayService : Service() {
         observeSettings()
         observeBridge()
         observeAlbum()
+        observeSnippets()
         refreshDrawerShortcuts()
         registerBattery()
         startMediaMonitor()
@@ -364,6 +382,15 @@ class IslandOverlayService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterComponentCallbacks(this) }
         runCatching { unregisterReceiver(batteryReceiver) }
+        runCatching {
+            val view = composeView
+            if (view != null) {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(view.windowToken, 0)
+            }
+        }
+        keyboardFocused = false
+        memoEditing = false
         mediaMonitor?.stop()
         bluetoothMonitor?.stop()
         runCatching { weatherMonitor.stop() }
@@ -410,6 +437,16 @@ class IslandOverlayService : Service() {
                     onCloseDrawer = { closeDrawer() },
                     onOpenAlbum = { openAlbum() },
                     onAlbumStep = { delta -> albumStep(delta) },
+                    onSelectDrawerTab = { tab -> selectDrawerTab(tab) },
+                    onCopySnippet = { id -> copySnippet(id) },
+                    onCopyMemo = { id -> copyMemo(id) },
+                    onNewMemo = { beginMemoEditing(null, "") },
+                    onEditMemo = { id ->
+                        SnippetStore.memo(id)?.let { beginMemoEditing(it.id, it.text) }
+                    },
+                    onSaveMemo = { text -> saveMemo(text) },
+                    onCancelMemo = { endMemoEditing() },
+                    onDeleteMemo = { id -> SnippetStore.removeMemo(id) },
                 )
             }
         }
@@ -494,6 +531,8 @@ class IslandOverlayService : Service() {
         composeView = null
         layoutParams = null
         hostManager = null
+        // 새 창은 다시 FLAG_NOT_FOCUSABLE 로 붙으므로 키보드 상태도 초기화합니다.
+        keyboardFocused = false
         params.type = desiredType
 
         val added = runCatching { desiredHost.addView(view, params) }.isSuccess
@@ -624,6 +663,20 @@ class IslandOverlayService : Service() {
         }
     }
 
+    /** 상용구·메모 목록이 바뀌면(설정 앱에서 추가·수정·삭제) 패널을 바로 다시 그립니다. */
+    private fun observeSnippets() {
+        scope.launch {
+            SnippetStore.snippets.collect { list ->
+                uiState.update { it.copy(snippets = list) }
+            }
+        }
+        scope.launch {
+            SnippetStore.memos.collect { list ->
+                uiState.update { it.copy(memos = list) }
+            }
+        }
+    }
+
     /** 앱 서랍 바로가기를 실제 아이콘·이름으로 풀어 둡니다. */
     private fun refreshDrawerShortcuts(packages: List<String> = IslandPrefs.settings.drawerPackages) {
         scope.launch {
@@ -703,13 +756,135 @@ class IslandOverlayService : Service() {
         setExpanded(false)
         drawerOpen = true
         if (drawerShortcuts.isEmpty()) refreshDrawerShortcuts()
-        uiState.update { it.copy(drawerOpen = true, drawerApps = drawerShortcuts) }
+        uiState.update {
+            it.copy(
+                drawerOpen = true,
+                drawerApps = drawerShortcuts,
+                drawerTab = drawerTab,
+                snippets = SnippetStore.snippets.value,
+                memos = SnippetStore.memos.value,
+            )
+        }
+    }
+
+    /** 패널 위쪽의 앱 서랍 ↔ 상용구·메모 탭을 바꿉니다. 마지막 탭은 저장해 둡니다. */
+    private fun selectDrawerTab(tab: DrawerTab) {
+        if (drawerTab == tab) return
+        drawerTab = tab
+        if (memoEditing) endMemoEditing()
+        uiState.update { it.copy(drawerTab = tab) }
+        IslandPrefs.setDrawerTab(tab)
     }
 
     private fun closeDrawer() {
         if (!drawerOpen) return
         drawerOpen = false
+        if (memoEditing) endMemoEditing() else disableKeyboard()
         uiState.update { it.copy(drawerOpen = false) }
+    }
+
+    // --------------------------------------------------- 상용구 · 빠른 메모
+
+    /** 상용구를 클립보드에 복사하고 서랍을 닫습니다. */
+    private fun copySnippet(id: String) {
+        val snippet = SnippetStore.snippet(id) ?: return
+        copyToClipboard("상용구", snippet.body)
+        closeDrawer()
+    }
+
+    /** 메모를 클립보드에 복사하고 서랍을 닫습니다. */
+    private fun copyMemo(id: String) {
+        val memo = SnippetStore.memo(id) ?: return
+        copyToClipboard("빠른 메모", memo.text)
+        closeDrawer()
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        runCatching {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+            Toast.makeText(this, "복사됨!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 메모 입력창을 엽니다. 이때만 오버레이 창이 키보드를 받습니다. */
+    private fun beginMemoEditing(id: String?, seed: String) {
+        memoEditing = true
+        memoEditingId = id
+        memoEditingText = seed
+        uiState.update {
+            it.copy(memoEditing = true, memoEditingId = id, memoEditingText = seed)
+        }
+        enableKeyboard()
+    }
+
+    /** 입력창을 닫고 창을 다시 터치 전용(FLAG_NOT_FOCUSABLE)으로 되돌립니다. */
+    private fun endMemoEditing() {
+        memoEditing = false
+        memoEditingId = null
+        memoEditingText = ""
+        uiState.update {
+            it.copy(memoEditing = false, memoEditingId = null, memoEditingText = "")
+        }
+        disableKeyboard()
+    }
+
+    private fun saveMemo(text: String) {
+        val body = SnippetRules.normalizeMemo(text)
+        if (body.isEmpty()) {
+            endMemoEditing()
+            return
+        }
+        val id = memoEditingId
+        if (id == null) SnippetStore.addMemo(body) else SnippetStore.updateMemo(id, body)
+        Toast.makeText(this, "메모 저장됨", Toast.LENGTH_SHORT).show()
+        endMemoEditing()
+    }
+
+    /**
+     * 메모 입력 동안만 오버레이 창의 FLAG_NOT_FOCUSABLE 을 풀고 키보드를 올립니다.
+     * 그 외에는 창이 포커스를 잡지 않아 다른 앱 터치·키 입력을 막지 않습니다.
+     */
+    private fun enableKeyboard() {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        if (!keyboardFocused) {
+            keyboardFocused = true
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            params.softInputMode =
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            runCatching { activeWindowManager.updateViewLayout(view, params) }
+        }
+        mainHandler.postDelayed({
+            if (!keyboardFocused) return@postDelayed
+            runCatching {
+                view.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }, 260L)
+    }
+
+    private fun disableKeyboard() {
+        // 키보드를 내린 뒤 플래그를 되돌리면 순간적으로 포커스가 풀리지 않습니다.
+        mainHandler.postDelayed({
+            if (memoEditing) return@postDelayed
+            keyboardFocused = false
+            val view = composeView
+            if (view != null) {
+                runCatching {
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                    imm.hideSoftInputFromWindow(view.windowToken, 0)
+                }
+            }
+            val params = layoutParams ?: return@postDelayed
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+            if (view != null) {
+                runCatching { activeWindowManager.updateViewLayout(view, params) }
+            }
+        }, 90L)
     }
 
     /**
