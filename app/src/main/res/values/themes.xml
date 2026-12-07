@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 앱 기본 테마 (Compose 전용, AppCompat 미사용) -->
     <style name="Theme.FoldIsland" parent="android:Theme.Material.NoActionBar">
@@ -6,7 +6,8 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <!-- windowLightNavigationBar 는 API 27+ 속성이라 26 기기에서는 무시됩니다. -->
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 

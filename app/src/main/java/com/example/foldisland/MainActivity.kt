@@ -4,12 +4,15 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
@@ -26,7 +30,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.MainScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -42,6 +49,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         IslandPrefs.init(this)
+        AlbumStore.init(this)
+        AppDrawer.ensureDefaults(this)
         requestNotificationPermissionIfNeeded()
 
         setContent {
@@ -137,6 +146,70 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val profile = if (editingMain) settings.main else settings.cover
+
+                // ------------------------------------------------ 앱 서랍 / 전자 앨범
+                val scope = rememberCoroutineScope()
+
+                var drawerShortcuts by remember { mutableStateOf<List<IslandAppShortcut>>(emptyList()) }
+                LaunchedEffect(settings.drawerPackages) {
+                    val packages = settings.drawerPackages
+                    drawerShortcuts = if (packages.isEmpty()) {
+                        emptyList()
+                    } else {
+                        withContext(Dispatchers.IO) { AppDrawer.shortcuts(context, packages) }
+                    }
+                }
+
+                var installedApps by remember { mutableStateOf<List<IslandAppShortcut>>(emptyList()) }
+                var appsLoading by remember { mutableStateOf(false) }
+                val loadInstalledApps: () -> Unit = {
+                    if (!appsLoading && installedApps.isEmpty()) {
+                        appsLoading = true
+                        scope.launch {
+                            val list = withContext(Dispatchers.IO) { AppDrawer.installedApps(context) }
+                            installedApps = list
+                            appsLoading = false
+                        }
+                    }
+                }
+
+                val albumFiles by AlbumStore.photos.collectAsState()
+                var albumThumbs by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+                LaunchedEffect(albumFiles) {
+                    val alive = albumFiles.map { it.absolutePath }.toSet()
+                    val missing = albumFiles.filter { albumThumbs[it.absolutePath] == null }
+                    val loaded = if (missing.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            missing.mapNotNull { file ->
+                                AlbumStore.loadThumb(file, 160)?.let { file.absolutePath to it }
+                            }.toMap()
+                        }
+                    }
+                    albumThumbs = (albumThumbs + loaded).filterKeys { it in alive }
+                }
+                val albumPhotos = albumFiles.map { AlbumPhoto(it, albumThumbs[it.absolutePath]) }
+                var albumBusy by remember { mutableStateOf(false) }
+                var albumMessage by remember { mutableStateOf<String?>(null) }
+
+                val photoPicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.PickMultipleVisualMedia(20)
+                ) { uris ->
+                    if (uris.isNotEmpty()) {
+                        albumBusy = true
+                        albumMessage = null
+                        scope.launch {
+                            val added = withContext(Dispatchers.IO) { AlbumStore.add(context, uris) }
+                            albumBusy = false
+                            albumMessage = if (added > 0) {
+                                "${added}장을 전자 앨범에 추가했습니다"
+                            } else {
+                                "사진을 추가하지 못했습니다"
+                            }
+                        }
+                    }
+                }
                 // 켜 둔 장면들을 카드 목록으로 만듭니다. 2개 이상이면 미리보기에서도 밀어서 넘길 수 있습니다.
                 val sceneItems = IslandSimulation.items(
                     scenes = scenes,
@@ -296,6 +369,40 @@ class MainActivity : ComponentActivity() {
                     onTimerStop = {
                         scenes = scenes - IslandSimulation.TIMER
                         if (settings.enabled) IslandOverlayService.stopTimer(context)
+                    },
+                    drawerShortcuts = drawerShortcuts,
+                    installedApps = installedApps,
+                    appsLoading = appsLoading,
+                    onLoadInstalledApps = loadInstalledApps,
+                    onAddDrawerApp = { packageName ->
+                        val current = settings.drawerPackages
+                        if (current.size < AppDrawer.MAX && packageName !in current) {
+                            IslandPrefs.setDrawerPackages(current + packageName)
+                        }
+                    },
+                    onRemoveDrawerApp = { packageName ->
+                        IslandPrefs.setDrawerPackages(settings.drawerPackages - packageName)
+                    },
+                    onResetDrawerDefaults = {
+                        scope.launch {
+                            val defaults = withContext(Dispatchers.IO) {
+                                AppDrawer.defaultPackages(context)
+                            }
+                            IslandPrefs.setDrawerPackages(defaults)
+                        }
+                    },
+                    albumPhotos = albumPhotos,
+                    albumBusy = albumBusy,
+                    albumMessage = albumMessage,
+                    onPickPhotos = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemovePhoto = { path ->
+                        albumFiles.firstOrNull { it.absolutePath == path }?.let { file ->
+                            AlbumStore.remove(context, file)
+                        }
                     },
                 )
             }

@@ -20,6 +20,10 @@ data class IslandSettings(
     val showStatusBarInIdle: Boolean = true,
     val cover: ScreenProfile = ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
     val main: ScreenProfile = ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f),
+    /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
+    val drawerPackages: List<String> = emptyList(),
+    /** 한 번이라도 기본값을 채웠는지. 전부 지운 뒤에도 다시 채우지 않습니다. */
+    val drawerInitialized: Boolean = false,
 )
 
 /**
@@ -32,6 +36,8 @@ object IslandPrefs {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_SHOW_CHARGING = "show_charging"
     private const val KEY_SHOW_STATUS_IN_IDLE = "show_status_in_idle"
+    private const val KEY_DRAWER_PACKAGES = "drawer_packages"
+    private const val KEY_DRAWER_INIT = "drawer_initialized"
 
     private var prefs: SharedPreferences? = null
     private val _flow = MutableStateFlow(IslandSettings())
@@ -59,6 +65,17 @@ object IslandPrefs {
 
     fun setShowStatusBarInIdle(show: Boolean) {
         commit { it.putBoolean(KEY_SHOW_STATUS_IN_IDLE, show) }
+    }
+
+    /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
+    fun setDrawerPackages(packages: List<String>) {
+        commit {
+            it.putString(
+                KEY_DRAWER_PACKAGES,
+                packages.filter { pkg -> pkg.isNotBlank() }.distinct().take(5).joinToString("\n"),
+            )
+            it.putBoolean(KEY_DRAWER_INIT, true)
+        }
     }
 
     fun updateProfile(isMainScreen: Boolean, profile: ScreenProfile) {
@@ -97,6 +114,11 @@ object IslandPrefs {
             offsetY = p.getInt("main_y", 4),
             scale = p.getFloat("main_scale", 1f),
         ),
+        drawerPackages = p.getString(KEY_DRAWER_PACKAGES, "")
+            .orEmpty()
+            .split("\n")
+            .filter { it.isNotBlank() },
+        drawerInitialized = p.getBoolean(KEY_DRAWER_INIT, false),
     )
 
     private fun commit(block: (SharedPreferences.Editor) -> Unit) {

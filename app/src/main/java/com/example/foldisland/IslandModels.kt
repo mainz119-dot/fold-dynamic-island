@@ -4,7 +4,7 @@ import android.app.PendingIntent
 import android.graphics.Bitmap
 
 /** 아일랜드가 보여 줄 수 있는 상태들. */
-enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING, LIVE, BLUETOOTH }
+enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING, LIVE, BLUETOOTH, ALBUM }
 
 /** 내버게이션·배달·호출 알림의 종류. 왼쪽 아이콘(🧭/🛵/🚕)을 고를 때 씁니다. */
 enum class LiveKind { NAVIGATION, DELIVERY, RIDE, TRANSPORT }
@@ -63,6 +63,14 @@ data class IslandData(
     val liveKind: LiveKind? = null,
     /** 원터치 답장을 보낸 직후의 피드백 문구(예: `"응" 전송됨`). */
     val replyFeedback: String = "",
+    /** 전자 앨범 확장 화면을 꽉 채우는 사진. */
+    val photo: Bitmap? = null,
+    /** 전자 앨범 미니 썸네일(아일랜드 알약·스와이프 카드용). */
+    val photoThumb: Bitmap? = null,
+    /** 앨범에서 지금 보여 주는 사진 번호(0부터). */
+    val photoIndex: Int = 0,
+    /** 앨범에 담긴 사진 장수. */
+    val photoCount: Int = 0,
 )
 
 /** 확장 화면에서 누르는 동작들. */
@@ -80,6 +88,8 @@ enum class IslandAction {
     TIMER_STOP,
     TIMER_START,
     MINIMIZE,
+    /** 전자 앨범을 확장 화면으로 엽니다. */
+    OPEN_ALBUM,
 }
 
 /** 오버레이 창과 앱 내부 미리보기가 함께 쓰는 렌더링 상태. */
@@ -95,4 +105,8 @@ data class IslandUiState(
     val itemCount: Int = 1,
     /** 그중 지금 보여 주는 카드의 위치(0부터). */
     val activeIndex: Int = 0,
+    /** 꾹 눌러 펼친 앱 서랍이 열려 있는지. */
+    val drawerOpen: Boolean = false,
+    /** 앱 서랍에 놓인 앱들(최대 5개). */
+    val drawerApps: List<IslandAppShortcut> = emptyList(),
 )

@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.BatteryManager
 import android.os.Build
@@ -44,7 +45,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import java.io.File
 
 /**
  * 화면 맨 위에 다이나믹 아일랜드를 띄우는 상시 실행 서비스.
@@ -89,6 +92,9 @@ class IslandOverlayService : Service() {
 
         /** 원터치 답장 결과를 보여 주는 시간. */
         private const val REPLY_FEEDBACK_MS = 2_500L
+
+        /** 전자 앨범이 스스로 다음 사진으로 넘어가는 간격. */
+        private const val ALBUM_INTERVAL_MS = 10_000L
 
         fun start(context: Context) = send(context, ACTION_START, null)
 
@@ -154,6 +160,24 @@ class IslandOverlayService : Service() {
     private var bluetoothDevice: BluetoothDeviceInfo? = null
     private var bluetoothPopupUntil = 0L
 
+    // --------------------------------------------------- 앱 서랍 / 전자 앨범
+    /** 꾹 눌러 펼친 앱 서랍이 열려 있는지. */
+    private var drawerOpen = false
+    /** 앱 서랍에 그릴 아이콘·이름(최대 5개). */
+    private var drawerShortcuts: List<IslandAppShortcut> = emptyList()
+    /** 등록된 전자 앨범 사진 파일들(순서대로). */
+    private var albumPhotos: List<File> = emptyList()
+    /** 전자 앨범을 확장해 보고 있는 중인지. 새 알림이 오면 꺼집니다. */
+    private var albumActive = false
+    private var albumIndex = 0
+    private var albumLastAdvance = 0L
+    private var albumPreview: Bitmap? = null
+    private var albumPreviewPath: String = ""
+    private var albumPreviewLoading = false
+    private var albumPreviewFailed: String = ""
+    private var albumThumb: Bitmap? = null
+    private var albumThumbPath: String = ""
+
     /** 새 카드가 들어오면 그 카드로 바로 넘어가도록 잠시 기억합니다. */
     private var pendingSelectKey: String? = null
 
@@ -179,6 +203,14 @@ class IslandOverlayService : Service() {
             }
             refreshIsland()
             tick++
+            // 전자 앨범을 보고 있는 동안에는 10초마다 다음 사진으로 넘어갑니다.
+            if (albumActive && albumPhotos.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                if (now - albumLastAdvance >= ALBUM_INTERVAL_MS) {
+                    albumIndex = (albumIndex + 1) % albumPhotos.size
+                    albumLastAdvance = now
+                }
+            }
             // 블루투스 권한을 나중에 허용해도 다음 tick 에서 리시버가 붙도록 합니다(멱등).
             if (tick % 10 == 0) bluetoothMonitor?.start()
             // 위치 권한을 나중에 허용하면 곧 현재 동네 날씨로 바뀝니다(30분 캐시 유지).
@@ -196,6 +228,7 @@ class IslandOverlayService : Service() {
                 }
                 Intent.ACTION_POWER_CONNECTED -> {
                     charging = true
+                    leaveAlbumForAlert()
                     refreshIsland()
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
@@ -211,6 +244,8 @@ class IslandOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         IslandPrefs.init(this)
+        AlbumStore.init(this)
+        AppDrawer.ensureDefaults(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
 
@@ -234,6 +269,8 @@ class IslandOverlayService : Service() {
         showOverlay()
         observeSettings()
         observeBridge()
+        observeAlbum()
+        refreshDrawerShortcuts()
         registerBattery()
         startMediaMonitor()
         startWeather()
@@ -260,6 +297,9 @@ class IslandOverlayService : Service() {
                 simulatedScenes.clear()
                 simulatedScenes.addAll(scenes)
                 simulatedPlaying = true
+                // 새 테스트 카드를 켜면 전자 앨범·앱 서랍은 닫혀 원래 알림 표시로 돌아갑니다.
+                leaveAlbumForAlert()
+                closeDrawer()
                 if (scenes.contains(IslandSimulation.TIMER) && timerEndAt == 0L) {
                     startTimerSeconds(142)
                 }
@@ -348,11 +388,18 @@ class IslandOverlayService : Service() {
             FoldIslandTheme {
                 IslandView(
                     ui = ui,
-                    onToggleExpanded = { setExpanded(!expanded) },
+                    onToggleExpanded = {
+                        if (drawerOpen) closeDrawer() else setExpanded(!expanded)
+                    },
                     onAction = { handleAction(it) },
                     onSwipe = { direction -> swipe(direction) },
                     onReply = { text -> handleQuickReply(text) },
                     onNotificationAction = { index -> handleNotificationAction(index) },
+                    onLongPress = { toggleDrawer() },
+                    onLaunchApp = { packageName -> launchApp(packageName) },
+                    onCloseDrawer = { closeDrawer() },
+                    onOpenAlbum = { openAlbum() },
+                    onAlbumStep = { delta -> albumStep(delta) },
                 )
             }
         }
@@ -529,7 +576,7 @@ class IslandOverlayService : Service() {
 
     private fun observeSettings() {
         scope.launch {
-            IslandPrefs.flow.collect {
+            IslandPrefs.flow.collect { settings ->
                 val profile = IslandPrefs.profileFor(isMainScreen)
                 uiState.update {
                     it.copy(
@@ -541,8 +588,40 @@ class IslandOverlayService : Service() {
                     )
                 }
                 applyWindowPosition(animated = false)
+                refreshDrawerShortcuts(settings.drawerPackages)
                 refreshIsland()
             }
+        }
+    }
+
+    /** 전자 앨범 사진 목록이 바뀌면(추가·삭제) 바로 다시 그립니다. */
+    private fun observeAlbum() {
+        scope.launch {
+            AlbumStore.photos.collect { list ->
+                albumPhotos = list
+                if (list.isEmpty()) {
+                    albumActive = false
+                    albumIndex = 0
+                    albumPreview = null
+                    albumPreviewPath = ""
+                    albumThumb = null
+                    albumThumbPath = ""
+                } else if (albumIndex > list.lastIndex) {
+                    albumIndex = list.lastIndex
+                }
+                refreshIsland()
+            }
+        }
+    }
+
+    /** 앱 서랍 바로가기를 실제 아이콘·이름으로 풀어 둡니다. */
+    private fun refreshDrawerShortcuts(packages: List<String> = IslandPrefs.settings.drawerPackages) {
+        scope.launch {
+            val list = withContext(Dispatchers.IO) {
+                AppDrawer.shortcuts(this@IslandOverlayService, packages)
+            }
+            drawerShortcuts = list
+            uiState.update { it.copy(drawerApps = list) }
         }
     }
 
@@ -554,6 +633,9 @@ class IslandOverlayService : Service() {
                 if (newest != null) {
                     val key = "ntf:" + newest.key
                     if (IslandRepository.items.none { it.key == key }) {
+                        // 새 알림이 오면 전자 앨범·앱 서랍은 자동으로 끕니다.
+                        leaveAlbumForAlert()
+                        closeDrawer()
                         pendingSelectKey = key
                         setExpanded(false)
                     }
@@ -567,6 +649,8 @@ class IslandOverlayService : Service() {
                 if (newest != null) {
                     val key = "live:" + newest.packageName
                     if (IslandRepository.items.none { it.key == key }) {
+                        leaveAlbumForAlert()
+                        closeDrawer()
                         pendingSelectKey = key
                     }
                 }
@@ -582,6 +666,120 @@ class IslandOverlayService : Service() {
         uiState.update { it.copy(expanded = value) }
         applyWindowPosition(animated = true)
     }
+
+    // ---------------------------------------------------------- 앱 서랍
+
+    /** 아일랜드를 꾹 누를 때: 앱 서랍을 아래로 펼치거나 닫습니다. */
+    private fun toggleDrawer() {
+        if (drawerOpen) {
+            closeDrawer()
+            return
+        }
+        if (albumActive) leaveAlbumForAlert()
+        setExpanded(false)
+        drawerOpen = true
+        if (drawerShortcuts.isEmpty()) refreshDrawerShortcuts()
+        uiState.update { it.copy(drawerOpen = true, drawerApps = drawerShortcuts) }
+    }
+
+    private fun closeDrawer() {
+        if (!drawerOpen) return
+        drawerOpen = false
+        uiState.update { it.copy(drawerOpen = false) }
+    }
+
+    /**
+     * 앱 서랍에서 앱을 눌렀을 때: 바로 실행하고, 알약은 접힌 상태로 돌아갑니다.
+     */
+    private fun launchApp(packageName: String) {
+        if (packageName.isBlank()) return
+        closeDrawer()
+        setExpanded(false)
+        runCatching {
+            val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return@runCatching
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(launch)
+        }
+    }
+
+    // -------------------------------------------------------- 전자 앨범
+
+    /** 썸네일을 눌렀을 때: 확장 크기 안에서 사진을 꽉 채워 보여 줍니다. */
+    private fun openAlbum() {
+        if (albumPhotos.isEmpty()) return
+        albumIndex = albumIndex.coerceIn(0, albumPhotos.lastIndex)
+        albumActive = true
+        albumLastAdvance = System.currentTimeMillis()
+        closeDrawer()
+        setExpanded(true)
+        refreshIsland()
+    }
+
+    /** 앨범에서 수동으로 사진을 넘깁니다(좌우 스와이프·탭). 자동 넘김이 다시 10초를 기다립니다. */
+    private fun albumStep(delta: Int) {
+        if (albumPhotos.isEmpty()) return
+        val size = albumPhotos.size
+        albumIndex = ((albumIndex + delta) % size + size) % size
+        albumLastAdvance = System.currentTimeMillis()
+        refreshIsland()
+    }
+
+    /** 새 알림·음악 변화·타이머·충전이 들어오면 전자 앨범을 자동으로 끕니다. */
+    private fun leaveAlbumForAlert() {
+        if (!albumActive) return
+        albumActive = false
+        setExpanded(false)
+        refreshIsland()
+    }
+
+    /** 지금 보여 줄 사진의 썸네일을 확보하고, 확장용 큰 사진은 캐시·백그라운드로 읽습니다. */
+    private fun ensureAlbumBitmaps(): Bitmap? {
+        val file = albumPhotos.getOrNull(albumIndex) ?: return null
+        if (albumThumbPath != file.path) {
+            albumThumbPath = file.path
+            albumThumb = AlbumStore.loadThumb(file)
+        }
+        if (albumPreviewPath != file.path) {
+            albumPreviewPath = file.path
+            albumPreview = null
+            albumPreviewFailed = ""
+            loadAlbumPreview(file)
+        } else if (albumPreview == null &&
+            !albumPreviewLoading &&
+            albumPreviewFailed != file.path
+        ) {
+            loadAlbumPreview(file)
+        }
+        return albumThumb
+    }
+
+    private fun loadAlbumPreview(file: File) {
+        if (albumPreviewLoading) return
+        albumPreviewLoading = true
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { AlbumStore.loadPreview(file) }
+            albumPreviewLoading = false
+            if (albumPreviewPath != file.path) return@launch
+            if (bitmap != null) {
+                albumPreview = bitmap
+            } else {
+                albumPreviewFailed = file.path
+            }
+            refreshIsland()
+        }
+    }
+
+    private fun albumData(thumb: Bitmap?): IslandData = IslandData(
+        mode = IslandMode.ALBUM,
+        key = "album",
+        title = "전자 앨범",
+        subtitle = "${albumIndex + 1} / ${albumPhotos.size}",
+        glyph = "🖼",
+        photo = albumPreview,
+        photoThumb = thumb,
+        photoIndex = albumIndex,
+        photoCount = albumPhotos.size,
+    )
 
     private fun swipe(direction: Int) {
         if (direction > 0) IslandRepository.next() else IslandRepository.prev()
@@ -640,6 +838,7 @@ class IslandOverlayService : Service() {
                 simulatedScenes.remove(IslandSimulation.TIMER)
                 startTimerSeconds(60)
             }
+            IslandAction.OPEN_ALBUM -> openAlbum()
         }
     }
 
@@ -673,6 +872,10 @@ class IslandOverlayService : Service() {
                 stopTimer()
             }
             IslandMode.CHARGING -> Unit
+            IslandMode.ALBUM -> {
+                albumActive = false
+                albumLastAdvance = 0L
+            }
             IslandMode.IDLE, null -> Unit
         }
     }
@@ -862,6 +1065,22 @@ class IslandOverlayService : Service() {
             items += IslandSimulation.charging(battery, true)
         }
 
+        // 8) 전자 앨범 — 확장 중이면 사진이 알약을 차지하고, 아니면 스와이프 카드/미니 썸네일.
+        var idlePhotoThumb: Bitmap? = null
+        if (albumPhotos.isNotEmpty()) {
+            val thumb = ensureAlbumBitmaps()
+            val album = albumData(thumb)
+            if (albumActive) {
+                items.clear()
+                items += album
+            } else if (items.isEmpty()) {
+                // 평상시 알약 — 오른쪽 날씨·배터리 앞에 작은 사진이 앉습니다.
+                idlePhotoThumb = thumb
+            } else {
+                items += album
+            }
+        }
+
         val wanted = pendingSelectKey
         if (wanted != null) {
             IslandRepository.update(items)
@@ -880,6 +1099,8 @@ class IslandOverlayService : Service() {
                 batteryPercent = batteryPercent,
                 charging = charging,
                 status = status,
+                photoThumb = idlePhotoThumb,
+                photoCount = albumPhotos.size,
             )
         }
         val count = IslandRepository.count.coerceAtLeast(1)
@@ -918,6 +1139,8 @@ class IslandOverlayService : Service() {
                 is BluetoothMonitor.Event.Connected -> {
                     bluetoothDevice = event.device
                     bluetoothPopupUntil = System.currentTimeMillis() + BLUETOOTH_POPUP_MS
+                    leaveAlbumForAlert()
+                    closeDrawer()
                     pendingSelectKey = "bt:" + event.device.address
                     setExpanded(false)
                     refreshIsland()
@@ -939,12 +1162,19 @@ class IslandOverlayService : Service() {
 
     private fun startMediaMonitor() {
         val monitor = MediaMonitor(this) { snapshot ->
+            val previousKey = media?.let { mediaKey(it) }
+            val nextKey = snapshot?.let { mediaKey(it) }
             media = snapshot
+            // 곱·가수·재생 상태가 바뀌면(앨범아트·재생 위치 틱 제외) 새 알림으로 보고 앨범을 끕니다.
+            if (albumActive && previousKey != nextKey) leaveAlbumForAlert()
             refreshIsland()
         }
         mediaMonitor = monitor
         monitor.start()
     }
+
+    private fun mediaKey(snapshot: MediaSnapshot): String =
+        snapshot.packageName + "|" + snapshot.title + "|" + snapshot.artist + "|" + snapshot.isPlaying
 
     private fun registerBattery() {
         val filter = IntentFilter().apply {
@@ -999,6 +1229,7 @@ class IslandOverlayService : Service() {
 
     private fun startTimerSeconds(seconds: Int) {
         val length = seconds.coerceAtLeast(1)
+        leaveAlbumForAlert()
         timerTotalSec = length
         timerEndAt = System.currentTimeMillis() + length * 1000L
         refreshIsland()

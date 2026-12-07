@@ -1,8 +1,10 @@
 package com.example.foldisland.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,29 +16,45 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.foldisland.AlbumPhoto
+import com.example.foldisland.AppDrawer
 import com.example.foldisland.IslandAction
+import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
@@ -88,8 +106,23 @@ fun MainScreen(
     onClearScenes: () -> Unit,
     onTimerStart: (Int) -> Unit,
     onTimerStop: () -> Unit,
+    // 앱 서랍
+    drawerShortcuts: List<IslandAppShortcut>,
+    installedApps: List<IslandAppShortcut>,
+    appsLoading: Boolean,
+    onLoadInstalledApps: () -> Unit,
+    onAddDrawerApp: (String) -> Unit,
+    onRemoveDrawerApp: (String) -> Unit,
+    onResetDrawerDefaults: () -> Unit,
+    // 전자 앨범
+    albumPhotos: List<AlbumPhoto>,
+    albumBusy: Boolean,
+    albumMessage: String?,
+    onPickPhotos: () -> Unit,
+    onRemovePhoto: (String) -> Unit,
 ) {
     val profile = if (editingMain) settings.main else settings.cover
+    var pickerOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -288,6 +321,93 @@ fun MainScreen(
 
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("앱 서랍 바로가기", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${drawerShortcuts.size} / ${AppDrawer.MAX}",
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "아일랜드를 꾹 누르면 아래로 앱 서랍이 펼쳐집니다. 등록한 앱의 실제 아이콘을 누르면 바로 실행됩니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            if (drawerShortcuts.isEmpty()) {
+                Text(
+                    text = "아직 고른 앱이 없습니다. '앱 추가'로 설치된 앱에서 최대 5개까지 고르세요.",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    drawerShortcuts.forEach { app ->
+                        DrawerShortcutCell(
+                            app = app,
+                            modifier = Modifier.weight(1f),
+                            onRemove = { onRemoveDrawerApp(app.packageName) },
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MiniButton("앱 추가", true) {
+                    pickerOpen = true
+                    onLoadInstalledApps()
+                }
+                if (drawerShortcuts.isNotEmpty()) {
+                    MiniButton("기본 앱", false) { onResetDrawerDefaults() }
+                }
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("전자 앨범", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${albumPhotos.size}장",
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "등록한 사진은 평상시 알약의 작은 썸네일로 보이고, 그 썸네일을 누르면 확장 화면에서 사진이 꽉 차게 열립니다. " +
+                    "확장 상태에서는 10초마다 사진이 바뀌고, 다른 알림이 오면 자동으로 꺼집니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            if (albumPhotos.isEmpty()) {
+                Text(
+                    text = "사진을 추가하면 긴 변 1080px 이하 JPEG로 줄여 앱 안에 저장합니다. (갤러리 권한이 만료돼도 유지됩니다)",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    albumPhotos.forEach { photo ->
+                        AlbumCell(photo = photo) { onRemovePhoto(photo.file.absolutePath) }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MiniButton(if (albumBusy) "저장 중…" else "사진 추가", true) {
+                    if (!albumBusy) onPickPhotos()
+                }
+            }
+            if (albumMessage != null) {
+                Text(albumMessage, color = Green, fontSize = 11.sp)
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("상태 테스트", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 if (activeScenes.isNotEmpty()) {
@@ -350,6 +470,17 @@ fun MainScreen(
             fontSize = 11.sp,
             lineHeight = 17.sp,
             modifier = Modifier.padding(bottom = 16.dp),
+        )
+    }
+
+    if (pickerOpen) {
+        AppPickerDialog(
+            apps = installedApps,
+            loading = appsLoading,
+            selected = drawerShortcuts.map { it.packageName }.toSet(),
+            canAddMore = drawerShortcuts.size < AppDrawer.MAX,
+            onDismiss = { pickerOpen = false },
+            onAdd = onAddDrawerApp,
         )
     }
 }
@@ -604,5 +735,212 @@ private fun SceneButton(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+// --------------------------------------------------------- 앱 서랍 / 전자 앨범
+
+/** 설정 화면의 앱 서랍 칸 하나 — 아이콘·이름·삭제. */
+@Composable
+private fun DrawerShortcutCell(
+    app: IslandAppShortcut,
+    modifier: Modifier = Modifier,
+    onRemove: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(PanelBg2)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ShortcutIcon(app, size = 28.dp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = app.label,
+            color = TextMain,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "삭제",
+            color = Amber,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onRemove() },
+        )
+    }
+}
+
+/** 앨범 사진 한 장의 썸네일과 삭제 버튼. */
+@Composable
+private fun AlbumCell(photo: AlbumPhoto, onRemove: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .size(76.dp)
+            .clip(shape)
+            .background(PanelBg2)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
+    ) {
+        val thumb = photo.thumb
+        if (thumb != null) {
+            Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = "앨범 사진",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = "사진",
+                color = TextMuted,
+                fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(3.dp)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.62f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { onRemove() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("✕", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** 설치된 앱에서 앱 서랍 바로가기를 고르는 다이얼로그. 이름으로 검색할 수 있습니다. */
+@Composable
+private fun AppPickerDialog(
+    apps: List<IslandAppShortcut>,
+    loading: Boolean,
+    selected: Set<String>,
+    canAddMore: Boolean,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            apps
+        } else {
+            apps.filter {
+                it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PanelBg,
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기", color = Accent) }
+        },
+        title = {
+            Text("앱 추가", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column {
+                if (!canAddMore) {
+                    Text(
+                        text = "앱 서랍은 ${AppDrawer.MAX}개까지입니다. 하나를 빼고 다시 골라 주세요.",
+                        color = Amber,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("앱 이름 검색", fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                when {
+                    loading -> Text("설치된 앱을 불러오는 중…", color = TextMuted, fontSize = 12.sp)
+                    filtered.isEmpty() -> Text("찾는 앱이 없습니다.", color = TextMuted, fontSize = 12.sp)
+                    else -> LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(filtered, key = { it.packageName }) { app ->
+                            val already = app.packageName in selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !already && canAddMore) { onAdd(app.packageName) }
+                                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ShortcutIcon(app, size = 30.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = app.label,
+                                    color = if (already) TextMuted else TextMain,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (already) "추가됨" else "+",
+                                    color = if (already) TextMuted else Accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** 앱 아이콘 하나. 아이콘을 못 읽으면 이름 첫 글자로 대신합니다. */
+@Composable
+private fun ShortcutIcon(app: IslandAppShortcut, size: Dp) {
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.08f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val icon = app.icon
+        if (icon != null) {
+            Image(
+                bitmap = icon.asImageBitmap(),
+                contentDescription = app.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = app.label.take(1),
+                color = TextMain,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }

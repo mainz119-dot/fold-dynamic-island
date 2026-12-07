@@ -1,5 +1,6 @@
 package com.example.foldisland.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,13 +11,17 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foldisland.IslandAction
+import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
@@ -85,6 +91,7 @@ private val QuickReplies = listOf("응", "잠시만요", "확인했어요", "알
  *
  * 카드가 2개 이상이면 좌우로 밀어 다른 카드로 넘길 수 있고, 하단에 작은 점으로 위치를 보여 줍니다.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun IslandView(
     ui: IslandUiState,
@@ -94,6 +101,16 @@ fun IslandView(
     onSwipe: (Int) -> Unit = {},
     onReply: (String) -> Unit = {},
     onNotificationAction: (Int) -> Unit = {},
+    /** 아일랜드를 꾹 누르면 앱 서랍을 엽니다/닫습니다. */
+    onLongPress: () -> Unit = {},
+    /** 앱 서랍에서 고른 앱을 실행합니다. */
+    onLaunchApp: (String) -> Unit = {},
+    /** 앱 서랍을 닫습니다. */
+    onCloseDrawer: () -> Unit = {},
+    /** 미니 썸네일을 눌러 전자 앨범을 엽니다. */
+    onOpenAlbum: () -> Unit = {},
+    /** 전자 앨범에서 다음(+1)/이전(-1) 사진으로 넘깁니다. */
+    onAlbumStep: (Int) -> Unit = {},
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     val data = ui.data
@@ -109,11 +126,15 @@ fun IslandView(
     // 가운데 30dp 홀 위치는 그대로입니다.
     // v1.1.2: 충전 번개 + 두 자리 기온(-12°) + 100% 까지도 잘리지 않도록 넉넉히 잡습니다.
     //   날씨: 좌 97 + 홀 30 + 우 97 + 패딩 24 = 248dp, 충전 중: 256dp, 날씨 없음: 200dp.
+    // v1.2.0: 전자 앨범 썸네일(18dp + 간격)이 붙으면 양쪽 weight 가 반씩 나눠 갖도록 26dp 넓힙니다.
+    //   (가운데 30dp 카메라 홀 위치는 weight 구조라 그대로 유지됩니다.)
+    val albumMode = data.mode == IslandMode.ALBUM
+    val idleThumb = if (idle) data.photoThumb else null
     val idleBaseWidth = when {
-        !idleStatus -> 96.dp
-        weather == null -> 200.dp
-        status.charging -> 256.dp
-        else -> 248.dp
+        !idleStatus -> if (idleThumb != null) 56.dp else 96.dp
+        weather == null -> if (idleThumb != null) 226.dp else 200.dp
+        status?.charging == true -> if (idleThumb != null) 282.dp else 256.dp
+        else -> if (idleThumb != null) 274.dp else 248.dp
     }
     // 화면이 좁거나 배율(scale)이 커도 화면 밖으로 넘치지 않게만 제한합니다.
     val idleWidth = minOf(
@@ -129,6 +150,8 @@ fun IslandView(
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
     val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
     val expandedBaseHeight = when {
+        // 전자 앨범은 사진이 알약을 꽉 채우도록 조금 더 넓은 확장 크기를 씁니다.
+        albumMode -> 242.dp
         idleStatus -> if (weather != null) 236.dp else 212.dp
         compactStatus -> 240.dp
         else -> 208.dp
@@ -161,39 +184,53 @@ fun IslandView(
 
     val swipeThreshold = with(LocalDensity.current) { 26.dp.toPx() }
 
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
     Box(
-        modifier = modifier
+        modifier = Modifier
             .width(width)
             .height(height)
             .clip(shape)
             .background(IslandBlack)
             .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-            // 좌우 스와이프: 왼쪽으로 밀면 다음 카드, 오른쪽으로 밀면 이전 카드.
-            // 카드가 하나뿐이면 제스처를 아예 달지 않아 탭(확장)만 남습니다.
-            .pointerInput(ui.itemCount) {
-                if (ui.itemCount < 2) return@pointerInput
+            // 좌우 스와이프: 왼쪽으로 밀면 다음 카드(앨범은 다음 사진), 오른쪽으로 밀면 이전.
+            // 카드가 하나뿐인 일반 카드는 제스처를 달지 않아 탭(확장)만 남습니다.
+            .pointerInput(ui.itemCount, data.mode) {
+                val stepAlbum = data.mode == IslandMode.ALBUM
+                if (!stepAlbum && ui.itemCount < 2) return@pointerInput
                 var total = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { total = 0f },
                     onHorizontalDrag = { _, dragAmount -> total += dragAmount },
                     onDragEnd = {
                         when {
-                            total <= -swipeThreshold -> onSwipe(1)
-                            total >= swipeThreshold -> onSwipe(-1)
+                            total <= -swipeThreshold -> if (stepAlbum) onAlbumStep(1) else onSwipe(1)
+                            total >= swipeThreshold -> if (stepAlbum) onAlbumStep(-1) else onSwipe(-1)
                         }
                     },
                     onDragCancel = { total = 0f },
                 )
             }
-            .clickable(
+            // 짧게 누르면 확장, 길게 누르면 앱 서랍 리스트가 아래로 펼쳐집니다.
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { onToggleExpanded() },
+                onClick = {
+                    when {
+                        albumMode && !ui.expanded -> onOpenAlbum()
+                        albumMode -> Unit
+                        else -> onToggleExpanded()
+                    }
+                },
+                onLongClick = { onLongPress() },
+            ),
     ) {
         // 유리처럼 살짝 빛나는 상단 하이라이트는 넣지 않습니다.
         // 완전 불투명 리얼 블랙을 유지해야 뒤의 상태바·Now Bar 가 비치지 않습니다.
 
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = !ui.expanded,
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(90)),
@@ -202,15 +239,28 @@ fun IslandView(
             Box(Modifier.fillMaxSize()) {
                 if (idleStatus) {
                     val idleStat = data.status
-                    if (idleStat != null) IdleStatusCompact(idleStat, scale)
+                    if (idleStat != null) {
+                        IdleStatusCompact(
+                            status = idleStat,
+                            scale = scale,
+                            thumb = data.photoThumb,
+                            onOpenAlbum = onOpenAlbum,
+                        )
+                    }
                 } else if (idle) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.20f))
-                        )
+                        val thumb = data.photoThumb
+                        if (thumb != null) {
+                            // 사진이 등록돼 있으면 작은 점 대신 미니 사진이 앉습니다.
+                            AlbumThumb(thumb, size = 22.dp * scale, onClick = onOpenAlbum)
+                        } else {
+                            Box(
+                                Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.20f))
+                            )
+                        }
                     }
                 } else {
                     CompactContent(data, scale)
@@ -229,7 +279,7 @@ fun IslandView(
             }
         }
 
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = ui.expanded,
             enter = fadeIn(tween(220, delayMillis = 80)),
             exit = fadeOut(tween(80)),
@@ -237,12 +287,20 @@ fun IslandView(
         ) {
             Box(Modifier.fillMaxSize()) {
                 val expandedStatus = data.status
-                if (idleStatus && expandedStatus != null) {
+                if (albumMode) {
+                    // 전자 앨범: 사진이 알약을 꽉 채우고, 10초마다 다음 사진으로 넘어갑니다.
+                    AlbumExpanded(
+                        data = data,
+                        scale = scale,
+                        onStep = onAlbumStep,
+                        onClose = { onAction(IslandAction.CLOSE) },
+                    )
+                } else if (idleStatus && expandedStatus != null) {
                     IdleStatusExpanded(expandedStatus, scale, onAction)
                 } else {
                     ExpandedContent(data, scale, onAction, onReply, onNotificationAction)
                 }
-                if (ui.itemCount >= 2) {
+                if (!albumMode && ui.itemCount >= 2) {
                     PageDots(
                         count = ui.itemCount,
                         index = ui.activeIndex,
@@ -255,7 +313,23 @@ fun IslandView(
             }
         }
     }
-}
+
+            // 꾹 눌러 열린 앱 서랍 — 알약 아래로 펼쳐집니다.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = ui.drawerOpen,
+                enter = fadeIn(tween(140)) + expandVertically(tween(190)),
+                exit = fadeOut(tween(90)) + shrinkVertically(tween(150)),
+            ) {
+                DrawerPanel(
+                    apps = ui.drawerApps,
+                    scale = scale,
+                    width = minOf(288.dp * scale, (ui.screenWidthDp - 16).coerceAtLeast(200).dp),
+                    onLaunchApp = onLaunchApp,
+                    onClose = onCloseDrawer,
+                )
+            }
+        }
+    }
 
 /** 카드가 몇 개 중 몇 번째인지 알려 주는 아주 작은 점. */
 @Composable
@@ -448,6 +522,23 @@ private fun CompactLeading(data: IslandData, scale: Float) {
                     maxLines = 1,
                 )
             }
+            IslandMode.ALBUM -> {
+                val thumb = data.photoThumb
+                if (thumb != null) {
+                    AlbumThumb(thumb, size = 20.dp * scale, onClick = {})
+                } else {
+                    LeadingArt(data, size = 18.dp * scale)
+                }
+                Spacer(Modifier.width(5.dp * scale))
+                Text(
+                    text = "전자 앨범",
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = (10.5f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             IslandMode.IDLE -> Unit
         }
     }
@@ -529,6 +620,13 @@ private fun CompactRight(data: IslandData, scale: Float) {
             fontSize = (12f * scale).sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+        )
+        IslandMode.ALBUM -> Text(
+            text = if (data.photoCount > 0) "${data.photoIndex + 1} / ${data.photoCount}" else "비어 있음",
+            color = MutedText,
+            fontSize = (10.5f * scale).sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
         IslandMode.IDLE -> Unit
@@ -710,6 +808,7 @@ private fun ExpandedContent(
             IslandMode.CHARGING -> Row {
                 PillButton("최소화", true, scale, Modifier.weight(1f)) { onAction(IslandAction.MINIMIZE) }
             }
+            IslandMode.ALBUM -> Unit
             IslandMode.IDLE -> Row {
                 PillButton("접기", false, scale, Modifier.weight(1f)) { onAction(IslandAction.MINIMIZE) }
             }
@@ -871,7 +970,12 @@ private fun WeatherBadge(status: SystemStatus, scale: Float, compact: Boolean) {
  * 어느 Compact 상태로 넘어가도 카메라 홀(정중앙 30dp) 위치가 100% 일치합니다.
  */
 @Composable
-private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
+private fun IdleStatusCompact(
+    status: SystemStatus,
+    scale: Float,
+    thumb: Bitmap? = null,
+    onOpenAlbum: () -> Unit = {},
+) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -909,6 +1013,11 @@ private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
+            if (thumb != null) {
+                // 전자 앨범 미니 썸네일 — 카메라 홀(가운데 30dp)을 피해 오른쪽 날씨·배터리 앞에 놓습니다.
+                AlbumThumb(thumb, size = 18.dp * scale, onClick = onOpenAlbum)
+                Spacer(Modifier.width(5.dp * scale))
+            }
             if (status.hasWeather) {
                 // 날씨 글자는 제 너비만큼 먼저 그리고, 잘리지 않도록 절대 말줄임(...)을 쓰지 않습니다.
                 // (v1.1.1 까지는 weight(1f) 상자 안에서 Ellipsis 라 충전 번개가 들어오면 '1...' 로 잘렸습니다.)
@@ -1501,6 +1610,7 @@ private fun LeadingArt(data: IslandData, size: Dp) {
             else -> Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF22D3EE)))
         }
         IslandMode.BLUETOOTH -> Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF6366F1)))
+        IslandMode.ALBUM -> Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF8B5CF6)))
         IslandMode.IDLE -> Brush.linearGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
     }
     Box(
@@ -1569,4 +1679,286 @@ private fun formatMillis(millis: Long): String {
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "%d:%02d".format(minutes, seconds)
+}
+
+// ------------------------------------------------------- 앱 서랍 / 전자 앨범
+
+/** 꾹 누르면 알약 아래로 펼쳐지는 앱 서랍. 실제 앱 아이콘 + 이름 5칸. */
+@Composable
+private fun DrawerPanel(
+    apps: List<IslandAppShortcut>,
+    scale: Float,
+    width: Dp,
+    onLaunchApp: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val shape = RoundedCornerShape(22.dp * scale)
+    Column(
+        modifier = Modifier
+            .padding(top = 6.dp * scale)
+            .width(width)
+            .clip(shape)
+            .background(IslandBlack)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 10.dp * scale, vertical = 8.dp * scale),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "앱 서랍",
+                color = MutedText,
+                fontSize = (10f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(20.dp * scale)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onClose() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✕", color = Color.White.copy(alpha = 0.8f), fontSize = (10f * scale).sp)
+            }
+        }
+        Spacer(Modifier.height(6.dp * scale))
+        if (apps.isEmpty()) {
+            Text(
+                text = "등록된 앱이 없습니다. 앱 설정에서 앱 추가를 눌러 주세요.",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = (10.5f * scale).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp * scale)) {
+            val shown = apps.take(5)
+            shown.forEach { app ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp * scale))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onLaunchApp(app.packageName) }
+                        .padding(vertical = 5.dp * scale),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AppIcon(app, size = 38.dp * scale)
+                    Spacer(Modifier.height(4.dp * scale))
+                    Text(
+                        text = app.label,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = (9.5f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            // 5개보다 적으면 빈칸으로 두어 아이콘 크기가 흘들리지 않게 합니다.
+            repeat((5 - shown.size).coerceAtLeast(0)) {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        }
+    }
+}
+
+/** 앱 서랍·설정 화면 공용 앱 아이콘. 아이콘을 못 읽으면 이름 첫 글자로 대신합니다. */
+@Composable
+private fun AppIcon(app: IslandAppShortcut, size: Dp) {
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.08f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val icon = app.icon
+        if (icon != null) {
+            Image(
+                bitmap = icon.asImageBitmap(),
+                contentDescription = app.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = app.label.take(1),
+                color = Color.White,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/** 알약·카드에 놓는 작은 사진 썸네일. 누르면 전자 앨범이 열립니다. */
+@Composable
+private fun AlbumThumb(bitmap: Bitmap, size: Dp, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(size * 0.3f)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(shape)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() },
+    ) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "전자 앨범 사진",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * 확장된 전자 앨범 — 사진이 알약을 꽉 채웁니다.
+ * 10초 자동 남김은 서비스가 담당하고, 여기서는 좌우 탭·스와이프와 닫기 버튼을 맡습니다.
+ */
+@Composable
+private fun AlbumExpanded(
+    data: IslandData,
+    scale: Float,
+    onStep: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        val photo = data.photo
+        if (photo != null) {
+            Image(
+                bitmap = photo.asImageBitmap(),
+                contentDescription = "전자 앨범 사진 ${data.photoIndex + 1}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(listOf(Color(0xFF1F2937), Color(0xFF0B0E14)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "사진을 불러오는 중",
+                    color = MutedText,
+                    fontSize = (12f * scale).sp,
+                )
+            }
+        }
+
+        // 사진 위 좌우 탭 영역 — 왼쪽은 이전, 오른쪽은 다음 사진.
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onStep(-1) },
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onStep(1) },
+            )
+        }
+
+        // 위쪽 가독성 스크림 (밝은 사진에서도 숫자가 보이게).
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp * scale)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent),
+                    )
+                )
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp * scale, end = 8.dp * scale, top = 8.dp * scale),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${data.photoIndex + 1} / ${data.photoCount}",
+                color = Color.White,
+                fontSize = (11f * scale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(6.dp * scale))
+            Text(
+                text = "10초 자동",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = (10f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(26.dp * scale)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onClose() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "✕",
+                    color = Color.White,
+                    fontSize = (12f * scale).sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (data.photoCount > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 7.dp * scale),
+                horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val active = data.photoIndex.coerceIn(0, data.photoCount - 1)
+                repeat(data.photoCount.coerceAtMost(12)) { dot ->
+                    Box(
+                        Modifier
+                            .size(3.dp * scale)
+                            .clip(CircleShape)
+                            .background(
+                                if (dot == active) Color.White.copy(alpha = 0.95f)
+                                else Color.White.copy(alpha = 0.35f)
+                            )
+                    )
+                }
+            }
+        }
+    }
 }

@@ -40,6 +40,8 @@
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
+| **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행 | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt` |
+| **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·새 알림 시 자동 꺼짐 | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt` |
 
@@ -91,6 +93,32 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.2.0 변경
+
+### 1) 꾹 누르기 → 앱 서랍 (최대 5개) (`AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt`)
+- 알약을 **길게 누르면**(`Modifier.combinedClickable(onLongClick = …)`) 알약 아래로 앱 서랍 패널이 펼쳐지고,
+  등록한 앱 4~5개의 **실제 앱 아이콘 + 이름**이 한 줄로 나옵니다. (짧게 누르면 지금까지처럼 확장/축소)
+- 앱을 누르면 `packageManager.getLaunchIntentForPackage(pkg)` + `FLAG_ACTIVITY_NEW_TASK` 로 **즉시 실행**되고
+  알약은 컴팩트로 접히며 서랍도 닫힙니다. 서랍 헤더의 `✕` 로 닫을 수도 있습니다.
+- `AndroidManifest.xml` 에 `<queries><intent> MAIN / LAUNCHER </intent></queries>` 를 추가해
+  Android 11+ 에서도 설치된 런처 앱 목록을 정상 조회합니다.
+- 앱 **`앱 서랍 바로가기`** 카드에서 설치된 앱 검색 다이얼로그로 추가·삭제할 수 있고(최대 5개),
+  최초 실행에는 전화 → 메시지 → 카메라 → 브라우저 → 설정 순서로 설치된 앱을 자동 매칭합니다.
+  (흔한 앱으로 빈자리를 채운 뒤, 그래도 남으면 설치된 앱 이름 순서로 채웁니다.)
+
+### 2) 전자 앨범 (사진 등록 · 확장 보기 · 10초 슬라이드) (`AlbumStore.kt`, `ui/IslandView.kt`)
+- 앱 **`전자 앨범`** 카드의 `사진 추가` 로 갤러리에서 여러 장(`PickMultipleVisualMedia`)을 고르면,
+  **긴 변 1080px 이하 JPEG** 로 줄여 `filesDir/album/` 에 영구 저장합니다. (갤러리 URI 권한이 만료돼도 유지,
+  EXIF 회전 반영, 최대 30장) 썸네일에서 개별 삭제할 수 있습니다.
+- 사진이 있으면 평상시 Idle 알약의 **오른쪽(카메라 홀 30dp를 피한 자리)에 작은 미니 썸네일**이 앉고,
+  다른 카드가 떠 있을 때는 **스와이프 카드** `전자 앨범 n / m` 으로도 만날 수 있습니다.
+- 썸네일을 누르면 **확장 크기(376 × 242dp) 안에서 사진이 둥근 모서리로 꽉 차게** 열립니다.
+  이 상태에서는 자동 접힘이 꺼져 계속 유지되고, **10초마다** 다음 사진으로 부드럽게 넘어갑니다.
+  좌우 스와이프·좌/우 탭으로 직접 넘기고, `n / m` 표시·하단 점·`✕` 닫기 버튼을 제공합니다.
+- **새 알림이 들어오면 전자 앨범은 자동으로 꺼집니다**: 알림 접근 서비스의 새 알림, 내비·배달 LIVE 갱신,
+  미디어 곡/재생 상태 변경, 타이머 시작, 충전 연결, 블루투스 연결 팝업. (`leaveAlbumForAlert()`)
+- `versionCode = 11`, `versionName = "1.2.0"`.
 
 ## v1.1.2 변경
 
