@@ -44,12 +44,15 @@ import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.IslandView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.io.File
 
@@ -159,6 +162,14 @@ class IslandOverlayService : Service() {
     private var charging = false
     private var isMainScreen = false
     private var screenWidthDp = 360
+
+    // ------------------------------------------------- 알약 폭·창 크기 동기화 (v1.3.2)
+    /** Compose 알약이 알려 준 목표 가로 폭(dp) — 창(터치 영역)을 이 폭에 맞춥니다. */
+    private var islandWidthDp = 0f
+    /** Idle 알약의 30dp 홀을 실제 카메라 홀에 맞추기 위한 창 X 보정값(dp). 오른쪽이 +입니다. */
+    private var gapShiftDp = 0f
+    /** 창 크기를 다시 계산시키는 예약(축소 애니메이션이 끝난 뒤). */
+    private var windowSettleJob: Job? = null
     private var media: MediaSnapshot? = null
     private var mediaMonitor: MediaMonitor? = null
     private val weatherMonitor by lazy { WeatherMonitor(this) }
@@ -450,6 +461,7 @@ class IslandOverlayService : Service() {
                     onSaveMemo = { text -> saveMemo(text) },
                     onCancelMemo = { endMemoEditing() },
                     onDeleteMemo = { id -> SnippetStore.removeMemo(id) },
+                    onIslandMetrics = { widthDp, shiftDp -> onIslandMetrics(widthDp, shiftDp) },
                 )
             }
         }
@@ -575,6 +587,52 @@ class IslandOverlayService : Service() {
     private fun dpToPx(value: Int): Int =
         (value * resources.displayMetrics.density).roundToInt()
 
+    private fun dpToPx(value: Float): Int =
+        (value * resources.displayMetrics.density).roundToInt()
+
+    /**
+     * Compose 알약이 알려 준 목표 폭·카메라 홀 정렬값이 바뀌면 부릅니다 (v1.3.2).
+     *
+     * 1. **홀 정렬**: Idle 알약은 좌우 내용 폭이 달라서 30dp 홀 자리가 알약 가운데가 아닙니다.
+     *    알려 준 만큼 창을 옮겨 홀이 실제 카메라 홀에 앉게 합니다(펼친 화면은 0).
+     * 2. **창 폭 동기화**: 창은 항상 `WRAP_CONTENT` 라 알약과 정확히 같은 크기(투명 여백 0)입니다.
+     *    폭이 줄어드는 중에는 알약이 다 줄어들 때까지 기다렸다가(≈320ms) 창 크기를 다시 계산시켜,
+     *    작아진 알약 바깥을 투명 영역이 덮어 아래 앱의 상단 버튼(뒤로가기·검색·메뉴) 터치를
+     *    가로막는 일이 없게 합니다. 커질 때는 즉시 맞춥니다(잘림 방지).
+     */
+    private fun onIslandMetrics(widthDp: Float, shiftDp: Float) {
+        if (widthDp <= 0f) return
+        val previousWidth = islandWidthDp
+        val shiftChanged = abs(shiftDp - gapShiftDp) >= 0.5f
+        islandWidthDp = widthDp
+        gapShiftDp = shiftDp
+        if (shiftChanged && !expanded) applyWindowPosition(animated = true)
+
+        windowSettleJob?.cancel()
+        windowSettleJob = scope.launch {
+            val wait = OverlayWindowPolicy.settleDelayMs(previousWidth, widthDp)
+            if (wait > 0L) delay(wait)
+            settleWindowSize()
+        }
+    }
+
+    /** 오버레이 창 폭·높이를 실제 알약에 다시 맞춥니다(= 알약 바깥 투명 영역 제거). */
+    private fun settleWindowSize() {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        if (params.width == OverlayWindowPolicy.WRAP_CONTENT &&
+            params.height == OverlayWindowPolicy.WRAP_CONTENT
+        ) {
+            // 이미 알약 크기입니다. 창 위치(X)를 다시 계산해 터치 영역을 현재 크기로 확정합니다.
+            applyWindowPosition(animated = false)
+            return
+        }
+        params.width = OverlayWindowPolicy.WRAP_CONTENT
+        params.height = OverlayWindowPolicy.WRAP_CONTENT
+        runCatching { activeWindowManager.updateViewLayout(view, params) }
+        applyWindowPosition(animated = false)
+    }
+
     private fun applyWindowPosition(animated: Boolean) {
         val view = composeView ?: return
         val params = layoutParams ?: return
@@ -611,7 +669,9 @@ class IslandOverlayService : Service() {
      *   화면 밖으로 넘치지 않도록 창 폭 기준으로만 안전하게 제한합니다.
      */
     private fun targetXFor(view: View, offsetXDp: Int): Int {
-        if (!expanded) return dpToPx(offsetXDp)
+        // Idle 알약의 카메라 홀 정렬 보정 — 글자 폭 차이로 홀이 알약 가운데에서 벗어난 만큼 옮깁니다.
+        // (펼친 화면은 gapShiftDp 가 0 이라 보정이 없습니다)
+        if (!expanded) return dpToPx(offsetXDp) + dpToPx(gapShiftDp)
         val wanted = dpToPx((offsetXDp * EXPANDED_X_FACTOR).roundToInt())
         val screenWidthPx = resources.displayMetrics.widthPixels
         if (screenWidthPx <= 0) return wanted

@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foldisland.AlbumPhoto
@@ -617,12 +619,15 @@ private fun PreviewPanel(
             val pillHalfDp = when {
                 previewUi.expanded -> 152.dp
                 compactStatus -> 146.dp
-                // v1.1.2: Idle 알약이 248~256dp 로 넓어져 미리보기 밖으로 넘치지 않도록 절반을 키웠습니다.
-                idleStatus -> 128.dp
+                // v1.3.2: Idle 알약은 글자 폭을 재어 120~200dp 로 줄어듭니다.
+                idleStatus -> 100.dp
                 else -> 48.dp
             }
             val travel = (maxWidth / 2 - pillHalfDp).coerceAtLeast(0.dp)
             val fraction = (offsetX / screenHalfDp).coerceIn(-1f, 1f)
+            // v1.3.2: Idle 알약은 좌우 내용 폭이 달라 30dp 홀이 알약 가운데가 아닙니다.
+            // 오버레이 서비스와 똑같이 그만큼 알약을 옮겨, 미리보기의 카메라 홀 자리와 맞춥니다.
+            var islandShiftDp by remember { mutableFloatStateOf(0f) }
 
             Column(Modifier.fillMaxSize()) {
                 Row(
@@ -647,9 +652,12 @@ private fun PreviewPanel(
                         onSwipe = onPreviewSwipe,
                         onReply = onPreviewReply,
                         onNotificationAction = onPreviewNotificationAction,
+                        onIslandMetrics = { _, shiftDp -> islandShiftDp = shiftDp },
                         modifier = Modifier
                             .padding(top = 4.dp)
-                            .offset(x = travel * fraction),
+                            .offset {
+                                IntOffset((travel * fraction + islandShiftDp.dp).roundToPx(), 0)
+                            },
                     )
                     // 실제 카메라 홀 자리(가운데 검은 원)를 알약 위에 그려,
                     // 글자가 홀에 가리는지 미리보기에서 바로 확인할 수 있게 합니다.
