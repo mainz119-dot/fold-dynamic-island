@@ -81,10 +81,11 @@ class IslandNotificationListener : NotificationListenerService() {
         fromSync: Boolean,
     ): Pair<LiveActivity?, IslandNotification?>? {
         val notification = sbn.notification ?: return null
+        // 앱 이름은 가벼우므로 먼저 읽고, 아이콘(비트맵)은 실제로 카드/LIVE 로 남을 때만 읽습니다.
+        // (리스너 재연결 때 상태바 알림 전체의 아이콘을 한꿄로 읽지 않게)
         val appLabel = loadAppLabel(sbn.packageName)
-        val icon = loadAppIcon(sbn.packageName)
-        val live = LiveActivityParser.parse(sbn, notification, appLabel, icon)
-        if (live != null) return live to null
+        val live = LiveActivityParser.parse(sbn, notification, appLabel, icon = null)
+        if (live != null) return live.copy(icon = loadAppIcon(sbn.packageName)) to null
         // 일반 알림 카드 규칙은 새 알림과 재연결 동기화에 똑같이 적용됩니다.
         val extras = notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -105,7 +106,7 @@ class IslandNotificationListener : NotificationListenerService() {
             appLabel = appLabel,
             title = title,
             text = text,
-            icon = icon,
+            icon = loadAppIcon(sbn.packageName),
             timestamp = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
             contentIntent = notification.contentIntent,
             packageName = sbn.packageName,
