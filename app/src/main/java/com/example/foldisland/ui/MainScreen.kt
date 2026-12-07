@@ -380,10 +380,13 @@ private fun PreviewPanel(
             // (±360dp 까지 확장된 범위가 미리보기에서도 끝까지 반영됩니다.)
             val screenHalfDp = (previewUi.screenWidthDp.coerceAtLeast(320) / 2).toFloat()
             val compactStatus = previewUi.data.status != null && previewUi.data.mode != IslandMode.IDLE
+            val idleStatus = previewUi.data.status != null && previewUi.data.mode == IslandMode.IDLE
             val pillHalfDp = when {
                 previewUi.expanded -> 152.dp
                 compactStatus -> 146.dp
-                else -> 56.dp
+                // v1.1.2: Idle 알약이 248~256dp 로 넓어져 미리보기 밖으로 넘치지 않도록 절반을 키웠습니다.
+                idleStatus -> 128.dp
+                else -> 48.dp
             }
             val travel = (maxWidth / 2 - pillHalfDp).coerceAtLeast(0.dp)
             val fraction = (offsetX / screenHalfDp).coerceIn(-1f, 1f)
