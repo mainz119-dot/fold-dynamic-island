@@ -618,7 +618,7 @@ private fun PreviewPanel(
             val idleStatus = previewUi.data.status != null && previewUi.data.mode == IslandMode.IDLE
             val pillHalfDp = when {
                 previewUi.expanded -> 152.dp
-                compactStatus -> 146.dp
+                compactStatus -> 150.dp   // v1.3.2: 최대 296dp
                 // v1.3.2: Idle 알약은 글자 폭을 재어 120~200dp 로 줄어듭니다.
                 idleStatus -> 100.dp
                 else -> 48.dp
