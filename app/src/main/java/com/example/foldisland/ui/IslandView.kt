@@ -2092,7 +2092,10 @@ private fun MemoEditor(
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(editingId) {
         // 창이 포커스를 받을 시간을 조금 준 뒤 입력창으로 커서를 옮깁니다.
-        delay(260L)
+        // 첫 시도가 창 포커스보다 빨랐을 수 있어 한 번 더 시도합니다(이미 포커스면 무해).
+        delay(300L)
+        runCatching { focusRequester.requestFocus() }
+        delay(450L)
         runCatching { focusRequester.requestFocus() }
     }
     val shape = RoundedCornerShape(12.dp * scale)
