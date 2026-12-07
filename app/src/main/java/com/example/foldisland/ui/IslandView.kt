@@ -1202,7 +1202,7 @@ private fun IdleStatusCompact(
         // 카메라 홀 자리 — Compact 와 같은 30dp 를 비웁니다.
         Spacer(Modifier.width((IslandWidth.CAMERA_GAP_DP * scale).dp))
         // 오른쪽: 날씨 + 배터리 % (충전 중이면 초록 ⚡) — 홀 쪽으로 붙이고, 남는 폭은
-        // 왼쪽이 가져갑니다(측정 오차는 바깥 여백 쪽으로만 밀리게).
+        // 양 끝 Spacer 가 가져갑니다(측정 오차는 바깥 여백 쪽으로만 밀리게).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,
