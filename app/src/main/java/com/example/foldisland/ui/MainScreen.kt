@@ -128,12 +128,14 @@ fun MainScreen(
     onAddSnippet: (String, String) -> Unit,
     onUpdateSnippet: (String, String, String) -> Unit,
     onRemoveSnippet: (String) -> Unit,
+    onAddMemo: (String) -> Unit,
     onRemoveMemo: (String) -> Unit,
     onCopyText: (String) -> Unit,
 ) {
     val profile = if (editingMain) settings.main else settings.cover
     var pickerOpen by remember { mutableStateOf(false) }
     var snippetDraft by remember { mutableStateOf<SnippetDraft?>(null) }
+    var memoDraft by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -453,6 +455,7 @@ fun MainScreen(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniButton("상용구 추가", true) { snippetDraft = SnippetDraft(null, "", "") }
+                MiniButton("메모 추가", false) { memoDraft = "" }
             }
             if (memos.isEmpty()) {
                 Text(
@@ -567,6 +570,18 @@ fun MainScreen(
                     onUpdateSnippet(editing.id, title, body)
                 }
                 snippetDraft = null
+            },
+        )
+    }
+
+    val memoEditing = memoDraft
+    if (memoEditing != null) {
+        MemoEditDialog(
+            initial = memoEditing,
+            onDismiss = { memoDraft = null },
+            onSave = { text ->
+                onAddMemo(text)
+                memoDraft = null
             },
         )
     }
@@ -1040,6 +1055,48 @@ private data class SnippetDraft(
     val title: String,
     val body: String,
 )
+
+/** 설정 앱에서 빠른 메모를 직접 추가할 때 쓰는 다이얼로그. */
+@Composable
+private fun MemoEditDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "빠른 메모 추가",
+                color = TextMain,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("메모") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(text) },
+                enabled = text.isNotBlank(),
+            ) {
+                Text("저장")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        },
+    )
+}
 
 /** 설정 앱의 상용구 한 줄 — 제목·본문 미리보기 + 수정/삭제. */
 @Composable

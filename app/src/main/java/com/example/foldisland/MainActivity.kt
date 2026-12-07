@@ -417,6 +417,7 @@ class MainActivity : ComponentActivity() {
                         SnippetStore.updateSnippet(id, title, body)
                     },
                     onRemoveSnippet = { id -> SnippetStore.removeSnippet(id) },
+                    onAddMemo = { text -> SnippetStore.addMemo(text) },
                     onRemoveMemo = { id -> SnippetStore.removeMemo(id) },
                     onCopyText = { text -> copyToClipboard(text) },
                 )
