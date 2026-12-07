@@ -5,12 +5,13 @@ import com.example.foldisland.IslandMode
 import kotlin.math.max
 
 /**
- * 다이나믹 아일랜드 알약의 **동적 가로 폭** 계산 (v1.3.2).
+ * 다이나믹 아일랜드 알약의 **동적 가로 폭** 계산 (v1.3.3).
  *
  * 폭 계산은 화면 없이도 검증할 수 있도록 순수 함수만 모았습니다(`IslandWidthTest`).
  *
  * - **Idle(평소)**: 실제로 그릴 글자(시각·날씨·배터리)를 글꼴 그대로 잰 폭 + 가운데 카메라 홀 30dp
- *   + 좌우 여백만 더해 **홀 양옆에 딱 붙는 타이트 폭**을 냅니다. (v1.3.1 까지 248~256dp 고정)
+ *   + 좌우 여백 + 안전 여유([IDLE_SLACK_DP])를 더해 **홀 양옆에 딱 붙는 타이트 폭**을 냅니다.
+ *   (v1.3.1 까지 248~256dp 고정, v1.3.3 에서 시계 끝자리 잘림을 막는 여유를 12dp 로 확대)
  * - **Compact(알림·음악·타이머·내비·블루투스)**: 내용 글자 수에 따라 [COMPACT_BASE_DP] ~ [COMPACT_MAX_DP]
  *   사이에서 늘어납니다. 짧은 알림은 240dp, 긴 알림·곡 제목은 296dp.
  * - 두 값 사이는 `animateDpAsState + spring(dampingRatio 0.78, stiffness 380)` 이 부드럽게 오갑니다.
@@ -23,8 +24,14 @@ object IslandWidth {
     /** Idle 알약 좌우 여백(한쪽, dp). 모서리 곡률(높이 32dp → 반지름 16dp)만큼 둡니다. */
     const val IDLE_SIDE_PADDING_DP = 16f
 
-    /** 글꼴 측정값과 실제 배치의 반올림 차이로 마지막 글자가 잘리지 않도록 더하는 여유(dp). */
-    const val IDLE_SLACK_DP = 2f
+    /**
+     * 글꼴 측정값과 실제 배치(px 반올림·글꼴 대체·배율)의 차이로 시계 끝자리가 잘리지 않도록
+     * 더하는 **전체** 여유(dp). v1.3.3 에서 2dp → 12dp 로 늘렸습니다.
+     *
+     * 여유는 알약 양 끝의 `Spacer(weight(1f))` 두 개가 반씩(±6dp) 나눠 가지므로
+     * 카메라 홀 정렬에는 영향을 주지 않습니다([gapOffsetDp]).
+     */
+    const val IDLE_SLACK_DP = 12f
 
     /** Idle 알약 최소 폭 — 글자가 아주 짧아도 알약 모양이 유지되는 하한. */
     const val IDLE_MIN_DP = 112f
@@ -67,14 +74,12 @@ object IslandWidth {
     /**
      * 알약 안에서 30dp 홀의 중심이 알약 중심에서 얼마나 벗어나는지(dp).
      *
-     * Idle 배치가 `[왼 weight(1f), 홀 쪽 정렬] — [홀 30dp] — [오른 자연 폭, 홀 쪽 정렬]` 이라,
-     * 남는 여유([IDLE_SLACK_DP])는 왼쪽 상자가 가져갑니다. 그만큼을 빼고 계산합니다.
+     * Idle 배치(v1.3.3~)는 `[여유 절반] — [왼 내용] — [홀 30dp] — [오른 내용] — [여유 절반]` 이라
+     * 좌우 여유가 서로 상쇄되어 홀 위치에 영향을 주지 않습니다. 따라서 좌우 내용 폭 차이만 봅니다.
      * 양수 = 홀이 알약 중심보다 오른쪽.
      */
-    fun gapOffsetDp(leftContentDp: Float, rightContentDp: Float, scale: Float): Float {
-        val slack = IDLE_SLACK_DP * clampScale(scale)
-        return (max(leftContentDp, 0f) + slack - max(rightContentDp, 0f)) / 2f
-    }
+    fun gapOffsetDp(leftContentDp: Float, rightContentDp: Float, @Suppress("UNUSED_PARAMETER") scale: Float): Float =
+        (max(leftContentDp, 0f) - max(rightContentDp, 0f)) / 2f
 
     /**
      * 홀을 실제 카메라 홀에 맞추기 위해 오버레이 창을 옮길 거리(dp). 양수 = 창을 오른쪽으로.

@@ -89,10 +89,73 @@ class IslandWidthTest {
 
     @Test
     fun `홀 정렬값은 오른쪽 내용이 길면 오른쪽으로 간다`() {
-        // 오른쪽이 60dp 더 길면 (60 - 2dp 여유) / 2 = 29dp 오른쪽으로
-        assertEquals(29f, IslandWidth.gapShiftDp(clockDp, clockDp + 60f, 1f), 0.01f)
-        // 좌우가 같으면 여유(2dp)의 절반만큼만 왼쪽으로
-        assertEquals(-1f, IslandWidth.gapShiftDp(50f, 50f, 1f), 0.01f)
+        // 오른쪽이 60dp 더 길면 60 / 2 = 30dp 오른쪽으로
+        assertEquals(30f, IslandWidth.gapShiftDp(clockDp, clockDp + 60f, 1f), 0.01f)
+        // 좌우가 같으면 홀은 알약 정중앙 (v1.3.3: 여유는 양 끝이 반씩 가져가 홀을 흘리지 않음)
+        assertEquals(0f, IslandWidth.gapShiftDp(50f, 50f, 1f), 0.01f)
+    }
+
+    /**
+     * v1.3.3 회귀 테스트 — `6:39` 의 마지막 `9` 가 잘리지 않도록, 시계 칸에는 측정 폭 말고도
+     * **양쪽 6dp 씩(IDLE_SLACK_DP/2)** 의 여유가 항상 남아 있어야 합니다.
+     *
+     * 예전(v1.3.2)에는 왼쪽 시계 칸이 weight(1f) 라서 오른쪽 묶음이 조금만 넓어져도 시계 칸이
+     * 그만큼 줄었습니다. 이제는 양 끝 Spacer 가 남는 폭을 먹으므로 시계 칸은 측정 폭 그대로입니다.
+     */
+    @Test
+    fun `시계 칸에는 배율과 시각에 관계없이 6dp 이상 여유가 남는다`() {
+        val scales = listOf(0.7f, 0.85f, 1f, 1.15f, 1.25f, 1.35f)
+        val clocks = listOf("0:07", "6:39", "9:59", "10:00", "12:59", "23:59")
+        for (s in scales) {
+            for (clock in clocks) {
+                val clockW = widthOfClock(clock, s)
+                val right = (weatherDp + 6f + boltDp + 2f + batteryDp) * s
+                val width = IslandWidth.idleWidthDp(clockW, right, s, 360)
+                val clockRoom = width - (gapDp + padDp * 2) * s - right
+                assertTrue(
+                    "배율 $s, '$clock': 시계 칸($clockRoom dp) 이 글자 폭($clockW dp) + 6dp 여유보다 좁습니다",
+                    clockRoom >= clockW + 6f * s - 0.01f,
+                )
+            }
+        }
+    }
+
+    /**
+     * v1.3.3 회귀 테스트 — 글꼴 측정값이 실제 그려지는 폭보다 **10% 작게** 나와도(글꼴 대쳴·
+     * 렌더링 오차) 두 자리 시각이 잘리지 않아야 합니다. v1.3.2 의 여유(2dp)로는 4글자 시각
+     * (≈31dp)의 6% 만 커버되어 `9` 한 글자가 통째로 사라질 수 있었습니다.
+     */
+    @Test
+    fun `측정값이 10퍼센트 작아도 시계는 잘리지 않는다`() {
+        val scales = listOf(0.7f, 1f, 1.15f, 1.35f)
+        for (s in scales) {
+            for (clock in listOf("6:39", "10:00", "23:59")) {
+                val actual = widthOfClock(clock, s)
+                val underthe = actual * 0.9f
+                val right = (weatherDp + 6f + batteryDp) * s * 0.9f
+                val width = IslandWidth.idleWidthDp(underthe, right, s, 360)
+                val clockRoom = width - (gapDp + padDp * 2) * s - right
+                assertTrue(
+                    "배율 $s, '$clock': 측정 오차 10% 에서 잘림 ($clockRoom < $actual)",
+                    clockRoom >= actual - 0.01f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `여유가 커져도 홀 정렬값은 좌우 내용 차이의 절반 그대로다`() {
+        // 여유(12dp)를 키우기 전과 같은 값 — 여유는 양 끝이 반씩 가져가므로 홀이 흘지 않습니다.
+        assertEquals(-20f, IslandWidth.gapOffsetDp(clockDp, clockDp + 40f, 1f), 0.01f)
+        assertEquals(20f, IslandWidth.gapOffsetDp(clockDp + 40f, clockDp, 1f), 0.01f)
+        assertEquals(0f, IslandWidth.gapOffsetDp(clockDp, clockDp, 1.35f), 0.01f)
+    }
+
+    /** 13sp monospace SemiBold 한 글자 ≈ 7.8dp (실측 근사). */
+    private fun widthOfClock(clock: String, scale: Float): Float = clock.length * CLOCK_CHAR_DP * scale
+
+    companion object {
+        private const val CLOCK_CHAR_DP = 7.8f
     }
 
     @Test

@@ -1007,7 +1007,12 @@ private fun QuickReplyRow(data: IslandData, scale: Float, onReply: (String) -> U
 
 // -------------------------------------------------- 시계·배터리(Idle·Compact 공용)
 
-/** 컴팩트·확장 헤더의 맨 왼쪽 시각. 24시간제 'H:mm' 을 monospace 로 그려 폭이 흔들리지 않습니다. */
+/**
+ * 컴팩트·확장 헤더의 맨 왼쪽 시각. 24시간제 'H:mm' 을 monospace 로 그려 폭이 흔들리지 않습니다.
+ *
+ * `softWrap = false` — 어떤 경우에도 시각이 줄바꿈·재배치되지 않게 합니다.
+ * (`measureIdleContentWidths` 가 재는 글꼴·크기·굵기와 같아야 폭 계산이 맞습니다.)
+ */
 @Composable
 private fun ClockCluster(status: SystemStatus, scale: Float, fontSize: Float) {
     Text(
@@ -1017,6 +1022,8 @@ private fun ClockCluster(status: SystemStatus, scale: Float, fontSize: Float) {
         fontWeight = FontWeight.SemiBold,
         fontFamily = FontFamily.Monospace,
         maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
     )
 }
 
@@ -1096,6 +1103,11 @@ private fun measureIdleContentWidths(
     scale: Float,
     hasThumb: Boolean,
 ): Pair<Float, Float> {
+    // sp → px 는 **글꼴 배율(fontScale)** 을 곱해서 계산됩니다. 화면 밀도만 넘기면 글꼴 배율이
+    // 1.0 으로 잡혀 실제 그려지는 글자보다 좁게 재고, 그 차이만큼 시계 끝자리가 잘렸습니다(v1.3.2).
+    // LocalDensity 를 그대로 넘기도록 명시적으로 다시 만들어 "측정 = 배치" 를 맞춥니다.
+    val layoutDensity = Density(density = density.density, fontScale = density.fontScale)
+
     fun widthDp(text: String, fontSizeSp: Float, weight: FontWeight, mono: Boolean): Float {
         if (text.isEmpty()) return 0f
         val style = TextStyle(
@@ -1108,12 +1120,13 @@ private fun measureIdleContentWidths(
             style = style,
             maxLines = 1,
             softWrap = false,
-            density = density,
+            density = layoutDensity,
         )
-        return with(density) { layout.size.width.toDp().value }
+        return with(layoutDensity) { layout.size.width.toDp().value }
     }
 
     // 왼쪽: 시각(13sp monospace SemiBold) + 필요할 때 11dp 미니 아이콘(앞 4dp 간격)
+    //   ClockCluster 와 글꼴·크기·굵기·자간이 **완전히 같아야** 합니다(자간은 양쪽 기본값 0).
     var left = widthDp(status.clock, 13f, FontWeight.SemiBold, mono = true)
     if (status.needsSoundIcon) left += (4f + 11f) * scale
     if (status.needsConnectionIcon) left += (4f + 11f) * scale
@@ -1137,9 +1150,14 @@ private fun measureIdleContentWidths(
 /**
  * 기본 대기 알약 — `CompactStatusContent` 와 **완전히 같은 골격**입니다.
  *
- * `[시각 · 소리/비행기/Wi-Fi] — (카메라 홀 30dp) — [날씨 · 배터리 %]`
- * 좌우 `weight(1f)` 와 정중앙 `Spacer(CompactCameraGap)` 로, 음악·문자·앱 알림·내비·타이머
+ * `[여유] — [시각 · 소리/비행기/Wi-Fi] — (카메라 홀 30dp) — [날씨 · 배터리 %] — [여유]`
+ * 양 끝 `Spacer(weight(1f))` 가 남는 폭을 반씩 나눠 가지므로, 좌우 내용은 **측정한 자연 폭
+ * 그대로** 배치됩니다. 정중앙 `Spacer(CompactCameraGap)` 덕분에 음악·문자·앱 알림·내비·타이머
  * 어느 Compact 상태로 넘어가도 카메라 홀(정중앙 30dp) 위치가 100% 일치합니다.
+ *
+ * v1.3.2 까지는 왼쪽 시계 칸이 `weight(1f)` 였습니다. 오른쪽 묶음(날씨·배터리·썸네일)의 실제
+ * 폭이 측정값보다 조금이라도 크면 그 차이만큼 시계 칸만 줄어 `6:39` → `6:3` 처럼 마지막 숫자가
+ * 잘렸습니다. v1.3.3 부터는 어느 칸도 다른 칸의 폭을 빼앗지 않습니다.
  */
 @Composable
 private fun IdleStatusCompact(
@@ -1154,13 +1172,14 @@ private fun IdleStatusCompact(
             .padding(horizontal = (IslandWidth.IDLE_SIDE_PADDING_DP * scale).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 바깥 여유(전체 IDLE_SLACK_DP 의 절반). 남는 폭을 모두 여기서 먹으므로
+        // 글꼴 측정이 몇 dp 빗나가도 시계·배터리 글자가 잘리지 않습니다.
+        Spacer(Modifier.weight(1f))
         // 왼쪽: 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
-        //    **바깥쪽(왼쪽 끝)이 아니라 카메라 홀 쪽으로 붙입니다** — 빈 검은 공간이 가운데에
-        //    남지 않게 하는 v1.3.2 배치입니다. (폭은 글자 폭을 재어 정확히 맞춥니다)
+        //    **바깥쪽(왼쪽 끝)이 아니라 카메라 홀 쪽으로 붙습니다** — 빈 검은 공간이 가운데에
+        //    남지 않게 하는 v1.3.2 배치 그대로, 폭은 글자 폭을 잰 값 그대로 씁니다.
         Row(
-            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
         ) {
             ClockCluster(status, scale, fontSize = 13f)
             if (status.needsSoundIcon) {
@@ -1209,6 +1228,8 @@ private fun IdleStatusCompact(
             }
             BatteryCluster(status, scale, fontSize = 12f)
         }
+        // 반대쪽 바깥 여유(나머지 절반).
+        Spacer(Modifier.weight(1f))
     }
 }
 
