@@ -105,9 +105,21 @@ fun IslandView(
     val compactStatus = !idle && status != null
     val weather = status?.takeIf { it.hasWeather }
     // Idle 도 Compact 와 같은 [좌 weight(1f)] — [카메라 홀 30dp] — [우 weight(1f)] 구조라
-    // 폭을 고정해 홀이 정확히 가운데 오게 합니다.
-    // 날씨: 좌 75 + 홀 30 + 우 75 + 패딩 24 = 204dp, 날씨 없음: 좌 59 + 홀 30 + 우 59 + 패딩 24 = 172dp.
-    val idleWidth = if (idleStatus) (if (weather != null) 204.dp else 172.dp) * scale else 96.dp * scale
+    // 폭을 고정해 홀이 정확히 가운데 오게 합니다. 폭이 커지면 양쪽으로 똑같이 늘어나
+    // 가운데 30dp 홀 위치는 그대로입니다.
+    // v1.1.2: 충전 번개 + 두 자리 기온(-12°) + 100% 까지도 잘리지 않도록 넉넉히 잡습니다.
+    //   날씨: 좌 97 + 홀 30 + 우 97 + 패딩 24 = 248dp, 충전 중: 256dp, 날씨 없음: 200dp.
+    val idleBaseWidth = when {
+        !idleStatus -> 96.dp
+        weather == null -> 200.dp
+        status.charging -> 256.dp
+        else -> 248.dp
+    }
+    // 화면이 좁거나 배율(scale)이 커도 화면 밖으로 넘치지 않게만 제한합니다.
+    val idleWidth = minOf(
+        idleBaseWidth * scale,
+        (ui.screenWidthDp - 16).coerceAtLeast(200).dp,
+    )
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
     // 컴팩트(음악·알림·타이머·충전·내비·블루투스): 시계·배터리를 양쪽 끝에 고정하고 가운데 30dp(카메라 홀)를 비웁니다.
     // 화면 폭보다 넓어지지 않도록 minOf 로 잘라 커버/메인 모두에서 잘리지 않습니다.
@@ -898,22 +910,18 @@ private fun IdleStatusCompact(status: SystemStatus, scale: Float) {
             horizontalArrangement = Arrangement.End,
         ) {
             if (status.hasWeather) {
-                // 영하 두 자릿수(-12°)+100% 처럼 길어져도 홀 쪽으로 넘치지 않도록
-                // 남는 폭 안에서만 그리고, 넘치면 말줄임으로 줄입니다.
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    Text(
-                        text = status.weatherText,
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = (12f * scale).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(5.dp * scale))
+                // 날씨 글자는 제 너비만큼 먼저 그리고, 잘리지 않도록 절대 말줄임(...)을 쓰지 않습니다.
+                // (v1.1.1 까지는 weight(1f) 상자 안에서 Ellipsis 라 충전 번개가 들어오면 '1...' 로 잘렸습니다.)
+                Text(
+                    text = status.weatherText,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = (12f * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+                Spacer(Modifier.width(6.dp * scale))
             }
             BatteryCluster(status, scale, fontSize = 12f)
         }
