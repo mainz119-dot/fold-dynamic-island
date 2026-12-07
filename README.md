@@ -26,7 +26,7 @@
 | --- | --- |
 | 오버레이 서비스 (`TYPE_APPLICATION_OVERLAY`, Foreground Service) | `IslandOverlayService.kt` |
 | 접근성 오버레이 (`TYPE_ACCESSIBILITY_OVERLAY`) — 상태바 맨 위에서도 터치를 직접 받고, 꺼져 있으면 위 방식으로 자동 폴백 (창은 항상 하나) | `IslandAccessibilityService.kt`, `res/xml/accessibility_service_config.xml`, `IslandOverlayService.rebindOverlay()` |
-| 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) | `IslandOverlayService.showOverlay()` |
+| 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) — 메모 입력 때만 포커스를 잠시 허용 | `IslandOverlayService.showOverlay()`, `enableKeyboard()` |
 | 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
 | 화면별 X/Y/배율 독립 저장 (`SharedPreferences`) | `IslandPrefs.kt` |
 | **카드 목록 + 좌우 스와이프 + 점 표시** (`activeItems` / `activeIndex`) | `IslandRepository.kt`, `ui/IslandView.kt` |
