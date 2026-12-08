@@ -28,4 +28,60 @@ class IslandSettingsTest {
         assertTrue(off.showStatusBarInIdle)
         assertNotEquals(IslandSettings().landscapeIsland, off.landscapeIsland)
     }
+
+    // ---------------------------------------- v1.3.7 가로 길이·카메라 홀 위치
+
+    @Test
+    fun `커버는 1_00배 메인은 1_25배로 시작한다`() {
+        val settings = IslandSettings()
+        assertEquals(1f, settings.cover.widthScale, 0.001f)
+        assertEquals(1.25f, settings.main.widthScale, 0.001f)
+        assertEquals(1f, ScreenProfile.COVER_DEFAULT.widthScale, 0.001f)
+        assertEquals(1.25f, ScreenProfile.MAIN_DEFAULT.widthScale, 0.001f)
+        // 메인 화면은 넓으니 처음부터 조금 더 길게 — 커버 기본값은 그대로입니다.
+        assertTrue(settings.main.widthScale > settings.cover.widthScale)
+    }
+
+    @Test
+    fun `카메라 홀 위치는 두 화면 모두 가운데(0dp)에서 시작한다`() {
+        val settings = IslandSettings()
+        assertEquals(0, settings.cover.cameraGapOffsetDp)
+        assertEquals(0, settings.main.cameraGapOffsetDp)
+    }
+
+    @Test
+    fun `화면별 기본 프로필은 초기화 버튼과 같은 값이다`() {
+        assertEquals(ScreenProfile.COVER_DEFAULT, ScreenProfile.defaultFor(false))
+        assertEquals(ScreenProfile.MAIN_DEFAULT, ScreenProfile.defaultFor(true))
+        // 기존 기본값(X·Y·배율)은 v1.3.6 과 같습니다.
+        assertEquals(0, ScreenProfile.COVER_DEFAULT.offsetX)
+        assertEquals(74, ScreenProfile.MAIN_DEFAULT.offsetX)
+        assertEquals(4, ScreenProfile.COVER_DEFAULT.offsetY)
+        assertEquals(1f, ScreenProfile.MAIN_DEFAULT.scale, 0.001f)
+    }
+
+    @Test
+    fun `저장값이 범위를 벗어나도 0_7~1_8 밖으로 나가지 않는다`() {
+        assertEquals(WIDTH_SCALE_MIN, clampWidthScale(-3f), 0.001f)
+        assertEquals(WIDTH_SCALE_MAX, clampWidthScale(9f), 0.001f)
+        assertEquals(1f, clampWidthScale(Float.NaN), 0.001f)
+        assertEquals(1.25f, clampWidthScale(1.25f), 0.001f)
+    }
+
+    @Test
+    fun `카메라 홀 위치는 ±40dp 로 잘린다`() {
+        assertEquals(40, clampCameraGapOffsetDp(999))
+        assertEquals(-40, clampCameraGapOffsetDp(-999))
+        assertEquals(-12, clampCameraGapOffsetDp(-12))
+        assertEquals(40, CAMERA_GAP_OFFSET_LIMIT_DP)
+    }
+
+    @Test
+    fun `가로 길이와 홀 위치는 다른 값과 섞이지 않는다`() {
+        val tuned = ScreenProfile().copy(widthScale = 1.5f, cameraGapOffsetDp = -12)
+        assertEquals(1.5f, tuned.widthScale, 0.001f)
+        assertEquals(-12, tuned.cameraGapOffsetDp)
+        assertEquals(1f, ScreenProfile().widthScale, 0.001f)
+        assertEquals(0, ScreenProfile().cameraGapOffsetDp)
+    }
 }

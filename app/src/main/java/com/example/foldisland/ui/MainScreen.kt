@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.foldisland.AlbumPhoto
 import com.example.foldisland.AppDrawer
+import com.example.foldisland.CAMERA_GAP_OFFSET_LIMIT_DP
 import com.example.foldisland.IslandAction
 import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandMode
@@ -64,6 +65,8 @@ import com.example.foldisland.IslandUiState
 import com.example.foldisland.QuickMemo
 import com.example.foldisland.ScreenProfile
 import com.example.foldisland.Snippet
+import com.example.foldisland.WIDTH_SCALE_MAX
+import com.example.foldisland.WIDTH_SCALE_MIN
 import kotlin.math.roundToInt
 
 private val Bg = Color(0xFF0C0F17)
@@ -314,9 +317,9 @@ fun MainScreen(
             }
             Text(
                 text = if (editingMain)
-                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp (X는 ±360dp까지 이동)"
+                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp (X는 ±360dp까지 이동) · 가로 길이 1.25×"
                 else
-                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp (X는 ±360dp까지 이동)",
+                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp (X는 ±360dp까지 이동) · 가로 길이 1.00×",
                 color = TextMuted,
                 fontSize = 11.sp,
             )
@@ -345,6 +348,34 @@ fun MainScreen(
                 range = 0.75f..1.25f,
                 valueText = "%.2f×".format(profile.scale),
             ) { value -> onProfileChange(editingMain, profile.copy(scale = value)) }
+            SliderRow(
+                label = "가로 길이 (Width)",
+                value = profile.widthScale,
+                range = WIDTH_SCALE_MIN..WIDTH_SCALE_MAX,
+                valueText = "%.2f×".format(profile.widthScale),
+            ) { value -> onProfileChange(editingMain, profile.copy(widthScale = value)) }
+            SliderRow(
+                label = "카메라 홀 위치",
+                value = profile.cameraGapOffsetDp.toFloat(),
+                range = -CAMERA_GAP_OFFSET_LIMIT_DP.toFloat()..CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
+                valueText = when {
+                    profile.cameraGapOffsetDp == 0 -> "가운데"
+                    profile.cameraGapOffsetDp > 0 -> "오른쪽 +${profile.cameraGapOffsetDp} dp"
+                    else -> "왼쪽 ${profile.cameraGapOffsetDp} dp"
+                },
+            ) { value ->
+                onProfileChange(
+                    editingMain,
+                    profile.copy(cameraGapOffsetDp = value.roundToInt()),
+                )
+            }
+            Text(
+                text = "크기는 알약 전체(높이·글자)를, 가로 길이는 가로 폭만 늘이는 배율입니다" +
+                    " (0.70×~1.80×). 카메라 홀 위치는 알약 안 30dp 빈 자리를 좌우로 옮기는 값으로," +
+                    " 홀은 실제 카메라 위에 그대로 두고 알약 몸통이 그만큼 움직입니다(±40dp).",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniButton("기본값으로 되돌리기", false) { onResetProfile(editingMain) }
             }

@@ -224,4 +224,103 @@ class IslandWidthTest {
             IslandWidth.compactContentChars(IslandData(mode = IslandMode.CHARGING)),
         )
     }
+
+    // ------------------------------------------------ v1.3.7 가로 길이·카메라 홀 위치
+
+    @Test
+    fun `가로 길이 배율은 알약 가로 폭에만 곱해진다`() {
+        val left = clockDp
+        val right = weatherDp + 6f + batteryDp
+        val base = IslandWidth.idleWidthDp(left, right, 1f, 360)
+        val long = IslandWidth.idleWidthDp(left, right, 1f, 360, 1.25f)
+        val short = IslandWidth.idleWidthDp(left, right, 1f, 360, 0.7f)
+
+        assertEquals(base * 1.25f, long, 0.01f)
+        assertEquals(base * 0.7f, short, 0.01f)
+        // 1.25× 는 메인 화면 기본값 — 커버보다 25% 길다 (v1.3.7)
+        assertTrue("메인 기본 알약이 커버보다 길어야 합니다", long > base)
+    }
+
+    @Test
+    fun `가로 길이 배율은 0_7~1_8 로 제한된다`() {
+        assertEquals(1.8f, IslandWidth.clampWidthScale(3f), 0.001f)
+        assertEquals(0.7f, IslandWidth.clampWidthScale(0.1f), 0.001f)
+        assertEquals(1.0f, IslandWidth.clampWidthScale(Float.NaN), 0.001f)
+        // 배율을 크게 준 알약도 화면 폭(여백 8dp)을 넘지 않습니다.
+        assertEquals(292f, IslandWidth.idleWidthDp(200f, 200f, 1f, 300, 1.8f), 0.01f)
+    }
+
+    @Test
+    fun `Compact 가로 길이도 배율을 따르고 화면 폭에서 멈춘다`() {
+        assertEquals(240f * 1.25f, IslandWidth.compactWidthDp(0, 1f, 400, 1.25f), 0.01f)
+        assertEquals(296f * 1.25f, IslandWidth.compactWidthDp(20, 1f, 400, 1.25f), 0.01f)
+        // 296 × 1.8 = 532.8dp 는 300dp 화면에서 284dp 로 잘립니다.
+        assertEquals(284f, IslandWidth.compactWidthDp(20, 1f, 300, 1.8f), 0.01f)
+    }
+
+    @Test
+    fun `카메라 홀 위치만큼 홀 중심과 창 보정값이 반대로 움직인다`() {
+        // 좌우가 같으면 홀은 알약 가운데 — 사용자가 옮긴 값만큼 그대로 이동합니다.
+        assertEquals(25f, IslandWidth.gapOffsetDp(50f, 50f, 1f, 25f), 0.01f)
+        assertEquals(-25f, IslandWidth.gapShiftDp(50f, 50f, 1f, 25f), 0.01f)
+        // 좌우 내용 차이(-20dp)와 사용자 보정(+10dp)이 함께 반영됩니다.
+        assertEquals(-10f, IslandWidth.gapOffsetDp(clockDp, clockDp + 40f, 1f, 10f), 0.01f)
+        // 보정을 주지 않으면 v1.3.6 까지와 똑같습니다.
+        assertEquals(
+            IslandWidth.gapOffsetDp(clockDp, clockDp + 40f, 1f),
+            IslandWidth.gapOffsetDp(clockDp, clockDp + 40f, 1f, 0f),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `카메라 홀 위치는 ±40dp 를 넘지 않는다`() {
+        assertEquals(40f, IslandWidth.clampManualGapDp(120f), 0.01f)
+        assertEquals(-40f, IslandWidth.clampManualGapDp(-120f), 0.01f)
+        assertEquals(0f, IslandWidth.clampManualGapDp(0f), 0.01f)
+        assertEquals(40f, IslandWidth.GAP_OFFSET_LIMIT_DP.toFloat(), 0.01f)
+    }
+
+    @Test
+    fun `홀을 옮긴 만큼 폭이 2배로 늘어 반대쪽 글자가 잘리지 않는다`() {
+        val left = clockDp
+        val right = weatherDp + 6f + batteryDp
+        val base = IslandWidth.idleWidthDp(left, right, 1f, 1000)
+        assertEquals(base + 60f, IslandWidth.idleWidthDp(left, right, 1f, 1000, 1f, 30f), 0.01f)
+        assertEquals(base + 60f, IslandWidth.idleWidthDp(left, right, 1f, 1000, 1f, -30f), 0.01f)
+        assertEquals(60f, IslandWidth.gapHoleSpacerDp(30f), 0.01f)
+        assertEquals(60f, IslandWidth.gapHoleSpacerDp(-30f), 0.01f)
+        assertEquals(0f, IslandWidth.gapHoleSpacerDp(0f), 0.01f)
+    }
+
+    @Test
+    fun `홀을 어느 쪽으로 옮겨도 시계 칸 폭은 그대로 남는다`() {
+        val s = 1f
+        val left = widthOfClock("9:59", s)
+        val right = (weatherDp + 6f + boltDp + 2f + batteryDp) * s
+        val fixed = (gapDp + padDp * 2 + slackDp) * s
+        for (d in listOf(-40f, -25f, -6f, 0f, 6f, 25f, 40f)) {
+            val width = IslandWidth.idleWidthDp(left, right, s, 1000, 1f, d)
+            val clockRoom = width - right - fixed - IslandWidth.gapHoleSpacerDp(d)
+            assertTrue(
+                "홀 보정 ${d}dp: 시계 칸($clockRoom dp)이 글자 폭($left dp)보다 좁습니다",
+                clockRoom >= left - 0.01f,
+            )
+        }
+    }
+
+    @Test
+    fun `가로 길이는 글자·홀 자리를 바꾸지 않고 남는 폭만 늘린다`() {
+        // 배치는 양 끝 `Spacer(weight(1f))` 가 남는 폭을 나눠 가지므로, 가로 배율을 키운 만큼은
+        // 양 끝 여유로만 가고 카메라 홀 자리(30dp)와 글자 폭은 그대로입니다.
+        val left = clockDp
+        val right = weatherDp + 6f + batteryDp
+        val base = IslandWidth.idleWidthDp(left, right, 1f, 360)
+        for (w in listOf(0.7f, 1f, 1.25f, 1.8f)) {
+            val width = IslandWidth.idleWidthDp(left, right, 1f, 360, w)
+            assertEquals(base * w, width, 0.01f)
+            // 홀 중심은 알약 가운데(좌우 내용이 같으면 0) 그대로입니다.
+            assertEquals(0f, IslandWidth.gapOffsetDp(left, left, 1f), 0.01f)
+        }
+    }
 }

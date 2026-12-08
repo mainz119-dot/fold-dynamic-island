@@ -97,6 +97,7 @@ import com.example.foldisland.QuickMemo
 import com.example.foldisland.Snippet
 import com.example.foldisland.SoundMode
 import com.example.foldisland.SystemStatus
+import com.example.foldisland.clampCameraGapOffsetDp
 import kotlinx.coroutines.delay
 
 // 배경은 완전 불투명 리얼 블랙입니다. 뒤에 있는 상태바 시·아이콘·삼성 Now Bar 가
@@ -160,6 +161,9 @@ fun IslandView(
     onIslandMetrics: ((IslandMetrics) -> Unit)? = null,
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
+    // v1.3.7: 가로 길이만 늘이는 배율과 알약 안 카메라 홀 위치 보정(-40~+40dp).
+    val widthScale = IslandWidth.clampWidthScale(ui.widthScale)
+    val holeOffsetDp = clampCameraGapOffsetDp(ui.cameraGapOffsetDp).toFloat()
     val data = ui.data
     val idle = data.mode == IslandMode.IDLE
     val status = data.status
@@ -213,6 +217,8 @@ fun IslandView(
             rightContentDp = idleContentWidths.second,
             scale = scale,
             screenWidthDp = ui.screenWidthDp,
+            widthScale = widthScale,
+            manualGapDp = holeOffsetDp,
         ).dp
     }
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
@@ -224,9 +230,11 @@ fun IslandView(
             contentChars = IslandWidth.compactContentChars(data),
             scale = scale,
             screenWidthDp = ui.screenWidthDp,
+            widthScale = widthScale,
+            manualGapDp = holeOffsetDp,
         ).dp
     } else {
-        minOf(220.dp * scale, compactMaxWidth)
+        minOf(220.dp * scale * widthScale, compactMaxWidth)
     }
     val compactHeight = 36.dp * scale
     val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
@@ -249,15 +257,29 @@ fun IslandView(
     }
     // Idle 알약은 좌우 내용 폭이 달라서 카메라 홀 자리가 알약 가운데가 아닙니다.
     // 이만큼 옮겨 주면 30dp 홀이 실제 카메라 홀에 정확히 앉습니다(펼친 화면은 0).
+    // v1.3.7: 사용자가 고른 `카메라 홀 위치`(holeOffsetDp)도 함께 반영해, 홀을 알약 안에서 옮기면
+    // 창이 그만큼 반대로 움직여 홀이 계속 실제 카메라 홀 위에 앉습니다(알약 몸통만 좌우로 이동).
     // 세로 기둥(v1.3.6)은 홀이 기둥 가로 가운데에 있으므로 보정이 필요 없습니다.
-    val gapShift = if (idleStatus && !ui.expanded && !verticalPill) {
-        IslandWidth.clampGapShiftDp(
-            shiftDp = IslandWidth.gapShiftDp(idleContentWidths.first, idleContentWidths.second, scale),
+    val gapShift = when {
+        ui.expanded || verticalPill -> 0f
+        idleStatus -> IslandWidth.clampGapShiftDp(
+            shiftDp = IslandWidth.gapShiftDp(
+                idleContentWidths.first,
+                idleContentWidths.second,
+                scale,
+                holeOffsetDp,
+            ),
             pillWidthDp = idleWidth.value,
             screenWidthDp = ui.screenWidthDp,
         )
-    } else {
-        0f
+        // Compact 는 좌우가 같은 무게라 홀이 알약 가운데 — 사용자가 옮긴 만큼만 창을 옮깁니다.
+        compactStatus -> IslandWidth.clampGapShiftDp(
+            shiftDp = IslandWidth.gapShiftDp(0f, 0f, scale, holeOffsetDp),
+            pillWidthDp = compactWidth.value,
+            screenWidthDp = ui.screenWidthDp,
+        )
+        // 점(또는 미니 사진)만 있는 알약은 홀 자리를 비우지 않으므로 보정하지 않습니다.
+        else -> 0f
     }
     // 꾹 누른 앱 서랍이 열려 있으면 창이 서랍 폭(288dp)만큼 넓어져 창을 옮길 수 없습니다
     // (창을 옮기면 서랍이 화면 밖으로 밀립니다). 그때는 창은 화면 가운데 두고 알약만 옮깁니다.
@@ -381,6 +403,7 @@ fun IslandView(
                 scale = scale,
                 idle = idle,
                 idleStatus = idleStatus,
+                holeOffsetDp = holeOffsetDp,
                 onOpenAlbum = onOpenAlbum,
             )
         }
@@ -494,6 +517,7 @@ private fun CollapsedPillContent(
     scale: Float,
     idle: Boolean,
     idleStatus: Boolean,
+    holeOffsetDp: Float = 0f,
     onOpenAlbum: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -504,6 +528,7 @@ private fun CollapsedPillContent(
                     status = idleStat,
                     scale = scale,
                     thumb = data.photoThumb,
+                    holeOffsetDp = holeOffsetDp,
                     onOpenAlbum = onOpenAlbum,
                 )
             }
@@ -523,7 +548,7 @@ private fun CollapsedPillContent(
                 }
             }
         } else {
-            CompactContent(data, scale)
+            CompactContent(data, scale, holeOffsetDp)
         }
         // 카메라 홀(가운데)에는 점이 가려지므로, 컴팩트의 점은 알약 왼쪽 아래에 작게 그립니다.
         if (ui.itemCount >= 2) {
@@ -541,13 +566,26 @@ private fun CollapsedPillContent(
 private val CompactCameraGap = IslandWidth.CAMERA_GAP_DP.dp
 private val CompactSidePadding = 11.dp
 
+/**
+ * 카메라 홀을 알약 안에서 좌우로 옮기는 빈 자리 (v1.3.7).
+ *
+ * 홀 **앞(왼쪽)** 에 `2d` 를 넣으면 홀 중심이 알약 안에서 오른쪽으로 `d` 만큼, **뒤(오른쪽)** 에 넣으면
+ * 왼쪽으로 `d` 만큼 움직입니다. 알약 폭도 같은 `2|d|` 만큼 늘어나므로([IslandWidth.gapHoleSpacerDp])
+ * 반대쪽 시계·배터리는 제자리에 남고 글이 잘리지 않습니다.
+ */
 @Composable
-private fun CompactContent(data: IslandData, scale: Float) {
+private fun HoleOffsetSpacer(holeOffsetDp: Float, beforeHole: Boolean) {
+    val amount = if (beforeHole) holeOffsetDp else -holeOffsetDp
+    if (amount > 0.01f) Spacer(Modifier.width((2f * amount).dp))
+}
+
+@Composable
+private fun CompactContent(data: IslandData, scale: Float, holeOffsetDp: Float = 0f) {
     val status = data.status
     if (status != null) {
-        CompactStatusContent(data, status, scale)
+        CompactStatusContent(data, status, scale, holeOffsetDp)
     } else {
-        CompactContentPlain(data, scale)
+        CompactContentPlain(data, scale, holeOffsetDp)
     }
 }
 
@@ -559,7 +597,12 @@ private fun CompactContent(data: IslandData, scale: Float) {
  * 아일랜드가 계속 채워 줍니다. 가운데 30dp 는 카메라 홀 자리라 아무것도 그리지 않습니다.
  */
 @Composable
-private fun CompactStatusContent(data: IslandData, status: SystemStatus, scale: Float) {
+private fun CompactStatusContent(
+    data: IslandData,
+    status: SystemStatus,
+    scale: Float,
+    holeOffsetDp: Float = 0f,
+) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -580,8 +623,10 @@ private fun CompactStatusContent(data: IslandData, status: SystemStatus, scale: 
                 CompactLeading(data, scale)
             }
         }
-        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다.
+        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다. (v1.3.7: 사용자가 고른 만큼 홀을 옮김)
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = true)
         Spacer(Modifier.width(CompactCameraGap * scale))
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = false)
         // 오른쪽: 모드 오른쪽 요소(곡 제목·보낸 사람·'타이머') + 맨 끝 배터리 %
         Row(
             modifier = Modifier.weight(1f),
@@ -604,7 +649,7 @@ private fun CompactStatusContent(data: IslandData, status: SystemStatus, scale: 
 }
 
 @Composable
-private fun CompactContentPlain(data: IslandData, scale: Float) {
+private fun CompactContentPlain(data: IslandData, scale: Float, holeOffsetDp: Float = 0f) {
     Row(
         modifier = Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
@@ -619,8 +664,10 @@ private fun CompactContentPlain(data: IslandData, scale: Float) {
         ) {
             CompactLeading(data, scale)
         }
-        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다.
+        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않습니다. (v1.3.7: 사용자가 고른 만큼 홀을 옮김)
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = true)
         Spacer(Modifier.width(CompactCameraGap * scale))
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = false)
         // 오른쪽 절반: 곡 제목·알림 제목·상태
         Box(
             modifier = Modifier
@@ -1238,6 +1285,7 @@ private fun IdleStatusCompact(
     status: SystemStatus,
     scale: Float,
     thumb: Bitmap? = null,
+    holeOffsetDp: Float = 0f,
     onOpenAlbum: () -> Unit = {},
 ) {
     Row(
@@ -1273,8 +1321,10 @@ private fun IdleStatusCompact(
                 )
             }
         }
-        // 카메라 홀 자리 — Compact 와 같은 30dp 를 비웁니다.
+        // 카메라 홀 자리 — Compact 와 같은 30dp 를 비우고, v1.3.7 부터는 사용자가 고른 만큼 옮깁니다.
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = true)
         Spacer(Modifier.width((IslandWidth.CAMERA_GAP_DP * scale).dp))
+        HoleOffsetSpacer(holeOffsetDp, beforeHole = false)
         // 오른쪽: 날씨 + 배터리 % (충전 중이면 초록 ⚡) — 홀 쪽으로 붙이고, 남는 폭은
         // 양 끝 Spacer 가 가져갑니다(측정 오차는 바깥 여백 쪽으로만 밀리게).
         Row(

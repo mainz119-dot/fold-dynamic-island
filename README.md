@@ -28,6 +28,10 @@
   설정의 **가로모드 아일랜드** 스위치로 끌 수 있습니다(기본 ON).
   (v1.3.5: 가로 알약을 90° 돌린 32dp — 글자가 누워 읽기 어렵다는 피드백으로 되돌렸습니다.
   v1.3.4: 글자를 정방향으로 쌓은 58~68dp 기둥 — 카메라 홀이 옆면으로 가는 경우 홀 위치를 따라갑니다.)
+- **가로 길이·카메라 홀 위치 (v1.3.7)**: 커버·메인 화면마다 **가로 길이**(0.70×~1.80×, 메인 기본 1.25×)와
+  **카메라 홀 위치**(−40~+40dp)를 따로 맞춥니다. 가로 길이는 **가로 폭에만** 곱해져 세로 두께(32/36dp)·
+  글자·아이콘은 `크기` 슬라이더 그대로입니다. 홀 위치를 옮기면 30dp 홀 자리가 알약 안에서 좌우로
+  움직이고, 오버레이 창이 그 반대로 움직여 홀은 실제 카메라 위에 그대로 앉습니다(알약 몸통만 이동).
 
 ## 핵심 기능
 
@@ -55,6 +59,7 @@
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt`, `ui/IslandWidth.kt` |
 | **동적 가로 폭 (v1.3.2)** — Idle 은 그릴 글자를 글꼴 그대로 잰 폭 + 홀 30dp, Compact 는 내용 글자 수로 240~296dp, `spring(0.78/380)` 으로 확장·축소. 카메라 홀 정렬을 위해 오버레이 창 X 를 보정 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.onIslandMetrics()` |
+| **가로 길이 · 카메라 홀 위치 (v1.3.7)** — 화면별 `widthScale`(0.70~1.80×)은 Idle·Compact **가로 폭에만** 곱해지고(세로 두께 32/36dp·글자·아이콘은 `scale` 그대로), `cameraGapOffsetDp`(−40~+40dp)는 알약 안 30dp 홀 자리를 좌우로 옮기되 오버레이 창을 반대로 옮겨 홀은 실제 카메라 위에 유지. 값은 커버/메인 독립 저장·초기화 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandPrefs.ScreenProfile`, `ui/MainScreen.kt` |
 | **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(≈320ms) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
 | **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 알약, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()` |
 | **옆면 정방향 세로쓰기 기둥 (v1.3.6)** — 글자를 회전하지 않고 **한 글자씩 위→아래**로 쌓아(상소문식) 폭 34dp(Compact 36dp)를 지킴. 시각은 `11`/`08` 두 줄, 6~8글자를 넘으면 세로 말줄임 `⋮`, 화면 높이에 맞춰 줄 수를 줄임. 30dp 홀은 컷아웃 중심에 맞춤. 메인 화면·토글 OFF 는 가로 알약 유지 | `ui/VerticalPill.kt`, `ui/IslandView.kt`, `IslandPrefs.landscapeIsland`, `ui/MainScreen.kt` |
@@ -190,11 +195,17 @@
 - 앱이 `Configuration.smallestScreenWidthDp >= 600`(짧은 변 기준)이면 **메인 화면(펼침)**,
   아니면 **커버 화면(접힘)** 으로 판단합니다. 회전해도 판정이 흔들리지 않도록 짧은 변으로
   판단하고, `ComponentCallbacks` + 0.5초 주기 DisplayMetrics 로 접힘/펼침을 따라갑니다.
-- `화면별 위치 보정` 카드에서 **커버 / 메인** 탭을 골라 각각 `X`, `Y`, `크기`를 따로 저장합니다.
-  - 기본값: 커버 `X 0dp`, 메인 `X +74dp` (오른쪽 카메라 홀 기준), Y `4dp`, 배율 `1.00×`
+- `화면별 위치 보정` 카드에서 **커버 / 메인** 탭을 골라 각각 `X`, `Y`, `크기`, **`가로 길이`**, **`카메라 홀 위치`** 를 따로 저장합니다.
+  - 기본값: 커버 `X 0dp`, 메인 `X +74dp` (오른쪽 카메라 홀 기준), Y `4dp`, 배율 `1.00×`,
+    **가로 길이 커버 `1.00×` · 메인 `1.25×`**(v1.3.7: 펼친 화면은 넓으니 처음부터 조금 길게), 홀 위치 `0dp`
   - 슬라이더 범위: **X −360 ~ +360dp**, **Y −60 ~ +200dp** (v1.0.2부터 확장). 메인 화면
     오른쪽 카메라 홀처럼 화면 끝에서 160dp 이상 떨어진 곳까지 옮길 수 있습니다.
-  - 슬라이더를 움직이면 오버레이 위치가 **즉시** 반영됩니다.
+  - **가로 길이 −0.70× ~ 1.80×** (v1.3.7): 알약의 **가로 폭만** 늘입니다. 세로 두께(32/36dp)·글자·
+    아이콘은 `크기` 슬라이더만 따르므로, `크기` 처럼 가로·세로가 같이 커지지 않습니다.
+  - **카메라 홀 위치 −40 ~ +40dp** (v1.3.7): 알약 안의 30dp 카메라 홀 자리를 오른쪽(+)·왼쪽(−)으로
+    옮깁니다. 홀은 실제 카메라 위에 그대로 있고 알약 몸통이 그만큼 움직이며, 반대쪽 시계·배터리는
+    제자리에 남습니다(홀을 옮긴 만큼 알약 폭도 2배로 늘어 글자가 잘리지 않습니다).
+  - 슬라이더를 움직이면 오버레이 위치·폭이 **즉시** 반영됩니다.
 - 확장할 때는 가로 오프셋이 15%로 줄어들어 화면 가운데 기준으로 자연스럽게 펼쳐집니다.
   (창이 화면 밖으로 넘치지 않도록 확장 상태에서만 폭 기준으로 안전 처리하고, Idle/Compact
   상태에서는 지정한 X 그대로 이동합니다.)
@@ -217,6 +228,40 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.3.7 변경
+
+### 1) 가로로만 길게 — `가로 길이` 슬라이더 (`IslandPrefs.kt`, `ui/IslandWidth.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt`)
+- **증상**: `알약 크기(Scale)` 는 가로·세로·글자를 한꺼번에 키워서, 메인 화면 알약을 가로로만
+  길게 만들 수 없었습니다.
+- **수정**: `ScreenProfile.widthScale`(0.70~1.80, 커버 기본 `1.00`, **메인 기본 `1.25`**)을 더하고
+  `idleWidthDp`·`compactWidthDp` 의 **가로 폭에만** 곱했습니다. 높이(32/30/36dp)·글자·아이콘·
+  모서리 곡률은 예전처럼 `scale` 만 따르므로 두께는 그대로이고 가로만 늘어납니다.
+  - 배치는 양 끝 `Spacer(weight(1f))` 가 남는 폭을 나눠 가지므로 홀 자리(30dp)와 글자 위치가
+    흐트러지지 않고, 화면 폭(양옆 4/8dp)을 넘으면 거기서 멈춥니다.
+  - 저장 키: `cover_width_scale`, `main_width_scale` (커버/메인 독립, 화면을 바꿔도 각자 유지).
+
+### 2) 카메라 홀 위치 미세 조정 (`IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`)
+- **요청**: 카메라 홀(알약 안 30dp 빈 자리)이 실제 카메라와 어긋날 때 직접 좌우로 옮길 수 있게.
+- **수정**: `ScreenProfile.cameraGapOffsetDp`(−40~+40dp)를 더했습니다. 양수면 홀이 알약 안에서
+  오른쪽으로, 음수면 왼쪽으로 갑니다.
+  - Idle·Compact 모두 `홀 앞(2d)` / `홀 뒤(2|d|)` 에 빈 자리를 넣어 홀 중심을 정확히 `d` 만큼 옮기고,
+    같은 만큼 알약 폭을 늘려 반대쪽 시계·배터리가 잘리지 않게 했습니다(`gapHoleSpacerDp`).
+  - `gapOffsetDp`/`gapShiftDp` 가 `−d` 만큼 창을 옮기므로 홀은 **실제 카메라 위에 그대로** 앉고
+    알약 몸통(시계·날씨·배터리)이 좌우로 움직입니다. 기존 `X`(창 전체 이동)와는 별개입니다.
+  - 저장 키: `cover_gap_x`, `main_gap_x`.
+
+### 3) 설정 UI·초기화
+- `화면별 위치 보정` 카드에 `가로 길이 (Width)` `0.70×~1.80×` 와 `카메라 홀 위치` `−40~+40dp`
+  슬라이더를 추가하고, 값(예: `1.25×`, `오른쪽 +12 dp`)을 바로 보여 줍니다.
+- `기본값으로 되돌리기` 는 `ScreenProfile.COVER_DEFAULT`/`MAIN_DEFAULT` 로 X·Y·크기·가로 길이·
+  홀 위치를 모두 되돌립니다. 저장값이 범위를 벗어나도 `clampWidthScale`·`clampCameraGapOffsetDp`
+  로 잘라 알약이 깨지지 않습니다.
+
+### 검증
+- 단위 테스트 **114개**(기존 100 + `IslandWidthTest` 8 + `IslandSettingsTest` 6) 전부 통과.
+- `./gradlew clean testDebugUnitTest lintDebug assembleDebug` 성공(lint 오류 0), `apksigner verify` 통과.
+- `versionCode = 21`, `versionName = "1.3.7"`.
 
 ## v1.3.6 변경
 

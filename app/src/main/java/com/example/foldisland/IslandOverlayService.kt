@@ -335,6 +335,8 @@ class IslandOverlayService : Service() {
             offsetX = profile.offsetX,
             offsetY = profile.offsetY,
             scale = profile.scale,
+            widthScale = profile.widthScale,
+            cameraGapOffsetDp = profile.cameraGapOffsetDp,
             drawerTab = drawerTab,
             snippets = SnippetStore.snippets.value,
             memos = SnippetStore.memos.value,
@@ -424,6 +426,8 @@ class IslandOverlayService : Service() {
                 offsetX = profile.offsetX,
                 offsetY = profile.offsetY,
                 scale = profile.scale,
+                widthScale = profile.widthScale,
+                cameraGapOffsetDp = profile.cameraGapOffsetDp,
             )
         }
         // 화면을 돌리면 카메라 홀이 옆면으로 갈 수 있습니다 — 컷아웃을 다시 읽고 그 자리에 맞춥니다.
@@ -865,6 +869,8 @@ class IslandOverlayService : Service() {
                         offsetX = profile.offsetX,
                         offsetY = profile.offsetY,
                         scale = profile.scale,
+                        widthScale = profile.widthScale,
+                        cameraGapOffsetDp = profile.cameraGapOffsetDp,
                     )
                 }
                 applyWindowPosition(animated = false)
@@ -1503,6 +1509,8 @@ class IslandOverlayService : Service() {
                 offsetX = profile.offsetX,
                 offsetY = profile.offsetY,
                 scale = profile.scale,
+                widthScale = profile.widthScale,
+                cameraGapOffsetDp = profile.cameraGapOffsetDp,
             )
         }
         refreshCutout()

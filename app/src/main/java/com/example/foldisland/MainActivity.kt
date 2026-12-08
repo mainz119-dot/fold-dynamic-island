@@ -253,6 +253,8 @@ class MainActivity : ComponentActivity() {
                     offsetX = profile.offsetX,
                     offsetY = profile.offsetY,
                     scale = profile.scale,
+                    widthScale = profile.widthScale,
+                    cameraGapOffsetDp = profile.cameraGapOffsetDp,
                     itemCount = previewItems.size,
                     activeIndex = activeIndex,
                 )

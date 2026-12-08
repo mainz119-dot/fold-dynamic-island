@@ -127,6 +127,13 @@ data class IslandUiState(
     val offsetX: Int = 0,
     val offsetY: Int = 4,
     val scale: Float = 1f,
+    /**
+     * 가로 길이만 늘이는 배율 (v1.3.7, 0.7~1.8).
+     * 세로 두께(32/36dp)·글자·아이콘은 [scale] 만 따르고, Idle·Compact 알약의 **가로 폭**에만 곱합니다.
+     */
+    val widthScale: Float = 1f,
+    /** 알약 안 30dp 카메라 홀 자리의 좌우 미세 조정 (v1.3.7, -40~+40dp). 양수 = 홀이 오른쪽. */
+    val cameraGapOffsetDp: Int = 0,
     /** 지금 살아 있는 카드 수(2개 이상이면 하단에 점 표시 + 좌우 스와이프). */
     val itemCount: Int = 1,
     /** 그중 지금 보여 주는 카드의 위치(0부터). */

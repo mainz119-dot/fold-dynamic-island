@@ -9,12 +9,69 @@ import kotlinx.coroutines.flow.asStateFlow
 /** `가로모드 아일랜드` 토글의 기본값 — 켜 둡니다 (v1.3.5). */
 const val DEFAULT_LANDSCAPE_ISLAND = true
 
-/** 한 화면(커버 또는 메인)에 대한 위치/크기 보정값. X·Y는 dp, scale은 배율입니다. */
+/**
+ * 가로 길이 배율(`widthScale`)의 허용 범위 (v1.3.7).
+ *
+ * 알약의 **가로 폭에만** 곱해집니다 — 높이(32/36dp)·글자·아이콘 크기는 `scale` 만 따릅니다.
+ */
+const val WIDTH_SCALE_MIN = 0.7f
+const val WIDTH_SCALE_MAX = 1.8f
+
+/** 커버 화면 가로 길이 기본값 — 내용 폭 그대로 (v1.3.7). */
+const val DEFAULT_COVER_WIDTH_SCALE = 1f
+
+/** 메인 화면 가로 길이 기본값 — 펼친 화면은 넓으니 처음부터 조금 길게 (v1.3.7). */
+const val DEFAULT_MAIN_WIDTH_SCALE = 1.25f
+
+/** `카메라 홀 위치` 보정의 허용 범위(±dp, v1.3.7). */
+const val CAMERA_GAP_OFFSET_LIMIT_DP = 40
+
+/** 저장된 값이 범위를 벗어나도 알약이 깨지지 않게 0.7~1.8 로 자릅니다 (v1.3.7). */
+fun clampWidthScale(value: Float): Float =
+    if (value.isNaN()) 1f else value.coerceIn(WIDTH_SCALE_MIN, WIDTH_SCALE_MAX)
+
+/** `카메라 홀 위치` 를 ±40dp 로 자릅니다 (v1.3.7). */
+fun clampCameraGapOffsetDp(value: Int): Int =
+    value.coerceIn(-CAMERA_GAP_OFFSET_LIMIT_DP, CAMERA_GAP_OFFSET_LIMIT_DP)
+
+/**
+ * 한 화면(커버 또는 메인)에 대한 위치/크기 보정값. X·Y·홀 위치는 dp, scale·widthScale 은 배율입니다.
+ *
+ * - `scale`: 알약 **전체**(높이·글자·아이콘·가로 폭) 배율.
+ * - `widthScale`: **가로 길이만** 늘이는 배율 (v1.3.7, 0.7~1.8). 세로 두께는 그대로 둡니다.
+ * - `cameraGapOffsetDp`: 알약 안 30dp 카메라 홀 자리의 좌우 미세 조정 (v1.3.7, −40~+40dp).
+ *   양수면 홀이 알약 안에서 오른쪽으로, 음수면 왼쪽으로 갑니다(창이 홀을 따라 움직입니다).
+ */
 data class ScreenProfile(
     val offsetX: Int = 0,
     val offsetY: Int = 4,
     val scale: Float = 1f,
-)
+    val widthScale: Float = DEFAULT_COVER_WIDTH_SCALE,
+    val cameraGapOffsetDp: Int = 0,
+) {
+    /** 커버 화면 기본값. */
+    companion object {
+        val COVER_DEFAULT = ScreenProfile(
+            offsetX = 0,
+            offsetY = 4,
+            scale = 1f,
+            widthScale = DEFAULT_COVER_WIDTH_SCALE,
+            cameraGapOffsetDp = 0,
+        )
+
+        /** 메인(펼침) 화면 기본값 — 오른쪽 카메라 홀 기준 X +74dp, 가로는 1.25배. */
+        val MAIN_DEFAULT = ScreenProfile(
+            offsetX = 74,
+            offsetY = 4,
+            scale = 1f,
+            widthScale = DEFAULT_MAIN_WIDTH_SCALE,
+            cameraGapOffsetDp = 0,
+        )
+
+        fun defaultFor(isMainScreen: Boolean): ScreenProfile =
+            if (isMainScreen) MAIN_DEFAULT else COVER_DEFAULT
+    }
+}
 
 data class IslandSettings(
     val enabled: Boolean = false,
@@ -30,8 +87,8 @@ data class IslandSettings(
      * 어느 쪽이든 **펼친 메인 화면**은 항상 가로 알약입니다.
      */
     val landscapeIsland: Boolean = DEFAULT_LANDSCAPE_ISLAND,
-    val cover: ScreenProfile = ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
-    val main: ScreenProfile = ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f),
+    val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
+    val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
     val drawerPackages: List<String> = emptyList(),
     /** 한 번이라도 기본값을 채웠는지. 전부 지운 뒤에도 다시 채우지 않습니다. */
@@ -54,6 +111,12 @@ object IslandPrefs {
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
+
+    // v1.3.7 — 화면별 가로 길이 배율·카메라 홀 위치 (커버/메인 독립 저장)
+    private const val KEY_COVER_WIDTH_SCALE = "cover_width_scale"
+    private const val KEY_MAIN_WIDTH_SCALE = "main_width_scale"
+    private const val KEY_COVER_GAP_X = "cover_gap_x"
+    private const val KEY_MAIN_GAP_X = "main_gap_x"
 
     private var prefs: SharedPreferences? = null
     private val _flow = MutableStateFlow(IslandSettings())
@@ -105,25 +168,27 @@ object IslandPrefs {
     }
 
     fun updateProfile(isMainScreen: Boolean, profile: ScreenProfile) {
+        val widthScale = clampWidthScale(profile.widthScale)
+        val gapOffset = clampCameraGapOffsetDp(profile.cameraGapOffsetDp)
         commit {
             if (isMainScreen) {
                 it.putInt("main_x", profile.offsetX)
                 it.putInt("main_y", profile.offsetY)
                 it.putFloat("main_scale", profile.scale)
+                it.putFloat(KEY_MAIN_WIDTH_SCALE, widthScale)
+                it.putInt(KEY_MAIN_GAP_X, gapOffset)
             } else {
                 it.putInt("cover_x", profile.offsetX)
                 it.putInt("cover_y", profile.offsetY)
                 it.putFloat("cover_scale", profile.scale)
+                it.putFloat(KEY_COVER_WIDTH_SCALE, widthScale)
+                it.putInt(KEY_COVER_GAP_X, gapOffset)
             }
         }
     }
 
     fun resetProfile(isMainScreen: Boolean) {
-        updateProfile(
-            isMainScreen,
-            if (isMainScreen) ScreenProfile(offsetX = 74, offsetY = 4, scale = 1f)
-            else ScreenProfile(offsetX = 0, offsetY = 4, scale = 1f),
-        )
+        updateProfile(isMainScreen, ScreenProfile.defaultFor(isMainScreen))
     }
 
     private fun read(p: SharedPreferences): IslandSettings = IslandSettings(
@@ -132,14 +197,22 @@ object IslandPrefs {
         showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
         landscapeIsland = p.getBoolean(KEY_LANDSCAPE_ISLAND, DEFAULT_LANDSCAPE_ISLAND),
         cover = ScreenProfile(
-            offsetX = p.getInt("cover_x", 0),
-            offsetY = p.getInt("cover_y", 4),
-            scale = p.getFloat("cover_scale", 1f),
+            offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
+            offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),
+            scale = p.getFloat("cover_scale", ScreenProfile.COVER_DEFAULT.scale),
+            widthScale = clampWidthScale(
+                p.getFloat(KEY_COVER_WIDTH_SCALE, DEFAULT_COVER_WIDTH_SCALE),
+            ),
+            cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_COVER_GAP_X, 0)),
         ),
         main = ScreenProfile(
-            offsetX = p.getInt("main_x", 74),
-            offsetY = p.getInt("main_y", 4),
-            scale = p.getFloat("main_scale", 1f),
+            offsetX = p.getInt("main_x", ScreenProfile.MAIN_DEFAULT.offsetX),
+            offsetY = p.getInt("main_y", ScreenProfile.MAIN_DEFAULT.offsetY),
+            scale = p.getFloat("main_scale", ScreenProfile.MAIN_DEFAULT.scale),
+            widthScale = clampWidthScale(
+                p.getFloat(KEY_MAIN_WIDTH_SCALE, DEFAULT_MAIN_WIDTH_SCALE),
+            ),
+            cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_MAIN_GAP_X, 0)),
         ),
         drawerPackages = p.getString(KEY_DRAWER_PACKAGES, "")
             .orEmpty()
