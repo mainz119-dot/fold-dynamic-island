@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,12 +66,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
@@ -80,12 +84,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.foldisland.DrawerTab
+import com.example.foldisland.CutoutSide
 import com.example.foldisland.IslandAction
 import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandData
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandUiState
 import com.example.foldisland.LiveKind
+import com.example.foldisland.PillOrientation
 import com.example.foldisland.QuickMemo
 import com.example.foldisland.Snippet
 import com.example.foldisland.SoundMode
@@ -147,15 +153,18 @@ fun IslandView(
     /** 메모 옆 ✕ — 그 메모를 지웁니다. */
     onDeleteMemo: (String) -> Unit = {},
     /**
-     * 오버레이 창이 알약과 정확히 겹치도록 **목표 가로 폭(dp)** 과 **카메라 홀 정렬값(dp)** 을 알려 줍니다.
-     * 창 폭 동기화·X 위치 보정에 씁니다. (v1.3.2)
+     * 오버레이 창이 알약과 정확히 겹치도록 **알약 크기(dp)** 와 **카메라 홀 중심 위치(dp)** 를 알려 줍니다.
+     * 창 폭 동기화·X 위치 보정·컷아웃 정렬에 씁니다. (v1.3.2 → v1.3.4 에서 [IslandMetrics] 로 확장)
      */
-    onIslandMetrics: ((widthDp: Float, gapShiftDp: Float) -> Unit)? = null,
+    onIslandMetrics: ((IslandMetrics) -> Unit)? = null,
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     val data = ui.data
     val idle = data.mode == IslandMode.IDLE
     val status = data.status
+    // v1.3.4: 가로 회전으로 카메라 홀이 화면 옆면(LEFT/RIGHT)에 가면, 그 옆면에 붙는 세로 기둥으로 그립니다.
+    val verticalMode = ui.pillOrientation == PillOrientation.VERTICAL
+    val verticalPill = verticalMode && !ui.expanded
     // 시계·배터리 상태 알약(기본 ON). Idle 뿐 아니라 음악·알림·타이머·충전·내비 Compact 에서도
     // 알약 양쪽 끝에 시계(왼쪽)·배터리(오른쪽)가 그대로 유지됩니다.
     val idleStatus = idle && status != null
@@ -237,7 +246,8 @@ fun IslandView(
     }
     // Idle 알약은 좌우 내용 폭이 달라서 카메라 홀 자리가 알약 가운데가 아닙니다.
     // 이만큼 옮겨 주면 30dp 홀이 실제 카메라 홀에 정확히 앉습니다(펼친 화면은 0).
-    val gapShift = if (idleStatus && !ui.expanded) {
+    // 세로 기둥은 홀이 기둥 가로 가운데에 있으므로 보정이 필요 없습니다.
+    val gapShift = if (idleStatus && !ui.expanded && !verticalPill) {
         IslandWidth.clampGapShiftDp(
             shiftDp = IslandWidth.gapShiftDp(idleContentWidths.first, idleContentWidths.second, scale),
             pillWidthDp = idleWidth.value,
@@ -251,13 +261,25 @@ fun IslandView(
     val windowGapShift = if (ui.drawerOpen) 0f else gapShift
     val pillGapShift = if (ui.drawerOpen) gapShift else 0f
     val pillGapShiftPx = with(density) { pillGapShift.dp.roundToPx() }
-    LaunchedEffect(targetWidth, windowGapShift) {
-        onIslandMetrics?.invoke(targetWidth.value, windowGapShift)
-    }
     val targetHeight = when {
         ui.expanded -> expandedHeight
         idle -> idleHeight
         else -> compactHeight
+    }
+    LaunchedEffect(targetWidth, targetHeight, windowGapShift, verticalPill) {
+        if (!verticalPill && targetWidth.value > 0f) {
+            // 가로 알약: 카메라 홀은 가운데 30dp 자리입니다. 창 보정값(gapShift)을 반영해
+            // 홀 중심이 알약 안 어디에 있는지(dp)를 알려 줍니다.
+            onIslandMetrics?.invoke(
+                IslandMetrics(
+                    widthDp = targetWidth.value,
+                    heightDp = targetHeight.value,
+                    gapCenterXDp = targetWidth.value / 2f - windowGapShift,
+                    gapCenterYDp = targetHeight.value / 2f,
+                    windowShiftDp = windowGapShift,
+                )
+            )
+        }
     }
     val targetRadius = when {
         ui.expanded -> 26.dp * scale
@@ -277,8 +299,27 @@ fun IslandView(
 
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        // 세로 기둥은 화면 옆면에 붙고(LEFT=왼쪽, RIGHT=오른쪽), 확장 카드·서랍은 화면 안쪽으로 펼쳐집니다.
+        horizontalAlignment = when {
+            !verticalMode -> Alignment.CenterHorizontally
+            ui.cutoutSide == CutoutSide.RIGHT -> Alignment.End
+            else -> Alignment.Start
+        },
     ) {
+    if (verticalPill) {
+        VerticalIslandPill(
+            ui = ui,
+            data = data,
+            scale = scale,
+            swipeThreshold = swipeThreshold,
+            onToggleExpanded = onToggleExpanded,
+            onLongPress = onLongPress,
+            onSwipe = onSwipe,
+            onAlbumStep = onAlbumStep,
+            onOpenAlbum = onOpenAlbum,
+            onMetrics = onIslandMetrics,
+        )
+    } else {
     Box(
         modifier = Modifier
             // 서랍이 열려 창이 서랍 폭만큼 넓을 때는 알약만 홀 쪽으로 옮깁니다.
@@ -405,6 +446,7 @@ fun IslandView(
                 }
             }
         }
+    }
     }
 
             // 꾹 눌러 열린 앱 서랍 — 알약 아래로 펼쳐집니다.
@@ -1394,6 +1436,333 @@ private fun StatusChip(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+// ------------------------------------------------- 옆면 세로 쌓기형 기둥 (v1.3.4)
+//
+// 가로로 돌린 폴드 커버 화면처럼 카메라 홀이 화면 **왼쪽/오른쪽 옆면**으로 가면, 그 옆면에 붙는
+// 세로 기둥으로 그립니다. 글씨는 회전시키지 않고 **정방향** 그대로 두고, 30dp 카메라 홀 자리를
+// 위아래로 비웁니다.
+//
+//   ┌──────────┐
+//   │  12:59   │  ← 위: 시계 (+ 진동·비행기·Wi-Fi 미니 아이콘), 카드가 있으면 아이콘·앱 이름
+//   ├──────────┤
+//   │  (홀 30) │  ← 가운데: 실제 카메라 홀 자리 — 이 중심을 서비스가 컷아웃 중심에 맞춥니다
+//   ├──────────┤
+//   │  🖼 ☁️8° │  ← 아래: 앨범 썸네일 · 날씨 기온 · 배터리 %(충전 ⚡)
+//   │  ⚡100%  │
+//   └──────────┘
+
+/**
+ * 옆면에 붙는 세로 기둥.
+ *
+ * 폭은 [VerticalPill] 의 순수 계산을 따르고, 높이는 내용이 정합니다. 실제로 그린 크기와 30dp 홀
+ * 중심을 재어 `onMetrics` 로 돌려주면, 서비스가 그 값을 컷아웃 중심에 맞춰 창을 놓습니다.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VerticalIslandPill(
+    ui: IslandUiState,
+    data: IslandData,
+    scale: Float,
+    swipeThreshold: Float,
+    onToggleExpanded: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwipe: (Int) -> Unit,
+    onAlbumStep: (Int) -> Unit,
+    onOpenAlbum: () -> Unit,
+    onMetrics: ((IslandMetrics) -> Unit)?,
+) {
+    val density = LocalDensity.current
+    val status = data.status
+    val widthDp = VerticalPill.widthDp(data, scale, ui.screenWidthDp)
+    val shape = RoundedCornerShape(20.dp * scale)
+    val metricsCallback by rememberUpdatedState(onMetrics)
+
+    // 그려진 기둥의 크기와 30dp 홀 중심(창 왼쪽 위 기준 px).
+    var pillSize by remember { mutableStateOf(Size.Zero) }
+    var gapCenter by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(pillSize, gapCenter) {
+        val callback = metricsCallback ?: return@LaunchedEffect
+        if (pillSize.width <= 0f || pillSize.height <= 0f) return@LaunchedEffect
+        with(density) {
+            callback(
+                IslandMetrics(
+                    widthDp = pillSize.width.toDp().value,
+                    heightDp = pillSize.height.toDp().value,
+                    gapCenterXDp = gapCenter.x.toDp().value,
+                    gapCenterYDp = gapCenter.y.toDp().value,
+                )
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .width(widthDp.dp)
+            .clip(shape)
+            .background(IslandBlack)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .onGloballyPositioned { coords ->
+                pillSize = Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+            }
+            // 좌우 스와이프로 카드(또는 앨범 사진)를 넘깁니다 — 가로 알약과 같습니다.
+            .pointerInput(ui.itemCount, data.mode) {
+                val stepAlbum = data.mode == IslandMode.ALBUM
+                if (!stepAlbum && ui.itemCount < 2) return@pointerInput
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                    onDragEnd = {
+                        when {
+                            total <= -swipeThreshold -> if (stepAlbum) onAlbumStep(1) else onSwipe(1)
+                            total >= swipeThreshold -> if (stepAlbum) onAlbumStep(-1) else onSwipe(-1)
+                        }
+                    },
+                    onDragCancel = { total = 0f },
+                )
+            }
+            // 짧게 누르면 확장(화면 안쪽으로 펼쳐짐), 길게 누르면 앱 서랍.
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    when {
+                        data.mode == IslandMode.ALBUM -> onOpenAlbum()
+                        else -> onToggleExpanded()
+                    }
+                },
+                onLongClick = { onLongPress() },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        VerticalPillTop(data, status, scale)
+        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않고, 중심을 컷아웃 중심에 맞춥니다.
+        Spacer(
+            Modifier
+                .fillMaxWidth()
+                .height(VerticalPill.gapHeightDp(scale).dp)
+                .onGloballyPositioned { coords ->
+                    val origin = coords.positionInWindow()
+                    gapCenter = Offset(
+                        origin.x + coords.size.width / 2f,
+                        origin.y + coords.size.height / 2f,
+                    )
+                }
+        )
+        VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, onOpenAlbum)
+    }
+}
+
+/** 세로 기둥 위쪽 — 시계(+미니 아이콘)와, 카드가 있으면 그 아이콘·앱 이름. */
+@Composable
+private fun VerticalPillTop(data: IslandData, status: SystemStatus?, scale: Float) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp * scale, bottom = 5.dp * scale),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (status != null) {
+            Text(
+                text = status.clock,
+                color = Color.White,
+                fontSize = (VerticalPill.CLOCK_FONT_SP * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+            if (status.needsSoundIcon || status.needsConnectionIcon) {
+                Spacer(Modifier.height(3.dp * scale))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (status.needsSoundIcon) {
+                        StatusGlyph(
+                            glyph = if (status.soundMode == SoundMode.VIBRATE) {
+                                MiniGlyph.VIBRATE
+                            } else {
+                                MiniGlyph.SILENT
+                            },
+                            size = 9.dp * scale,
+                            color = if (status.soundMode == SoundMode.VIBRATE) {
+                                Amber
+                            } else {
+                                Color.White.copy(alpha = 0.78f)
+                            },
+                        )
+                    }
+                    if (status.needsConnectionIcon) {
+                        StatusGlyph(
+                            glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
+                            size = 9.dp * scale,
+                            color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+            }
+        }
+        if (data.mode != IslandMode.IDLE) {
+            if (status != null) Spacer(Modifier.height(5.dp * scale))
+            LeadingArt(data, size = 17.dp * scale)
+            Spacer(Modifier.height(2.dp * scale))
+            Text(
+                text = verticalModeLabel(data),
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = (9f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 3.dp * scale),
+            )
+        } else if (status == null) {
+            // 시계·배터리 알약을 끈 경우에도 기둥 모양은 유지합니다.
+            Box(
+                Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.20f))
+            )
+        }
+    }
+}
+
+/** 세로 기둥 아래쪽 — 앨범 썸네일 · 날씨 · 카드 내용 · 배터리 % 순서로 쌓습니다. */
+@Composable
+private fun VerticalPillBottom(
+    data: IslandData,
+    status: SystemStatus?,
+    itemCount: Int,
+    activeIndex: Int,
+    scale: Float,
+    onOpenAlbum: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 5.dp * scale, bottom = 6.dp * scale),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val thumb = data.photoThumb
+        if (thumb != null) {
+            AlbumThumb(thumb, size = 18.dp * scale, onClick = onOpenAlbum)
+            Spacer(Modifier.height(3.dp * scale))
+        }
+        if (status?.hasWeather == true) {
+            Text(
+                text = status.weatherText,
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = (10.5f * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+            Spacer(Modifier.height(3.dp * scale))
+        }
+        if (data.mode != IslandMode.IDLE) {
+            Text(
+                text = verticalPrimaryText(data),
+                color = Color.White,
+                fontSize = (9.5f * scale).sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 3.dp * scale),
+            )
+            val secondary = verticalSecondaryText(data)
+            if (secondary.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp * scale))
+                Text(
+                    text = secondary,
+                    color = MutedText,
+                    fontSize = (8.5f * scale).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 3.dp * scale),
+                )
+            }
+            Spacer(Modifier.height(3.dp * scale))
+        }
+        if (status != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (status.charging) {
+                    StatusGlyph(
+                        glyph = MiniGlyph.BOLT,
+                        size = (VerticalPill.BATTERY_BOLT_DP * scale).dp,
+                        color = Green,
+                    )
+                    Spacer(Modifier.width((VerticalPill.BATTERY_BOLT_GAP_DP * scale).dp))
+                }
+                Text(
+                    text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
+                    color = if (status.charging) Green else Color.White.copy(alpha = 0.92f),
+                    fontSize = (VerticalPill.BATTERY_FONT_SP * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+        } else if (data.batteryPercent >= 0) {
+            Text(
+                text = "${data.batteryPercent}%",
+                color = if (data.charging) Green else Color.White.copy(alpha = 0.92f),
+                fontSize = (VerticalPill.BATTERY_FONT_SP * scale).sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+            )
+        }
+        if (itemCount >= 2) {
+            Spacer(Modifier.height(4.dp * scale))
+            PageDots(count = itemCount, index = activeIndex, scale = scale)
+        }
+    }
+}
+
+/** 세로 기둥 위쪽에 붙는 짧은 모드 이름. */
+private fun verticalModeLabel(data: IslandData): String = when (data.mode) {
+    IslandMode.MUSIC -> data.appLabel.ifEmpty { "음악" }
+    IslandMode.NOTIFICATION -> data.appLabel.ifEmpty { "알림" }
+    IslandMode.LIVE -> data.appLabel.ifEmpty { liveKindLabel(data.liveKind) }
+    IslandMode.BLUETOOTH -> data.appLabel.ifEmpty { "블루투스" }
+    IslandMode.TIMER -> "타이머"
+    IslandMode.CHARGING -> "충전"
+    IslandMode.ALBUM -> "앨범"
+    IslandMode.IDLE -> ""
+}
+
+/** 세로 기둥에서 가장 중요한 한 줄(제목·남은 시간·배터리). */
+private fun verticalPrimaryText(data: IslandData): String = when (data.mode) {
+    IslandMode.MUSIC -> data.title.substringBefore(" (").ifEmpty { "재생 중" }
+    IslandMode.NOTIFICATION -> data.title.ifEmpty { "새 알림" }
+    IslandMode.LIVE -> data.etaText.ifEmpty {
+        data.destination.ifEmpty { liveKindLabel(data.liveKind) }
+    }
+    IslandMode.BLUETOOTH -> if (data.batteryPercent >= 0) "${data.batteryPercent}%" else "연결됨"
+    IslandMode.TIMER -> formatSeconds(data.timerRemainingSec)
+    IslandMode.CHARGING -> if (data.batteryPercent >= 0) "${data.batteryPercent}%" else "충전"
+    IslandMode.ALBUM -> if (data.photoCount > 0) {
+        "${data.photoIndex + 1} / ${data.photoCount}"
+    } else {
+        "비어 있음"
+    }
+    IslandMode.IDLE -> ""
+}
+
+/** 세로 기둥의 보조 한 줄(보낸 사람·가수·목적지). */
+private fun verticalSecondaryText(data: IslandData): String = when (data.mode) {
+    IslandMode.MUSIC, IslandMode.NOTIFICATION -> data.subtitle
+    IslandMode.LIVE -> data.destination.ifEmpty { data.subtitle }
+    IslandMode.BLUETOOTH -> data.subtitle.ifEmpty { "연결됨" }
+    IslandMode.TIMER, IslandMode.CHARGING, IslandMode.ALBUM, IslandMode.IDLE -> ""
 }
 
 // --------------------------------------------------------------- 미니 아이콘

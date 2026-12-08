@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -40,7 +41,12 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.foldisland.ui.CutoutPlacement
+import com.example.foldisland.ui.CutoutRect
+import com.example.foldisland.ui.DisplayBounds
 import com.example.foldisland.ui.FoldIslandTheme
+import com.example.foldisland.ui.HorizontalAnchor
+import com.example.foldisland.ui.IslandMetrics
 import com.example.foldisland.ui.IslandView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +108,12 @@ class IslandOverlayService : Service() {
 
         /** 전자 앨범이 스스로 다음 사진으로 넘어가는 간격. */
         private const val ALBUM_INTERVAL_MS = 10_000L
+
+        /**
+         * 가로 회전에서 세로 기둥 아래로 펼쳐지는 앱 서랍의 대략 높이(dp) — 화면 아래로 넘치지 않게
+         * 기둥을 위로 올려 둘 때 씁니다. (서랍은 알약과 같은 창에 들어 있어 따로 잴 수 없습니다)
+         */
+        private const val DRAWER_RESERVE_DP = 232f
 
         /** 전자 앨범 카드의 키([IslandData.key]). 닫을 때 이 키로 시선을 옮깁니다. */
         private const val ALBUM_KEY = "album"
@@ -168,8 +180,26 @@ class IslandOverlayService : Service() {
     private var islandWidthDp = 0f
     /** Idle 알약의 30dp 홀을 실제 카메라 홀에 맞추기 위한 창 X 보정값(dp). 오른쪽이 +입니다. */
     private var gapShiftDp = 0f
+    /** Compose 가 알려 준 알약 크기·카메라 홀 중심(창 왼쪽 위 기준, dp). 컷아웃 정렬에 씁니다. */
+    private var islandMetrics = IslandMetrics(0f, 0f, 0f, 0f)
     /** 창 크기를 다시 계산시키는 예약(축소 애니메이션이 끝난 뒤). */
     private var windowSettleJob: Job? = null
+
+    // ------------------------------------------ 카메라 컷아웃 추적 (v1.3.4)
+    /** 지금 카메라 홀이 놓인 화면 변. */
+    private var cutoutSide: CutoutSide = CutoutSide.NONE
+    /** 전면 카메라 컷아웃 사각형(화면 좌표 px). 없으면 null. */
+    private var cutoutRect: CutoutRect? = null
+    /** 화면 전체 크기(px) — 컷아웃이 어느 변에 있는지 비교하는 기준. */
+    private var displayBounds = DisplayBounds(0, 0)
+    /** 화면이 가로로 돌아가 있는지. */
+    private var landscape = false
+    /** 지금 알약을 가로로 그릴지, 옆면 세로 기둥으로 그릴지. */
+    private var pillOrientation = PillOrientation.HORIZONTAL
+    /** 옆면 컷아웃 깊이(px) — 확장 카드를 화면 안쪽으로 들이는 거리. */
+    private var cutoutDepthPx = 0
+    /** 창 인셋 리스너가 알려 준 컷아웃(창 메트릭이 비어 있을 때의 보조 자료). */
+    private var insetCutoutRects: List<CutoutRect> = emptyList()
     private var media: MediaSnapshot? = null
     private var mediaMonitor: MediaMonitor? = null
     private val weatherMonitor by lazy { WeatherMonitor(this) }
@@ -231,6 +261,8 @@ class IslandOverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             syncScreenFromMetrics()
+            // 회전·접힘/펼침 직후 ComponentCallbacks 가 늦게 와도 2초 안에 컷아웃 위치를 따라잡습니다.
+            if (tick % 4 == 0) refreshCutout()
             if (timerEndAt > 0L && System.currentTimeMillis() >= timerEndAt) {
                 timerEndAt = 0L
                 timerTotalSec = 0
@@ -388,6 +420,10 @@ class IslandOverlayService : Service() {
                 scale = profile.scale,
             )
         }
+        // 화면을 돌리면 카메라 홀이 옆면으로 갈 수 있습니다 — 컷아웃을 다시 읽고 그 자리에 맞춥니다.
+        // (인셋 리스너가 알려 준 이전 방향의 사각형은 버립니다)
+        insetCutoutRects = emptyList()
+        refreshCutout()
         applyWindowPosition(animated = false)
         refreshIsland()
     }
@@ -461,7 +497,7 @@ class IslandOverlayService : Service() {
                     onSaveMemo = { text -> saveMemo(text) },
                     onCancelMemo = { endMemoEditing() },
                     onDeleteMemo = { id -> SnippetStore.removeMemo(id) },
-                    onIslandMetrics = { widthDp, shiftDp -> onIslandMetrics(widthDp, shiftDp) },
+                    onIslandMetrics = { metrics -> onIslandMetrics(metrics) },
                 )
             }
         }
@@ -498,6 +534,25 @@ class IslandOverlayService : Service() {
         composeView = view
         layoutParams = params
         hostManager = added
+
+        // 창 인셋이 바뀔 때(회전·컷아웃 변경)마다 컷아웃을 다시 읽습니다.
+        view.setOnApplyWindowInsetsListener { _, insets ->
+            runCatching {
+                val compat = WindowInsetsCompat.toWindowInsetsCompat(insets, view)
+                val cutout = compat.displayCutout
+                if (cutout != null) {
+                    val rects = cutout.boundingRects.map {
+                        CutoutRect(it.left, it.top, it.right, it.bottom)
+                    }
+                    if (rects != insetCutoutRects) {
+                        insetCutoutRects = rects
+                        mainHandler.post { refreshCutout() }
+                    }
+                }
+            }
+            insets
+        }
+        mainHandler.post { refreshCutout() }
     }
 
     private fun buildParams(
@@ -600,17 +655,28 @@ class IslandOverlayService : Service() {
      *    작아진 알약 바깥을 투명 영역이 덮어 아래 앱의 상단 버튼(뒤로가기·검색·메뉴) 터치를
      *    가로막는 일이 없게 합니다. 커질 때는 즉시 맞춥니다(잘림 방지).
      */
-    private fun onIslandMetrics(widthDp: Float, shiftDp: Float) {
-        if (widthDp <= 0f) return
+    private fun onIslandMetrics(metrics: IslandMetrics) {
+        if (metrics.widthDp <= 0f) return
         val previousWidth = islandWidthDp
-        val shiftChanged = abs(shiftDp - gapShiftDp) >= 0.5f
-        islandWidthDp = widthDp
-        gapShiftDp = shiftDp
-        if (shiftChanged && !expanded) applyWindowPosition(animated = true)
+        val shiftChanged = abs(metrics.windowShiftDp - gapShiftDp) >= 0.5f
+        val placementChanged =
+            abs(metrics.gapCenterXDp - islandMetrics.gapCenterXDp) >= 0.5f ||
+                abs(metrics.gapCenterYDp - islandMetrics.gapCenterYDp) >= 0.5f ||
+                abs(metrics.heightDp - islandMetrics.heightDp) >= 0.5f ||
+                abs(metrics.widthDp - islandMetrics.widthDp) >= 0.5f
+        islandWidthDp = metrics.widthDp
+        gapShiftDp = metrics.windowShiftDp
+        islandMetrics = metrics
+        if (cutoutAligned() && placementChanged) {
+            // 컷아웃에 맞추는 동안에는 홀 중심·기둥 높이가 바뀔 때마다 즉시 맞춥니다(애니메이션 없이).
+            applyWindowPosition(animated = false)
+        } else if (shiftChanged && !expanded) {
+            applyWindowPosition(animated = true)
+        }
 
         windowSettleJob?.cancel()
         windowSettleJob = scope.launch {
-            val wait = OverlayWindowPolicy.settleDelayMs(previousWidth, widthDp)
+            val wait = OverlayWindowPolicy.settleDelayMs(previousWidth, metrics.widthDp)
             if (wait > 0L) delay(wait)
             settleWindowSize()
         }
@@ -633,12 +699,108 @@ class IslandOverlayService : Service() {
         applyWindowPosition(animated = false)
     }
 
+    /** 지금 컷아웃 위치에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 감지). */
+    private fun cutoutAligned(): Boolean =
+        landscape && cutoutSide != CutoutSide.NONE && cutoutSide != CutoutSide.BOTTOM &&
+            cutoutRect != null && displayBounds.widthPx > 0 && displayBounds.heightPx > 0
+
+    /** 창이 가져야 할 gravity·x·y. */
+    private data class WindowTarget(val gravity: Int, val x: Int, val y: Int)
+
+    private fun gravityOf(anchor: HorizontalAnchor): Int = when (anchor) {
+        HorizontalAnchor.START -> Gravity.TOP or Gravity.START
+        HorizontalAnchor.END -> Gravity.TOP or Gravity.END
+        HorizontalAnchor.CENTER -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+    }
+
+    /**
+     * 지금 상태에서 창이 놓여야 할 자리 (v1.3.4).
+     *
+     * 1. **가로 + 옆면 컷아웃**: 알약을 화면 옆면에 붙이고, 30dp 홀 중심을 컷아웃 중심 높이에 맞춥니다.
+     *    확장 카드·앱 서랍이 열리면 컷아웃 깊이 + 6dp 만큼 화면 안쪽으로 들여 카드가 가려지지 않게 합니다.
+     * 2. **가로 + 위쪽 컷아웃**: 가로 알약의 홀 중심을 컷아웃 중심에 정확히 앉힙니다.
+     * 3. 그 외(세로·컷아웃 없음): 지금까지처럼 사용자가 고른 X/Y 보정 + 홀 정렬 보정을 씁니다.
+     */
+    private fun targetLayout(view: View, profile: ScreenProfile): WindowTarget {
+        val density = resources.displayMetrics.density
+        val metrics = islandMetrics
+        val rect = cutoutRect
+        val bounds = displayBounds
+        val marginPx = dpToPx(CutoutPlacement.SCREEN_MARGIN_DP)
+        val widthPx = if (metrics.widthDp > 0f) {
+            (metrics.widthDp * density).roundToInt()
+        } else {
+            view.width
+        }
+        val heightPx = if (metrics.heightDp > 0f) {
+            (metrics.heightDp * density).roundToInt()
+        } else {
+            view.height
+        }
+        val gapX = metrics.gapCenterXDp * density
+        val gapY = metrics.gapCenterYDp * density
+
+        if (cutoutAligned() && rect != null && widthPx > 0 && heightPx > 0) {
+            if (pillOrientation == PillOrientation.VERTICAL) {
+                // 확장 카드·서랍은 컷아웃을 덮지 않도록 그 깊이만큼 안쪽으로 들입니다.
+                val inward = if (expanded || drawerOpen) {
+                    cutoutDepthPx + dpToPx(CutoutPlacement.EXPANDED_INSET_DP)
+                } else {
+                    0
+                }
+                val placement = CutoutPlacement.verticalPlacement(
+                    side = cutoutSide,
+                    cutoutCenterYPx = rect.centerY,
+                    gapCenterYPx = gapY,
+                    windowHeightPx = heightPx,
+                    displayHeightPx = bounds.heightPx,
+                    inwardInsetPx = inward,
+                    marginPx = marginPx,
+                    // 앱 서랍은 알약 아래에 따로 펼쳐지므로 그 높이만큼 위를 비워 둡니다.
+                    reserveBelowPx = if (drawerOpen) dpToPx(DRAWER_RESERVE_DP) else 0,
+                )
+                return WindowTarget(gravityOf(placement.anchorX), placement.xPx, placement.yPx)
+            }
+            if (cutoutSide == CutoutSide.TOP) {
+                val placement = CutoutPlacement.topPlacement(
+                    cutoutCenterXPx = rect.centerX,
+                    cutoutCenterYPx = rect.centerY,
+                    gapCenterXPx = gapX,
+                    gapCenterYPx = gapY,
+                    windowWidthPx = widthPx,
+                    windowHeightPx = heightPx,
+                    display = bounds,
+                    marginPx = marginPx,
+                )
+                return WindowTarget(gravityOf(placement.anchorX), placement.xPx, placement.yPx)
+            }
+        }
+
+        // 세로 모드·컷아웃 없음 — 사용자가 고른 보정값 그대로.
+        val x = if (!expanded) dpToPx(profile.offsetX) + dpToPx(gapShiftDp) else targetXFor(view, profile.offsetX)
+        return WindowTarget(Gravity.TOP or Gravity.CENTER_HORIZONTAL, x, dpToPx(profile.offsetY))
+    }
+
     private fun applyWindowPosition(animated: Boolean) {
         val view = composeView ?: return
         val params = layoutParams ?: return
+        // 가로 알약 ↔ 세로 기둥으로 모양이 바뀐 직후에는 새 크기를 아직 못 받았을 수 있습니다.
+        // 그때 예전 크기로 창을 놓으면 엉뚱한 자리로 튀므로, 메트릭이 올 때까지 기다립니다.
+        if (cutoutAligned() && islandMetrics.widthDp <= 0f) return
         val profile = IslandPrefs.profileFor(isMainScreen)
-        val targetX = targetXFor(view, profile.offsetX)
-        val targetY = dpToPx(profile.offsetY)
+        val target = targetLayout(view, profile)
+
+        if (params.gravity != target.gravity) {
+            // gravity 가 바뀌면 x/y 의 의미가 달라집니다 — 중간값 없이 한 번에 맞춥니다.
+            params.gravity = target.gravity
+            params.x = target.x
+            params.y = target.y
+            runCatching { activeWindowManager.updateViewLayout(view, params) }
+            return
+        }
+
+        val targetX = target.x
+        val targetY = target.y
 
         if (!animated) {
             params.x = targetX
@@ -828,6 +990,8 @@ class IslandOverlayService : Service() {
                 memos = SnippetStore.memos.value,
             )
         }
+        // 가로 회전의 세로 기둥은 서랍이 펼쳐지면 컷아웃을 피해 안쪽으로 들어가야 합니다.
+        applyWindowPosition(animated = true)
     }
 
     /** 패널 위쪽의 앱 서랍 ↔ 상용구·메모 탭을 바꿉니다. 마지막 탭은 저장해 둡니다. */
@@ -844,6 +1008,7 @@ class IslandOverlayService : Service() {
         drawerOpen = false
         if (memoEditing) endMemoEditing() else disableKeyboard()
         uiState.update { it.copy(drawerOpen = false) }
+        applyWindowPosition(animated = true)
     }
 
     // --------------------------------------------------- 상용구 · 빠른 메모
@@ -1318,7 +1483,91 @@ class IslandOverlayService : Service() {
                 scale = profile.scale,
             )
         }
+        refreshCutout()
         applyWindowPosition(animated = false)
+    }
+
+    // ------------------------------------------------- 카메라 컷아웃 추적 (v1.3.4)
+
+    /**
+     * 실제 카메라 컷아웃 위치를 읽어 어느 변에 있는지 판정하고, 그에 맞춰 창을 다시 놓습니다.
+     *
+     * API 30+(갤럭시 Z 폴드)에서는 `WindowManager.currentWindowMetrics.windowInsets.displayCutout`
+     * 의 `boundingRects` 를 우선 쓰고, 비어 있으면 창 인셋 리스너가 알려 준 값을 씁니다.
+     * 회전·접힘/펼침 전환([onConfigurationChanged]·[syncScreenFromMetrics]) 과 2초 주기 tick,
+     * 창 인셋 변경 때마다 불립니다.
+     */
+    private fun refreshCutout() {
+        val config = resources.configuration
+        val dm = resources.displayMetrics
+        val nowLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            (dm.widthPixels > 0 && dm.heightPixels > 0 && dm.widthPixels > dm.heightPixels)
+        var bounds = DisplayBounds(dm.widthPixels, dm.heightPixels)
+        var rects: List<CutoutRect> = emptyList()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // 접근성 오버레이 창을 쓰는 중이면 그 WindowManager 가 실제 창 메트릭을 가장 정확히 줍니다.
+            val candidates = listOfNotNull(hostManager, windowManager).distinct()
+            for (manager in candidates) {
+                val found = runCatching {
+                    val metrics = manager.currentWindowMetrics
+                    val b = metrics.bounds
+                    val cutout = metrics.windowInsets.displayCutout
+                    if (b.width() > 0 && b.height() > 0) {
+                        bounds = DisplayBounds(b.width(), b.height())
+                    }
+                    cutout?.boundingRects?.map { CutoutRect(it.left, it.top, it.right, it.bottom) }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+                if (found.isNotEmpty()) {
+                    rects = found
+                    break
+                }
+            }
+        }
+        if (rects.isEmpty()) rects = insetCutoutRects
+
+        val density = dm.density.takeIf { it > 0f } ?: 1f
+        val info = CutoutPlacement.detect(
+            rects = rects,
+            display = bounds,
+            tolerancePx = (CutoutPlacement.EDGE_TOLERANCE_DP * density).roundToInt(),
+        )
+        val orientation = CutoutPlacement.orientationFor(info.side, nowLandscape)
+        val depthPx = info.rect?.let { CutoutPlacement.depthPx(info.side, it, bounds) } ?: 0
+        val previousOrientation = pillOrientation
+
+        val changed = info.side != cutoutSide ||
+            info.rect != cutoutRect ||
+            bounds != displayBounds ||
+            nowLandscape != landscape ||
+            orientation != pillOrientation
+
+        cutoutSide = info.side
+        cutoutRect = info.rect
+        displayBounds = bounds
+        landscape = nowLandscape
+        cutoutDepthPx = depthPx
+        pillOrientation = orientation
+
+        // Compose 가 세로 기둥/가로 알약 중 무엇을 그릴지 바로 알도록 상태를 내려 줍니다.
+        uiState.update {
+            it.copy(
+                pillOrientation = orientation,
+                cutoutSide = info.side,
+                landscape = nowLandscape,
+                cutoutInsetDp = depthPx / density,
+            )
+        }
+        if (changed) {
+            if (orientation != previousOrientation) {
+                // 가로 알약 ↔ 세로 기둥으로 모양이 바뀌면, 예전 크기로 창을 먼저 옮기지 않고
+                // 새 모양의 실제 크기가 올 때까지(Compose 메트릭) 기다렸다가 한 번에 맞춥니다.
+                islandMetrics = IslandMetrics(0f, 0f, 0f, 0f)
+            } else {
+                applyWindowPosition(animated = false)
+            }
+        }
     }
 
     /** 화면에 살아 있는 카드들을 모아 순서를 정하고, 지금 볼 카드를 그립니다. */

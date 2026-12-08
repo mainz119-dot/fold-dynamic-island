@@ -1,0 +1,227 @@
+package com.example.foldisland.ui
+
+import com.example.foldisland.CutoutSide
+import com.example.foldisland.PillOrientation
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * 화면 회전 시 **실제 카메라 컷아웃 위치**를 판정하고 그 자리에 알약을 앉히는 순수 계산 (v1.3.4).
+ *
+ * 안드로이드 클래스(`Rect`·`WindowManager`)를 쓰지 않고 px 정수만 다루므로 JVM 단위 테스트로
+ * 규칙을 고정할 수 있습니다(`CutoutPlacementTest`). 실제 컷아웃 사각형을 읽어 오는 일은
+ * `IslandOverlayService.refreshCutout()` 이 맡고, 판정·좌표 계산은 모두 여기서 합니다.
+ *
+ * ## 판정 규칙
+ * - 컷아웃 사각형 중 **화면 변에 닿아 있는 것**만 후보로 삼고, 그중 **면적이 가장 큰 것**을 전면 카메라로 봅니다.
+ * - 닿은 변이 둘 이상이면(모서리 컷아웃) 사각형의 가로/세로 비율로 축을 정합니다.
+ *   가로로 긴 홀은 위/아래 변, 세로로 긴 홀은 좌/우 옆면입니다.
+ * - 변에 닿은 컷아웃이 없으면 `NONE` — 부르는 쪽이 상단 중앙 기본값으로 안전하게 폴백합니다.
+ *
+ * ## 배치 규칙
+ * - 세로 모드(또는 컷아웃 없음): 부르는 쪽이 기존 사용자 보정값(X/Y)을 그대로 씁니다(이 파일은 관여하지 않음).
+ * - 가로 + 위쪽 컷아웃: 가로 알약의 30dp 홀 중심을 컷아웃 중심(`centerX`, `centerY`)에 맞춥니다.
+ * - 가로 + 옆면 컷아웃: 알약을 화면 옆면에 붙인 **세로 기둥**으로 그리고, 30dp 홀 중심을
+ *   컷아웃 중심 높이에 맞춥니다. 확장 카드는 컷아웃 깊이만큼 화면 안쪽으로 들여 놓습니다.
+ */
+
+/** 화면 좌표계(px)의 사각형. `android.graphics.Rect` 대신 쓰는 값 객체입니다. */
+data class CutoutRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+    val area: Long get() = width.toLong() * height.toLong()
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+}
+
+/** 화면 전체 크기(px). 컷아웃이 어느 변에 있는지 비교하는 기준입니다. */
+data class DisplayBounds(val widthPx: Int, val heightPx: Int)
+
+/** 컷아웃 판정 결과 — 변과 그 사각형(없으면 null). */
+data class CutoutInfo(val side: CutoutSide, val rect: CutoutRect?) {
+    companion object {
+        val NONE = CutoutInfo(CutoutSide.NONE, null)
+
+        /** 컷아웃 사각형 목록에서 실제로 알약을 맞출 하나를 고릅니다. */
+        fun of(rects: List<CutoutRect>, display: DisplayBounds, tolerancePx: Int): CutoutInfo =
+            CutoutPlacement.detect(rects, display, tolerancePx)
+    }
+}
+
+/**
+ * Compose 가 알려 주는 알약 실제 크기와 **카메라 홀 중심**의 위치(오버레이 창 왼쪽 위 기준, dp).
+ *
+ * 세로 기둥은 내용 높이가 가변이라 목표값 대신 측정값을, 가로 알약은 기존처럼 목표 폭을 씁니다.
+ */
+data class IslandMetrics(
+    val widthDp: Float,
+    val heightDp: Float,
+    val gapCenterXDp: Float,
+    val gapCenterYDp: Float,
+    /**
+     * 가로 알약에서 창을 옮겨야 하는 보정값(dp, 오른쪽이 +). Idle 알약은 좌우 내용 폭이 달라
+     * 30dp 홀이 알약 가운데가 아니므로 이만큼 창을 옮겨 홀을 실제 카메라 홀에 앉힙니다(v1.3.2).
+     * 앱 서랍이 열려 창을 옮길 수 없을 때는 0 이고, 그때는 알약만 안쪽에서 옮깁니다.
+     */
+    val windowShiftDp: Float = 0f,
+)
+
+/** 오버레이 창의 가로 기준점. START=왼쪽 변, END=오른쪽 변, CENTER=화면 가운데. */
+enum class HorizontalAnchor { START, END, CENTER }
+
+/** 계산된 창 위치 — [anchorX] 에 따라 [xPx] 의 의미가 달라집니다(왼쪽/오른쪽 변에서의 거리). */
+data class WindowPlacement(
+    val anchorX: HorizontalAnchor,
+    val xPx: Int,
+    val yPx: Int,
+)
+
+object CutoutPlacement {
+
+    /** 컷아웃이 화면 변에 '닿았다'고 보는 거리(dp). 상태바 인셋·반올림 오차를 흡수합니다. */
+    const val EDGE_TOLERANCE_DP = 6f
+
+    /** 알약이 화면 밖으로 나가지 않게 남기는 최소 여유(dp). */
+    const val SCREEN_MARGIN_DP = 2f
+
+    /** 확장 카드를 옆면 컷아웃에서 더 띄우는 여유(dp). 컷아웃 깊이에 이 값을 더해 안쪽으로 들입니다. */
+    const val EXPANDED_INSET_DP = 6f
+
+    /**
+     * 컷아웃 사각형 목록에서 전면 카메라 홀을 골라 어느 변에 있는지 판정합니다.
+     *
+     * @param rects 화면 좌표계(px) 컷아웃 사각형들 (`DisplayCutout.boundingRects`)
+     * @param display 화면 전체 크기(px)
+     * @param tolerancePx 변에 닿았다고 볼 거리(px)
+     */
+    fun detect(rects: List<CutoutRect>, display: DisplayBounds, tolerancePx: Int): CutoutInfo {
+        if (display.widthPx <= 0 || display.heightPx <= 0) return CutoutInfo.NONE
+        val valid = rects.filter { it.width > 0 && it.height > 0 }
+        if (valid.isEmpty()) return CutoutInfo.NONE
+        val tol = max(tolerancePx, 0)
+        // 화면 변에 닿은 컷아웃만 후보로 삼습니다(떠 있는 구멍은 위치를 믿을 수 없음).
+        val edgeRects = valid.filter { touchesEdge(it, display, tol) }
+        if (edgeRects.isEmpty()) return CutoutInfo.NONE
+        val rect = edgeRects.maxByOrNull { it.area } ?: return CutoutInfo.NONE
+        val side = sideOfEdge(rect, display, tol)
+        if (side == CutoutSide.NONE) return CutoutInfo.NONE
+        return CutoutInfo(side, rect)
+    }
+
+    /** 가로 회전에서만 옆면 세로 기둥을 씁니다. 세로에서는 항상 가로 알약입니다. */
+    fun orientationFor(side: CutoutSide, landscape: Boolean): PillOrientation =
+        if (landscape && (side == CutoutSide.LEFT || side == CutoutSide.RIGHT)) {
+            PillOrientation.VERTICAL
+        } else {
+            PillOrientation.HORIZONTAL
+        }
+
+    /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(px). 확장 카드를 들이는 거리입니다. */
+    fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {
+        CutoutSide.LEFT -> rect.right.coerceAtLeast(0)
+        CutoutSide.RIGHT -> (display.widthPx - rect.left).coerceAtLeast(0)
+        CutoutSide.TOP -> rect.bottom.coerceAtLeast(0)
+        CutoutSide.BOTTOM -> (display.heightPx - rect.top).coerceAtLeast(0)
+        CutoutSide.NONE -> 0
+    }
+
+    /**
+     * 옆면(LEFT/RIGHT) 세로 기둥의 창 위치.
+     *
+     * - 가로 기준점: LEFT 는 화면 왼쪽 변(`START`), RIGHT 는 오른쪽 변(`END`)에 붙입니다.
+     * - [inwardInsetPx]: 확장 카드·앱 서랍이 컷아웃을 덮지 않도록 화면 안쪽으로 들이는 거리.
+     *   접힌 기둥은 0 이라 화면 끝에 딱 붙습니다.
+     * - 세로 위치: 30dp 홀 중심이 [cutoutCenterYPx] 에 오도록 놓고, 화면 밖으로 나가지 않게 가둡니다.
+     *   [reserveBelowPx] 는 알약 아래에 함께 뜨는 앱 서랍처럼 창에 같이 들어 있지만 [windowHeightPx]
+     *   에는 안 들어가는 부분의 높이입니다 — 그만큼 위로 올려 화면 아래로 넘치지 않게 합니다.
+     */
+    fun verticalPlacement(
+        side: CutoutSide,
+        cutoutCenterYPx: Int,
+        gapCenterYPx: Float,
+        windowHeightPx: Int,
+        displayHeightPx: Int,
+        inwardInsetPx: Int = 0,
+        marginPx: Int = 0,
+        reserveBelowPx: Int = 0,
+    ): WindowPlacement {
+        val margin = marginPx.coerceAtLeast(0)
+        val y = (cutoutCenterYPx - gapCenterYPx).roundToInt()
+        val maxY = (displayHeightPx - windowHeightPx - margin - reserveBelowPx.coerceAtLeast(0))
+            .coerceAtLeast(margin)
+        return WindowPlacement(
+            anchorX = if (side == CutoutSide.RIGHT) HorizontalAnchor.END else HorizontalAnchor.START,
+            xPx = inwardInsetPx.coerceAtLeast(0),
+            yPx = y.coerceIn(margin, maxY),
+        )
+    }
+
+    /**
+     * 가로 모드 위쪽 컷아웃에 맞춘 가로 알약의 창 위치.
+     *
+     * 화면 왼쪽 위를 원점으로 놓고, 알약의 30dp 홀 중심이 컷아웃 중심에 오도록 창을 옮깁니다.
+     * 화면 밖으로 나가지 않게 가둡니다.
+     */
+    fun topPlacement(
+        cutoutCenterXPx: Int,
+        cutoutCenterYPx: Int,
+        gapCenterXPx: Float,
+        gapCenterYPx: Float,
+        windowWidthPx: Int,
+        windowHeightPx: Int,
+        display: DisplayBounds,
+        marginPx: Int = 0,
+    ): WindowPlacement {
+        val margin = marginPx.coerceAtLeast(0)
+        val maxX = (display.widthPx - windowWidthPx).coerceAtLeast(0)
+        val maxY = (display.heightPx - windowHeightPx).coerceAtLeast(0)
+        return WindowPlacement(
+            anchorX = HorizontalAnchor.START,
+            xPx = (cutoutCenterXPx - gapCenterXPx).roundToInt().coerceIn(0, maxX),
+            yPx = (cutoutCenterYPx - gapCenterYPx).roundToInt().coerceIn(0, maxY),
+        )
+    }
+
+    /** 사각형이 화면 네 변 중 하나에 [tolerancePx] 안으로 닿아 있는지. */
+    private fun touchesEdge(rect: CutoutRect, display: DisplayBounds, tolerancePx: Int): Boolean =
+        rect.top <= tolerancePx ||
+            rect.left <= tolerancePx ||
+            display.heightPx - rect.bottom <= tolerancePx ||
+            display.widthPx - rect.right <= tolerancePx
+
+    /**
+     * 사각형이 실제로 닿은 변(TOP/BOTTOM/LEFT/RIGHT)을 고릅니다.
+     *
+     * 모서리에 걸친 컷아웃은 두 변에 동시에 닿으므로, 사각형 비율로 축을 먼저 정합니다.
+     * 가로로 긴 홀(상태바 노치)은 위/아래 변, 세로로 긴 홀(옆면 홀)은 좌/우 옆면입니다.
+     */
+    private fun sideOfEdge(rect: CutoutRect, display: DisplayBounds, tolerancePx: Int): CutoutSide {
+        val horizontal = listOfNotNull(
+            if (rect.top <= tolerancePx) CutoutSide.TOP to rect.top else null,
+            if (display.heightPx - rect.bottom <= tolerancePx) {
+                CutoutSide.BOTTOM to (display.heightPx - rect.bottom)
+            } else {
+                null
+            },
+        )
+        val vertical = listOfNotNull(
+            if (rect.left <= tolerancePx) CutoutSide.LEFT to rect.left else null,
+            if (display.widthPx - rect.right <= tolerancePx) {
+                CutoutSide.RIGHT to (display.widthPx - rect.right)
+            } else {
+                null
+            },
+        )
+        val preferred = if (rect.width >= rect.height) {
+            horizontal.ifEmpty { vertical }
+        } else {
+            vertical.ifEmpty { horizontal }
+        }
+        return preferred.minByOrNull { it.second }?.first ?: CutoutSide.NONE
+    }
+}

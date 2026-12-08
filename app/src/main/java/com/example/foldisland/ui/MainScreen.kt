@@ -652,7 +652,7 @@ private fun PreviewPanel(
                         onSwipe = onPreviewSwipe,
                         onReply = onPreviewReply,
                         onNotificationAction = onPreviewNotificationAction,
-                        onIslandMetrics = { _, shiftDp -> islandShiftDp = shiftDp },
+                        onIslandMetrics = { metrics -> islandShiftDp = metrics.windowShiftDp },
                         modifier = Modifier
                             .padding(top = 4.dp)
                             .offset {

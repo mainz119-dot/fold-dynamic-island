@@ -20,6 +20,10 @@
 - **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp, 날씨 배지 포함 236dp),
   다시 누르거나 `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
   알림 카드에는 **읽음/확인 액션 버튼**과 **원터치 답장 칩**(`응` `잠시만요` `확인했어요` `알겠어요`)이 나옵니다.
+- **가로 회전 (v1.3.4)**: 화면을 돌려 카메라 홀이 **왼쪽/오른쪽 옆면**으로 가면, 알약이 그 옆면에 붙는
+  **세로 기둥**이 됩니다. 글씨는 회전시키지 않고 정방향 그대로, 30dp 카메라 홀 자리를 가운데 비운 채
+  위에 `12:59`, 아래에 `☁️8°` · `⚡100%`(카드가 있으면 아이콘·제목·남은 시간)를 세로로 쌓습니다.
+  위쪽 변에 홀이 있는 가로 모드에서는 가로 알약의 홀 중심이 컷아웃 중심에 정확히 앉습니다.
 
 ## 핵심 기능
 
@@ -48,6 +52,7 @@
 | 알약 UI/애니메이션 | `ui/IslandView.kt`, `ui/IslandWidth.kt` |
 | **동적 가로 폭 (v1.3.2)** — Idle 은 그릴 글자를 글꼴 그대로 잰 폭 + 홀 30dp, Compact 는 내용 글자 수로 240~296dp, `spring(0.78/380)` 으로 확장·축소. 카메라 홀 정렬을 위해 오버레이 창 X 를 보정 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.onIslandMetrics()` |
 | **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(≈320ms) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
+| **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 기둥, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()`, `ui/VerticalPill.kt` |
 
 ## 사용 방법
 
@@ -79,6 +84,27 @@
 - 저장은 `SharedPreferences`(한 줄씩 이스케이프한 자체 형식)로 하며, 탭·줄바꿈·역슬래시가 들어가도 그대로 다시 읽힙니다.
   같은 제목의 상용구를 다시 추가하면 새로 쌓지 않고 그 항목을 고칩니다.
 - 처음 한 번만 예시 상용구 3개(인사말·감사 인사·자리 비움)를 넣습니다. 주소·회사명처럼 확인되지 않은 정보는 넣지 않았습니다.
+
+## 화면 회전 · 옆면 세로 기둥 (v1.3.4)
+
+- **카메라 홀이 어디로 갔는지 따라갑니다.** `WindowManager.currentWindowMetrics.windowInsets.displayCutout`
+  의 `boundingRects` 를 우선 읽고, 비어 있으면 `View.setOnApplyWindowInsetsListener` 가 알려 준 값을 씁니다.
+  회전·접힘/펼침(`onConfigurationChanged`)·창 인셋 변경·2초 주기 확인에서 다시 읽습니다.
+- **어느 변인지 판정** (`ui/CutoutPlacement.kt`, 순수 함수): 화면 변에 닿은 컷아웃 중 가장 큰 것을
+  전면 카메라로 보고, 사각형 비율로 `TOP` / `LEFT` / `RIGHT` / `BOTTOM` 을 정합니다. 홀이 없으면(메인 화면 UDC)
+  `NONE` 으로 두고 지금까지의 상단 중앙 배치를 그대로 씁니다.
+- **가로 + 위쪽 홀**: 가로 알약을 쓰되, 30dp 홀 중심을 컷아웃 중심(`centerX`, `centerY`)에 정확히 앉기도록
+  창의 `gravity`·`x`·`y` 를 계산합니다(사용자의 세로 X/Y 보정값은 세로 모드에서만 씁니다).
+- **가로 + 옆면 홀(LEFT/RIGHT) — 세로 기둥**:
+  - 글씨는 **회전시키지 않고 정방향** 그대로 두고 30dp 카메라 홀 자리를 가운데 비웁니다.
+  - **평소(Idle)**: 폭 **58dp × 배율** ('12:59'·'⚡100%' 가 한 줄로 들어가는 폭) — 위 `시계` + 진동·비행기·Wi-Fi
+    미니 아이콘, 아래 `앨범 썸네일 · 날씨 기온 · 배터리 %(충전 ⚡)`.
+  - **Compact**: 폭 **68dp × 배율** — 위 `아이콘 + 앱 이름`, 아래 `제목 · 보낸 사람/목적지 · 배터리 %`.
+    화면이 좁으면 `화면 폭 - 8dp` 로 클램프합니다.
+  - 기둥의 홀 중심을 컷아웃 중심 높이에 맞추고, 화면 위아래로 나가지 않게 가둡니다.
+  - **확장·앱 서랍·메모·전자 앨범**: 기둥을 탭/꾹 누르면 화면 안쪽(LEFT면 오른쪽, RIGHT면 왼쪽)으로 펼쳐지고,
+    창을 컷아웃 깊이 + 6dp 만큼 안쪽으로 들여 카드가 컷아웃에 가려지지 않게 합니다.
+- 단위 테스트 `CutoutPlacementTest`(17)·`VerticalPillTest`(8) 추가.
 
 ## 동적 가로 크기 (v1.3.2)
 
@@ -148,6 +174,26 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.3.4 변경
+
+### 화면을 가로로 돌리면 카메라 홀 위치를 못 따라가던 문제 (`ui/CutoutPlacement.kt`, `IslandOverlayService.kt`)
+- **증상**: 세로에서는 30dp 홀이 실제 카메라 홀에 맞았지만, 가로로 돌리면 커버 화면의 홀이 화면
+  **옆면**으로 가면서 알약은 상단 중앙에 그대로 남아 홀과 어긋났습니다.
+- **원인**: 화면 크기·접힘/펼침만 따라갔고 컷아웃 위치를 읽지 않았습니다. 알약도 항상 가로 모양 하나뿐이었습니다.
+- **수정**: `displayCutout.boundingRects` 로 컷아웃을 읽어 `TOP/LEFT/RIGHT/BOTTOM` 을 판정하는
+  순수 클래스 `CutoutPlacement` 를 만들고, 회전(`onConfigurationChanged`)·창 인셋 변경·2초 주기로 다시 읽습니다.
+  가로 + 위쪽 홀이면 알약의 홀 중심을 컷아웃 중심에 맞추고, 옆면 홀이면 **세로 기둥**(`VerticalPill`)으로 그립니다.
+
+### 옆면 세로 기둥 (`ui/VerticalPill.kt`, `ui/IslandView.kt`)
+- 글씨를 돌리지 않고 **정방향**으로 30dp 홀 위아래에 시계·날씨·배터리(평소) / 아이콘·제목·시간(카드)을 쌓습니다.
+- 평소 폭 58dp, 카드가 있으면 68dp (배율 반영, 화면 폭 클램프). '12:59'·'⚡100%' 가 잘리지 않는 폭을 단위 테스트로 고정했습니다.
+- 홀 중심은 Compose 가 실제로 잰 값(px)을 `IslandMetrics` 로 돌려주어 컷아웃 중심 높이에 맞춥니다.
+- 확장 카드·앱 서랍은 컷아웃 깊이 + 6dp 만큼 화면 안쪽으로 들여 펼칩니다(창 `gravity` 를 START/END 로 바꿔 처리).
+
+### 검증
+- 단위 테스트 89개(기존 64 + `CutoutPlacementTest` 17 + `VerticalPillTest` 8) 전부 통과.
+- `versionCode = 18`, `versionName = "1.3.4"`.
 
 ## v1.3.2 변경
 

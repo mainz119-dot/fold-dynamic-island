@@ -9,6 +9,22 @@ enum class IslandMode { IDLE, MUSIC, NOTIFICATION, TIMER, CHARGING, LIVE, BLUETO
 /** 꾹 눌러 연 패널의 위쪽 탭. 앱 서랍과 상용구·메모를 한 번 탭으로 오갑니다. */
 enum class DrawerTab { APPS, SNIPPETS }
 
+/**
+ * 화면에서 카메라 컷아웃(전면 카메라 홀)이 놓인 변 (v1.3.4).
+ *
+ * 세로 모드에서는 보통 `TOP`, 가로로 돌리면 커버 화면의 홀이 화면 **왼쪽/오른쪽 옆면**(`LEFT`/`RIGHT`)으로
+ * 갑니다. 컷아웃이 없거나(메인 화면 UDC) 화면 변에 닿지 않으면 `NONE` 이고, 그때는 상단 중앙 기본값입니다.
+ */
+enum class CutoutSide { TOP, LEFT, RIGHT, BOTTOM, NONE }
+
+/**
+ * 알약을 그리는 방향 (v1.3.4).
+ *
+ * - [HORIZONTAL]: 지금까지의 가로 알약. 카메라 홀은 가운데 30dp 여백.
+ * - [VERTICAL]: 가로 회전으로 홀이 옆면에 갈 때, 그 옆면에 붙는 세로 기둥. 글씨는 정방향.
+ */
+enum class PillOrientation { HORIZONTAL, VERTICAL }
+
 /** 내버게이션·배달·호출 알림의 종류. 왼쪽 아이콘(🧭/🛵/🚕)을 고를 때 씁니다. */
 enum class LiveKind { NAVIGATION, DELIVERY, RIDE, TRANSPORT }
 
@@ -127,4 +143,15 @@ data class IslandUiState(
     val memoEditingId: String? = null,
     /** 수정을 시작할 때 입력창에 채워 둘 기존 내용. */
     val memoEditingText: String = "",
+    /**
+     * 알약을 가로로 그릴지, 옆면에 붙는 세로 기둥으로 그릴지 (v1.3.4).
+     * 가로 회전으로 카메라 홀이 화면 옆면(`LEFT`/`RIGHT`)에 갈 때만 `VERTICAL` 입니다.
+     */
+    val pillOrientation: PillOrientation = PillOrientation.HORIZONTAL,
+    /** 지금 카메라 컷아웃이 놓인 변. 세로 기둥을 화면 어느 쪽에 붙일지 정하는 데 씁니다. */
+    val cutoutSide: CutoutSide = CutoutSide.NONE,
+    /** 화면이 가로로 돌아가 있는지. */
+    val landscape: Boolean = false,
+    /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(dp) — 확장 카드를 들이는 거리. */
+    val cutoutInsetDp: Float = 0f,
 )
