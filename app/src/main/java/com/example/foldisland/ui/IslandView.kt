@@ -64,10 +64,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -79,10 +77,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -251,13 +249,7 @@ fun IslandView(
     }
     // Idle 알약은 좌우 내용 폭이 달라서 카메라 홀 자리가 알약 가운데가 아닙니다.
     // 이만큼 옮겨 주면 30dp 홀이 실제 카메라 홀에 정확히 앉습니다(펼친 화면은 0).
-    // 세로 기둥은 홀이 기둥 가로 가운데에 있으므로 보정이 필요 없습니다.
-    // 90° 회전 알약은 창을 옮기는 대신, 이 **홀의 치우침**을 그대로 받아 세로 위치로 환산합니다.
-    val idleGapOffsetDp = if (idleStatus && !ui.expanded) {
-        IslandWidth.gapOffsetDp(idleContentWidths.first, idleContentWidths.second, scale)
-    } else {
-        0f
-    }
+    // 세로 기둥(v1.3.6)은 홀이 기둥 가로 가운데에 있으므로 보정이 필요 없습니다.
     val gapShift = if (idleStatus && !ui.expanded && !verticalPill) {
         IslandWidth.clampGapShiftDp(
             shiftDp = IslandWidth.gapShiftDp(idleContentWidths.first, idleContentWidths.second, scale),
@@ -318,40 +310,20 @@ fun IslandView(
         },
     ) {
     if (verticalPill) {
-        // v1.3.5: 가로 알약을 통째로 90° 돌려 세운 32dp 날씬 알약이 기본입니다.
-        // 화면 높이가 너무 낮아 회전한 알약이 내용을 다 담지 못할 때만 v1.3.4 쌓기형으로 대체합니다.
-        if (RotatedPill.canRotate(targetWidth.value, ui.screenHeightDp)) {
-            RotatedIslandPill(
-                ui = ui,
-                data = data,
-                scale = scale,
-                contentWidth = targetWidth,
-                contentHeight = targetHeight,
-                gapOffsetDp = idleGapOffsetDp,
-                idle = idle,
-                idleStatus = idleStatus,
-                swipeThreshold = swipeThreshold,
-                onToggleExpanded = onToggleExpanded,
-                onLongPress = onLongPress,
-                onSwipe = onSwipe,
-                onAlbumStep = onAlbumStep,
-                onOpenAlbum = onOpenAlbum,
-                onMetrics = onIslandMetrics,
-            )
-        } else {
-            VerticalIslandPill(
-                ui = ui,
-                data = data,
-                scale = scale,
-                swipeThreshold = swipeThreshold,
-                onToggleExpanded = onToggleExpanded,
-                onLongPress = onLongPress,
-                onSwipe = onSwipe,
-                onAlbumStep = onAlbumStep,
-                onOpenAlbum = onOpenAlbum,
-                onMetrics = onIslandMetrics,
-            )
-        }
+        // v1.3.6: 옆면에는 글자를 세워 한 글자씩 내려쓰는 정방향 세로 기둥(34/36dp)을 씁니다.
+        // 회전(90°)은 쓰지 않습니다 — 글자가 누우면 읽기 어렵다는 피드백을 반영했습니다.
+        VerticalIslandPill(
+            ui = ui,
+            data = data,
+            scale = scale,
+            swipeThreshold = swipeThreshold,
+            onToggleExpanded = onToggleExpanded,
+            onLongPress = onLongPress,
+            onSwipe = onSwipe,
+            onAlbumStep = onAlbumStep,
+            onOpenAlbum = onOpenAlbum,
+            onMetrics = onIslandMetrics,
+        )
     } else {
     Box(
         modifier = Modifier
@@ -508,7 +480,8 @@ private fun PageDots(count: Int, index: Int, scale: Float, modifier: Modifier = 
 // 왼쪽 절반과 오른쪽 절반에만 내용을 배치합니다. 글자가 홀에 가려지지 않습니다.
 
 /**
- * 접힌 알약의 내용 — 가로 알약(그리고 90° 돌리기 전의 회전 알약)이 함께 씁니다.
+ * 접힌 알약의 내용 — 가로 알약이 씁니다. 옆면 세로쓰기 기둥(v1.3.6)은 글자를 세워 쌓는 자체
+ * 배치([VerticalPillTop]·[VerticalPillBottom])를 따로 씁니다.
  *
  * - 시계·배터리 알약(기본 ON): [IdleStatusCompact]
  * - 그 밖의 평소: 가운데 점(또는 전자 앨범 썸네일)
@@ -1497,171 +1470,34 @@ private fun StatusChip(
     }
 }
 
-// --------------------------------------- 옆면 90° 회전 알약 (v1.3.5)
+// ------------------------------------------ 옆면 정방향 세로쓰기 기둥 (v1.3.6)
 //
-// 커버 화면을 가로로 돌려 카메라 홀이 화면 옆면(LEFT/RIGHT)으로 가면, 세로 모드의 **가로 알약을
-// 통째로 90° 돌려 세워** 옆면에 붙입니다. 글씨도 같이 돌아가므로 폭은 가로 알약의 높이 그대로
-// **32dp**(Compact 36dp)까지 줄고, 길이는 가로 알약의 폭(내용만큼, 최대 296dp)이 됩니다.
+// 커버 화면을 가로로 돌려 카메라 홀이 화면 옆면(LEFT/RIGHT)으로 가면, 그 옆면에 붙는 좁은 세로
+// 기둥을 그립니다. v1.3.5 는 가로 알약을 통째로 90° 돌려 글자까지 누워 있었는데(읽기 어렵다는
+// 피드백), v1.3.6 은 **글자를 세우고 한 글자씩 위에서 아래로** 내려씁니다. 조선시대 상소문처럼
+// 고개를 기울이지 않고 읽히면서, 폭은 v1.3.5 만큼 날씬합니다(Idle 34dp / Compact 36dp).
 //
-//   ┌──┐  ← 폭 32dp
-//   │12│
-//   │:5│  회전 전 가로 알약 `12:59 ⚡... (홀 30) ☁️8° 100%` 가
-//   │9 │  시계 방향으로 돌아가면서 한 줄로 이어집니다.
-//   │  │
-//   └──┘
+//   ┌────┐
+//   │ 11 │  ← 시각은 `11` 위 / `08` 아래 두 줄 (정방향, 회전 없음)
+//   │ 08 │
+//   │ 🔇 │  ← 진동·무음·비행기·Wi-Fi 미니 아이콘
+//   ├────┤
+//   │ 홀 │  ← 가운데 30dp 카메라 홀 자리 — 비워 두고 컷아웃 중심에 맞춥니다
+//   ├────┤
+//   │ 7° │  ← 날씨 (11sp 한 줄)
+//   │ ⚡ │  ← 충전 중이면 초록 ⚡
+//   │61% │  ← 배터리 (10.5sp 한 줄)
+//   └────┘
+//
+// Compact 는 홀 위가 `앱 아이콘 + 앱 이름 세로쓰기`, 아래가 `제목 세로쓰기 + 보낸 사람 + 배터리` 입니다.
+// 글자 수 제한은 `VerticalPill.toVerticalLines`(6글자, Compact 8글자, 넘치면 `⋮`)가 맡고, 높이는
+// 내용에 맞춰 자동으로 늘되 화면 높이를 넘지 않게 줄 수를 줄입니다.
 //
 // 확장 카드·앱 서랍·상용구·메모·전자 앨범은 지금처럼 **정방향 가로 글씨**로 화면 안쪽에 펼칩니다
 // (`verticalPill` 이 false 가 되어 가로 확장 카드가 그대로 나옵니다).
 
 /**
- * 옆면 90° 회전 알약.
- *
- * 회전 전 내용은 가로 알약과 **완전히 같습니다**([CollapsedPillContent]) — 그래서 시계·배터리·날씨·
- * 앨범 썸네일·카드 내용이 가로 알약과 똑같이 나오고, 폭만 32dp 로 날씬해집니다.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun RotatedIslandPill(
-    ui: IslandUiState,
-    data: IslandData,
-    scale: Float,
-    contentWidth: Dp,
-    contentHeight: Dp,
-    gapOffsetDp: Float,
-    idle: Boolean,
-    idleStatus: Boolean,
-    swipeThreshold: Float,
-    onToggleExpanded: () -> Unit,
-    onLongPress: () -> Unit,
-    onSwipe: (Int) -> Unit,
-    onAlbumStep: (Int) -> Unit,
-    onOpenAlbum: () -> Unit,
-    onMetrics: ((IslandMetrics) -> Unit)?,
-) {
-    val rotation = RotatedPill.rotationFor(ui.cutoutSide)
-    val widthDp = RotatedPill.widthDp(contentHeight.value)
-    val heightDp = RotatedPill.heightDp(contentWidth.value, ui.screenHeightDp)
-    val shape = RoundedCornerShape((widthDp / 2f).dp)
-    val metricsCallback by rememberUpdatedState(onMetrics)
-
-    // 홀 자리는 회전 전 가로 알약의 30dp 를 그대로 돌린 것이라 계산으로 알 수 있습니다.
-    // 그 중심을 서비스가 컷아웃 중심 높이에 맞춥니다(`CutoutPlacement.verticalPlacement`).
-    LaunchedEffect(widthDp, heightDp, gapOffsetDp, rotation) {
-        metricsCallback?.invoke(
-            IslandMetrics(
-                widthDp = widthDp,
-                heightDp = heightDp,
-                gapCenterXDp = RotatedPill.gapCenterXDp(widthDp),
-                gapCenterYDp = RotatedPill.gapCenterYDp(heightDp, gapOffsetDp, rotation),
-            )
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .width(widthDp.dp)
-            .height(heightDp.dp)
-            .clip(shape)
-            .background(IslandBlack)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-            // 좌우 스와이프로 카드(또는 앨범 사진)를 넘깁니다 — 가로 알약과 같습니다.
-            .pointerInput(ui.itemCount, data.mode) {
-                val stepAlbum = data.mode == IslandMode.ALBUM
-                if (!stepAlbum && ui.itemCount < 2) return@pointerInput
-                var total = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { total = 0f },
-                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
-                    onDragEnd = {
-                        when {
-                            total <= -swipeThreshold -> if (stepAlbum) onAlbumStep(1) else onSwipe(1)
-                            total >= swipeThreshold -> if (stepAlbum) onAlbumStep(-1) else onSwipe(-1)
-                        }
-                    },
-                    onDragCancel = { total = 0f },
-                )
-            }
-            // 짧게 누르면 확장(화면 안쪽으로 가로 카드가 펼쳐짐), 길게 누르면 앱 서랍.
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {
-                    when {
-                        data.mode == IslandMode.ALBUM -> onOpenAlbum()
-                        else -> onToggleExpanded()
-                    }
-                },
-                onLongClick = { onLongPress() },
-            ),
-    ) {
-        RotatedPillContent(
-            rotation = rotation,
-            widthDp = widthDp,
-            heightDp = heightDp,
-        ) {
-            Box(
-                Modifier
-                    .width(contentWidth)
-                    .height(contentHeight)
-            ) {
-                CollapsedPillContent(
-                    ui = ui,
-                    data = data,
-                    scale = scale,
-                    idle = idle,
-                    idleStatus = idleStatus,
-                    onOpenAlbum = onOpenAlbum,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 내용을 [rotation] 도 만큼 돌려 놓는 아주 작은 `Layout`.
- *
- * `graphicsLayer` 는 **자기 중심**을 축으로 돌기 때문에, 회전 결과가 이 상자
- * (`widthDp` × `heightDp`) 를 꼭 채우도록 회전 전 내용을 옮겨 놓습니다
- * ([RotatedPill.contentOffsetPx]). 터치도 레이어 변환을 거쳐 그대로 전달됩니다.
- */
-@Composable
-private fun RotatedPillContent(
-    rotation: Float,
-    widthDp: Float,
-    heightDp: Float,
-    content: @Composable () -> Unit,
-) {
-    Layout(
-        content = {
-            Box(Modifier.graphicsLayer { rotationZ = rotation }) { content() }
-        },
-    ) { measurables, _ ->
-        val widthPx = widthDp.dp.roundToPx().coerceAtLeast(1)
-        val heightPx = heightDp.dp.roundToPx().coerceAtLeast(1)
-        // 회전은 가로·세로를 맞바꿉니다. 내용은 가로 알약 그대로 (높이 × 폭) 으로 잽니다.
-        val placeable = measurables.first().measure(Constraints.fixed(heightPx, widthPx))
-        val (x, y) = RotatedPill.contentOffsetPx(widthPx, heightPx)
-        layout(widthPx, heightPx) { placeable.place(x, y) }
-    }
-}
-
-// ------------------------------------------------- 옆면 세로 쌓기형 기둥 (v1.3.4)
-//
-// 가로로 돌린 폴드 커버 화면처럼 카메라 홀이 화면 **왼쪽/오른쪽 옆면**으로 가면, 그 옆면에 붙는
-// 세로 기둥으로 그립니다. 글씨는 회전시키지 않고 **정방향** 그대로 두고, 30dp 카메라 홀 자리를
-// 위아래로 비웁니다.
-//
-//   ┌──────────┐
-//   │  12:59   │  ← 위: 시계 (+ 진동·비행기·Wi-Fi 미니 아이콘), 카드가 있으면 아이콘·앱 이름
-//   ├──────────┤
-//   │  (홀 30) │  ← 가운데: 실제 카메라 홀 자리 — 이 중심을 서비스가 컷아웃 중심에 맞춥니다
-//   ├──────────┤
-//   │  🖼 ☁️8° │  ← 아래: 앨범 썸네일 · 날씨 기온 · 배터리 %(충전 ⚡)
-//   │  ⚡100%  │
-//   └──────────┘
-
-/**
- * 옆면에 붙는 세로 기둥.
+ * 옆면에 붙는 **정방향 세로쓰기 기둥**.
  *
  * 폭은 [VerticalPill] 의 순수 계산을 따르고, 높이는 내용이 정합니다. 실제로 그린 크기와 30dp 홀
  * 중심을 재어 `onMetrics` 로 돌려주면, 서비스가 그 값을 컷아웃 중심에 맞춰 창을 놓습니다.
@@ -1682,9 +1518,22 @@ private fun VerticalIslandPill(
 ) {
     val density = LocalDensity.current
     val status = data.status
+    val idle = data.mode == IslandMode.IDLE
     val widthDp = VerticalPill.widthDp(data, scale, ui.screenWidthDp)
-    val shape = RoundedCornerShape(20.dp * scale)
+    // 폭의 절반을 반지름으로 두어 옆면에 붙은 캡슐 모양을 유지합니다.
+    val shape = RoundedCornerShape((widthDp / 2f).dp)
     val metricsCallback by rememberUpdatedState(onMetrics)
+
+    val gapDp = VerticalPill.gapHeightDp(scale)
+    // 낮은 화면(멀티윈도우)에서도 기둥이 화면을 넘지 않게 세로 글자 줄 수를 줄입니다.
+    val maxTextChars = remember(ui.screenHeightDp, scale, idle) {
+        VerticalPill.maxTextCharsForHeight(
+            screenHeightDp = ui.screenHeightDp,
+            fixedHeightDp = gapDp + VerticalPill.COMPACT_CHROME_DP * scale,
+            lineHeightDp = VerticalPill.TEXT_LINE_DP * scale,
+            limit = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS,
+        )
+    }
 
     // 그려진 기둥의 크기와 30dp 홀 중심(창 왼쪽 위 기준 px).
     var pillSize by remember { mutableStateOf(Size.Zero) }
@@ -1744,12 +1593,12 @@ private fun VerticalIslandPill(
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VerticalPillTop(data, status, scale)
+        VerticalPillTop(data, status, scale, maxTextChars)
         // 카메라 홀 자리 — 여기에는 아무것도 그리지 않고, 중심을 컷아웃 중심에 맞춥니다.
         Spacer(
             Modifier
                 .fillMaxWidth()
-                .height(VerticalPill.gapHeightDp(scale).dp)
+                .height(gapDp.dp)
                 .onGloballyPositioned { coords ->
                     val origin = coords.positionInWindow()
                     gapCenter = Offset(
@@ -1758,88 +1607,132 @@ private fun VerticalIslandPill(
                     )
                 }
         )
-        VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, onOpenAlbum)
+        VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)
     }
 }
 
-/** 세로 기둥 위쪽 — 시계(+미니 아이콘)와, 카드가 있으면 그 아이콘·앱 이름. */
+/**
+ * 한 글자를 한 줄로 쌓아 **정방향**으로 내려쓰는 글자 (v1.3.6).
+ *
+ * 회전(`rotationZ`)을 쓰지 않으므로 글자가 똑바로 서서 위에서 아래로 읽힙니다. 줄 높이는 글자
+ * 크기에 붙여 잡아 기둥이 촘촘해지고, 각 줄은 기둥 가운데에 놓입니다.
+ */
 @Composable
-private fun VerticalPillTop(data: IslandData, status: SystemStatus?, scale: Float) {
+private fun VerticalLines(
+    lines: List<String>,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    monospace: Boolean = false,
+) {
+    if (lines.isEmpty()) return
+    Text(
+        text = lines.joinToString("\n"),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        fontFamily = if (monospace) FontFamily.Monospace else null,
+        lineHeight = lineHeight,
+        textAlign = TextAlign.Center,
+        maxLines = lines.size,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+    )
+}
+
+/** 세로 기둥 위쪽 — 시계(+미니 아이콘), 카드가 있으면 앱 아이콘 + 앱 이름 세로쓰기. */
+@Composable
+private fun VerticalPillTop(
+    data: IslandData,
+    status: SystemStatus?,
+    scale: Float,
+    maxTextChars: Int,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp * scale, bottom = 5.dp * scale),
+            .padding(
+                top = VerticalPill.EDGE_PADDING_DP.dp * scale,
+                bottom = 5.dp * scale,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (status != null) {
-            Text(
-                text = status.clock,
-                color = Color.White,
-                fontSize = (VerticalPill.CLOCK_FONT_SP * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-            )
-            if (status.needsSoundIcon || status.needsConnectionIcon) {
-                Spacer(Modifier.height(3.dp * scale))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (status.needsSoundIcon) {
-                        StatusGlyph(
-                            glyph = if (status.soundMode == SoundMode.VIBRATE) {
-                                MiniGlyph.VIBRATE
-                            } else {
-                                MiniGlyph.SILENT
-                            },
-                            size = 9.dp * scale,
-                            color = if (status.soundMode == SoundMode.VIBRATE) {
-                                Amber
-                            } else {
-                                Color.White.copy(alpha = 0.78f)
-                            },
-                        )
-                    }
-                    if (status.needsConnectionIcon) {
-                        StatusGlyph(
-                            glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
-                            size = 9.dp * scale,
-                            color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
-                        )
+        if (data.mode == IslandMode.IDLE) {
+            if (status != null) {
+                // 시각은 `11` 위 / `08` 아래 두 줄 — 34dp 폭 안에 정방향으로 들어갑니다.
+                val clockLines = VerticalPill.clockLines(status.clock)
+                if (clockLines.isNotEmpty()) {
+                    VerticalLines(
+                        lines = clockLines,
+                        fontSize = (VerticalPill.CLOCK_FONT_SP * scale).sp,
+                        lineHeight = (VerticalPill.CLOCK_LINE_DP * scale).sp,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        monospace = true,
+                    )
+                }
+                if (status.needsSoundIcon || status.needsConnectionIcon) {
+                    Spacer(Modifier.height(3.dp * scale))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp * scale),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (status.needsSoundIcon) {
+                            StatusGlyph(
+                                glyph = if (status.soundMode == SoundMode.VIBRATE) {
+                                    MiniGlyph.VIBRATE
+                                } else {
+                                    MiniGlyph.SILENT
+                                },
+                                size = 9.dp * scale,
+                                color = if (status.soundMode == SoundMode.VIBRATE) {
+                                    Amber
+                                } else {
+                                    Color.White.copy(alpha = 0.78f)
+                                },
+                            )
+                        }
+                        if (status.needsConnectionIcon) {
+                            StatusGlyph(
+                                glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
+                                size = 9.dp * scale,
+                                color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
+                            )
+                        }
                     }
                 }
+            } else {
+                // 시계·배터리 알약을 끈 경우에도 기둥 모양은 유지합니다.
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f))
+                )
             }
-        }
-        if (data.mode != IslandMode.IDLE) {
-            if (status != null) Spacer(Modifier.height(5.dp * scale))
-            LeadingArt(data, size = 17.dp * scale)
-            Spacer(Modifier.height(2.dp * scale))
-            Text(
-                text = verticalModeLabel(data),
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = (9f * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 3.dp * scale),
-            )
-        } else if (status == null) {
-            // 시계·배터리 알약을 끈 경우에도 기둥 모양은 유지합니다.
-            Box(
-                Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.20f))
-            )
+        } else {
+            // Compact 위쪽: 앱 아이콘 + 앱 이름 세로쓰기(최대 5글자, 넘치면 ⋮).
+            LeadingArt(data, size = 16.dp * scale)
+            Spacer(Modifier.height(3.dp * scale))
+            val label = verticalModeLabel(data)
+            if (label.isNotEmpty()) {
+                VerticalLines(
+                    lines = VerticalPill.toVerticalLines(
+                        text = label,
+                        maxChars = minOf(maxTextChars, VerticalPill.APP_LABEL_MAX_CHARS),
+                    ),
+                    fontSize = (9f * scale).sp,
+                    lineHeight = (VerticalPill.SUB_LINE_DP * scale).sp,
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
 
-/** 세로 기둥 아래쪽 — 앨범 썸네일 · 날씨 · 카드 내용 · 배터리 % 순서로 쌓습니다. */
+/** 세로 기둥 아래쪽 — 날씨·배터리·썸네일(평소) / 제목·보낸 사람·배터리(카드). */
 @Composable
 private fun VerticalPillBottom(
     data: IslandData,
@@ -1847,93 +1740,116 @@ private fun VerticalPillBottom(
     itemCount: Int,
     activeIndex: Int,
     scale: Float,
+    maxTextChars: Int,
     onOpenAlbum: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 5.dp * scale, bottom = 6.dp * scale),
+            .padding(
+                top = 5.dp * scale,
+                bottom = VerticalPill.EDGE_PADDING_DP.dp * scale,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val thumb = data.photoThumb
         if (thumb != null) {
-            AlbumThumb(thumb, size = 18.dp * scale, onClick = onOpenAlbum)
+            AlbumThumb(thumb, size = VerticalPill.THUMB_DP.dp * scale, onClick = onOpenAlbum)
             Spacer(Modifier.height(3.dp * scale))
         }
-        if (status?.hasWeather == true) {
-            Text(
-                text = status.weatherText,
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = (10.5f * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-            )
-            Spacer(Modifier.height(3.dp * scale))
-        }
-        if (data.mode != IslandMode.IDLE) {
-            Text(
-                text = verticalPrimaryText(data),
-                color = Color.White,
-                fontSize = (9.5f * scale).sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 3.dp * scale),
-            )
+        if (data.mode == IslandMode.IDLE) {
+            if (status?.hasWeather == true) {
+                Text(
+                    text = status.weatherText,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = (VerticalPill.WEATHER_FONT_SP * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+                Spacer(Modifier.height(3.dp * scale))
+            }
+            if (status != null) {
+                VerticalBattery(status.batteryPercent, status.charging, scale)
+            } else if (data.batteryPercent >= 0) {
+                VerticalBattery(data.batteryPercent, data.charging, scale)
+            }
+        } else {
+            // 제목·남은 시간은 한 글자씩 내려씁니다. 콜론이 있는 시간(`04:32`)은 위/아래 두 줄로 나눕니다.
+            // 충전은 바로 아래 배터리 % 와 같은 값이라 제목을 겹쳐 쓰지 않습니다.
+            val title = if (data.mode == IslandMode.CHARGING && status != null) {
+                ""
+            } else {
+                verticalPrimaryText(data)
+            }
+            if (title.isNotEmpty()) {
+                val titleLines = if (title.contains(':')) {
+                    VerticalPill.clockLines(title)
+                } else {
+                    VerticalPill.toVerticalLines(title, maxTextChars)
+                }
+                VerticalLines(
+                    lines = titleLines,
+                    fontSize = (VerticalPill.TEXT_FONT_SP * scale).sp,
+                    lineHeight = (VerticalPill.TEXT_LINE_DP * scale).sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             val secondary = verticalSecondaryText(data)
             if (secondary.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp * scale))
-                Text(
-                    text = secondary,
+                VerticalLines(
+                    lines = VerticalPill.toVerticalLines(
+                        text = secondary,
+                        maxChars = minOf(maxTextChars, VerticalPill.SUBTEXT_MAX_CHARS),
+                    ),
+                    fontSize = (VerticalPill.SUB_FONT_SP * scale).sp,
+                    lineHeight = (VerticalPill.SUB_LINE_DP * scale).sp,
                     color = MutedText,
-                    fontSize = (8.5f * scale).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 3.dp * scale),
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Spacer(Modifier.height(3.dp * scale))
-        }
-        if (status != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (status.charging) {
-                    StatusGlyph(
-                        glyph = MiniGlyph.BOLT,
-                        size = (VerticalPill.BATTERY_BOLT_DP * scale).dp,
-                        color = Green,
-                    )
-                    Spacer(Modifier.width((VerticalPill.BATTERY_BOLT_GAP_DP * scale).dp))
-                }
-                Text(
-                    text = if (status.batteryPercent >= 0) "${status.batteryPercent}%" else "--",
-                    color = if (status.charging) Green else Color.White.copy(alpha = 0.92f),
-                    fontSize = (VerticalPill.BATTERY_FONT_SP * scale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                )
+            if (status != null) {
+                VerticalBattery(status.batteryPercent, status.charging, scale)
+            } else if (data.batteryPercent >= 0) {
+                VerticalBattery(data.batteryPercent, data.charging, scale)
             }
-        } else if (data.batteryPercent >= 0) {
-            Text(
-                text = "${data.batteryPercent}%",
-                color = if (data.charging) Green else Color.White.copy(alpha = 0.92f),
-                fontSize = (VerticalPill.BATTERY_FONT_SP * scale).sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-            )
         }
         if (itemCount >= 2) {
             Spacer(Modifier.height(4.dp * scale))
-            PageDots(count = itemCount, index = activeIndex, scale = scale)
+            // 34dp 폭에 맞게 점을 조금 작게 그립니다.
+            PageDots(count = itemCount, index = activeIndex, scale = scale * 0.7f)
         }
     }
 }
 
+/** 세로 기둥의 배터리 — 충전 중이면 위에 작은 초록 ⚡, 아래에 `61%`. */
+@Composable
+private fun VerticalBattery(percent: Int, charging: Boolean, scale: Float) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (charging) {
+            StatusGlyph(
+                glyph = MiniGlyph.BOLT,
+                size = VerticalPill.BATTERY_BOLT_DP.dp * scale,
+                color = Green,
+            )
+            Spacer(Modifier.height(VerticalPill.BATTERY_BOLT_GAP_DP.dp * scale))
+        }
+        Text(
+            text = if (percent >= 0) "$percent%" else "--",
+            color = if (charging) Green else Color.White.copy(alpha = 0.92f),
+            fontSize = (VerticalPill.BATTERY_FONT_SP * scale).sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
 /** 세로 기둥 위쪽에 붙는 짧은 모드 이름. */
 private fun verticalModeLabel(data: IslandData): String = when (data.mode) {
     IslandMode.MUSIC -> data.appLabel.ifEmpty { "음악" }

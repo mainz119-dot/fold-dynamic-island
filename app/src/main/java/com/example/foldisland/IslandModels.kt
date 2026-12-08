@@ -21,8 +21,9 @@ enum class CutoutSide { TOP, LEFT, RIGHT, BOTTOM, NONE }
  * 알약을 그리는 방향 (v1.3.4).
  *
  * - [HORIZONTAL]: 지금까지의 가로 알약. 카메라 홀은 가운데 30dp 여백.
- * - [VERTICAL]: 가로 회전으로 홀이 옆면에 갈 때, 그 옆면에 붙는 세로 알약. v1.3.5 부터는 가로 알약을
- *   **90° 돌려 세운** 32dp 날씬 알약이고, 설정의 `가로모드 아일랜드` 를 끄거나 메인 화면에서는 쓰지 않습니다.
+ * - [VERTICAL]: 가로 회전으로 홀이 옆면에 갈 때, 그 옆면에 붙는 세로 알약. v1.3.6 부터는 글자를
+ *   **세워 한 글자씩 내려쓰는** 정방향 세로쓰기 기둥(34/36dp)이고, 설정의 `가로모드 아일랜드` 를
+ *   끄거나 메인 화면에서는 쓰지 않습니다.
  */
 enum class PillOrientation { HORIZONTAL, VERTICAL }
 
@@ -121,7 +122,7 @@ data class IslandUiState(
     val expanded: Boolean = false,
     val isMainScreen: Boolean = false,
     val screenWidthDp: Int = 360,
-    /** 지금 화면 높이(dp). 옆면 90° 회전 알약의 길이를 화면 안으로 가두는 데 씁니다(v1.3.5). */
+    /** 지금 화면 높이(dp). 옆면 세로쓰기 기둥의 글자 줄 수를 화면 높이에 맞춰 줄이는 데 씁니다(v1.3.6). */
     val screenHeightDp: Int = 640,
     val offsetX: Int = 0,
     val offsetY: Int = 4,
