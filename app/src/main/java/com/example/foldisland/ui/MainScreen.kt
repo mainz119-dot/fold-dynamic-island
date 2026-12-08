@@ -103,6 +103,7 @@ fun MainScreen(
     onToggleEnabled: (Boolean) -> Unit,
     onShowChargingChange: (Boolean) -> Unit,
     onShowStatusChange: (Boolean) -> Unit,
+    onLandscapeIslandChange: (Boolean) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
@@ -278,6 +279,21 @@ fun MainScreen(
                     )
                 }
                 Switch(checked = settings.showCharging, onCheckedChange = onShowChargingChange)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("가로모드 아일랜드", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "커버 화면을 가로로 돌렸을 때, 가로 알약을 90° 돌린 32dp 날씬 알약을 옆면에 붙입니다. " +
+                            "끄면 가로로 돌려도 기존 가로 알약 그대로이고, 펼친 메인 화면은 항상 가로 알약입니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.landscapeIsland,
+                    onCheckedChange = onLandscapeIslandChange,
+                )
             }
         }
 

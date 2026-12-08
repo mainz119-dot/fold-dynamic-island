@@ -20,10 +20,12 @@
 - **Expanded**: 알약을 누르면 스프링 애니메이션으로 확장(최대 376dp, 날씨 배지 포함 236dp),
   다시 누르거나 `닫기`/`접기`를 누르면 원래 크기로 돌아갑니다.
   알림 카드에는 **읽음/확인 액션 버튼**과 **원터치 답장 칩**(`응` `잠시만요` `확인했어요` `알겠어요`)이 나옵니다.
-- **가로 회전 (v1.3.4)**: 화면을 돌려 카메라 홀이 **왼쪽/오른쪽 옆면**으로 가면, 알약이 그 옆면에 붙는
-  **세로 기둥**이 됩니다. 글씨는 회전시키지 않고 정방향 그대로, 30dp 카메라 홀 자리를 가운데 비운 채
-  위에 `12:59`, 아래에 `☁️8°` · `⚡100%`(카드가 있으면 아이콘·제목·남은 시간)를 세로로 쌓습니다.
-  위쪽 변에 홀이 있는 가로 모드에서는 가로 알약의 홀 중심이 컷아웃 중심에 정확히 앉습니다.
+- **가로 회전 (v1.3.5)**: 커버 화면을 가로로 돌려 카메라 홀이 **왼쪽/오른쪽 옆면**으로 가면, 세로 모드의
+  가로 알약을 **통째로 90° 돌려 세운 32dp 날씬 알약**이 옆면에 붙습니다. 글자까지 같이 돌아가므로 폭이
+  가로 알약 높이(32dp, Compact 36dp)로 줄어 카톡 사이드바 같은 옆면 UI 를 덜 가립니다.
+  **펼친 메인 화면**에서는 가로로 돌려도 세로 알약으로 바꾸지 않고 가로 알약 그대로이며,
+  설정의 **가로모드 아일랜드** 스위치로 끌 수 있습니다(기본 ON).
+  (v1.3.4: 글자를 정방향으로 쌓은 58~68dp 기둥 — 카메라 홀이 옆면으로 가는 경우 홀 위치를 따라갑니다.)
 
 ## 핵심 기능
 
@@ -52,7 +54,8 @@
 | 알약 UI/애니메이션 | `ui/IslandView.kt`, `ui/IslandWidth.kt` |
 | **동적 가로 폭 (v1.3.2)** — Idle 은 그릴 글자를 글꼴 그대로 잰 폭 + 홀 30dp, Compact 는 내용 글자 수로 240~296dp, `spring(0.78/380)` 으로 확장·축소. 카메라 홀 정렬을 위해 오버레이 창 X 를 보정 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.onIslandMetrics()` |
 | **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(≈320ms) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
-| **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 기둥, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()`, `ui/VerticalPill.kt` |
+| **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 알약, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()` |
+| **옆면 90° 회전 알약 (v1.3.5)** — 가로 알약을 `Layout` + `graphicsLayer rotationZ` 로 통째로 돌려 폭 32dp(Compact 36dp)·길이 = 가로 알약 폭으로 배치. 홀 자리는 회전 전 30dp 를 그대로 환산해 `IslandMetrics` 로 알려 줌. 메인 화면·토글 OFF 는 가로 알약 유지 | `ui/RotatedPill.kt`, `ui/IslandView.kt`, `IslandPrefs.landscapeIsland`, `ui/MainScreen.kt` |
 
 ## 사용 방법
 
@@ -84,6 +87,26 @@
 - 저장은 `SharedPreferences`(한 줄씩 이스케이프한 자체 형식)로 하며, 탭·줄바꿈·역슬래시가 들어가도 그대로 다시 읽힙니다.
   같은 제목의 상용구를 다시 추가하면 새로 쌓지 않고 그 항목을 고칩니다.
 - 처음 한 번만 예시 상용구 3개(인사말·감사 인사·자리 비움)를 넣습니다. 주소·회사명처럼 확인되지 않은 정보는 넣지 않았습니다.
+
+## 화면 회전 · 옆면 90° 회전 알약 (v1.3.5)
+
+- **커버 화면을 가로로 돌리면** 카메라 홀이 화면 옆면(`LEFT`/`RIGHT`)으로 가고, 그 옆면에 알약이 붙습니다.
+  v1.3.5 부터는 **가로 알약을 통째로 90° 돌려 세우므로** 폭이 가로 알약 높이와 같은 **32dp**
+  (Compact 는 36dp)입니다 — v1.3.4 의 58~68dp 기둥보다 절반 가까이 날씬해 옆면 UI 를 덜 가립니다.
+  - 길이는 가로 알약의 폭 그대로(내용만큼, Idle ~151dp·Compact 최대 296dp)이고, 화면 높이를 넘으면
+    위아래 8dp 여유를 남기고 클램프합니다.
+  - 회전은 Compose `Layout` + `graphicsLayer { rotationZ }` 로, **회전 전 내용은 가로 알약과 완전히 같습니다**
+    (`CollapsedPillContent`) — 시계·배터리·날씨·앨범 썸네일·카드 내용이 그대로 돌아갑니다.
+  - 방향: `LEFT` 는 `+90f`(위에서 아래로 읽힘), `RIGHT` 는 `-90f`. 30dp 카메라 홀 자리는 회전 전 위치를
+    그대로 환산해(`RotatedPill.gapCenterYDp`) 컷아웃 중심 높이에 맞춥니다.
+- **펼친 메인 화면은 제외**: 메인 화면(`isMainScreen`)에서는 가로로 돌려도 세로 알약으로 바꾸지 않고
+  지금까지의 상단 가로 알약을 그대로 씁니다 (`CutoutPlacement.orientationFor(..., isMainScreen = true)`).
+- **설정 토글 — 가로모드 아일랜드**: 앱 설정의 `아일랜드 표시` 카드에 ON/OFF 스위치를 두었습니다(기본 ON).
+  끄면 커버 화면을 가로로 돌려도 상단 가로 알약 그대로입니다 (`IslandPrefs.landscapeIsland`).
+  설정을 바꾸면 오버레이가 즉시 다시 판정합니다(서비스가 `IslandPrefs.flow` 에서 `refreshCutout()` 호출).
+- **확장 카드·앱 서랍·상용구·메모·전자 앨범**은 지금처럼 **정방향 가로 글씨**로 화면 안쪽에 펼쳐집니다.
+- 단위 테스트 `RotatedPillTest`(7)·`IslandSettingsTest`(2) 추가, `CutoutPlacementTest` 에 토글·메인 화면
+  제외 케이스 2개 추가.
 
 ## 화면 회전 · 옆면 세로 기둥 (v1.3.4)
 
@@ -174,6 +197,30 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.3.5 변경
+
+### 1) 메인 화면에서는 가로 모드 세로 알약을 쓰지 않습니다 (`ui/CutoutPlacement.kt`, `IslandOverlayService.kt`)
+- **증상**: 펼친 메인 화면을 가로로 돌리면 세로 알약으로 바뀌어 상단 알약 자리가 비었습니다.
+- **수정**: 방향 판정에 `isMainScreen` 을 넣어, 메인 화면은 컷아웃이 옆면에 잡혀도 항상 `HORIZONTAL` 입니다.
+  세로 알약은 **커버 화면(`!isMainScreen`)에서만** 동작합니다.
+
+### 2) `가로모드 아일랜드` ON/OFF 스위치 (`IslandPrefs.kt`, `ui/MainScreen.kt`)
+- 설정의 `아일랜드 표시` 카드에 스위치를 추가했습니다(기본 **ON**). 끄면 가로로 돌려도 가로 알약 그대로입니다.
+- 값은 `SharedPreferences`(`landscape_island`)에 저장되고, 바꾸면 오버레이가 `IslandPrefs.flow` 로 받아
+  `refreshCutout()` 으로 즉시 다시 판정합니다.
+
+### 3) 글자까지 90° 돌려 32dp 로 (`ui/RotatedPill.kt`, `ui/IslandView.kt`)
+- **증상**: v1.3.4 기둥은 글자를 정방향으로 쌓아 폭이 58~68dp — 카톡 사이드바 등 옆면 UI 를 많이 가렸습니다.
+- **수정**: 가로 알약을 `Layout` + `graphicsLayer { rotationZ = ±90f }` 로 통째로 돌려 세워, 폭은
+  가로 알약 높이 그대로 **32dp**(Compact 36dp), 길이는 가로 알약 폭이 되게 했습니다.
+- 회전 결과가 상자를 꼭 채우도록 회전 전 내용을 `(폭-길이)/2` 만큼 옮겨 놓습니다(`RotatedPill.contentOffsetPx`).
+- 카메라 홀은 회전 전 가로 위치를 세로 위치로 환산해 컷아웃 중심에 맞춥니다(Idle 의 좌우 내용 폭 차이도 반영).
+- 화면이 너무 낮아 회전 알약이 내용을 담지 못하면 v1.3.4 쌓기형으로 자동 대체합니다(`RotatedPill.canRotate`).
+
+### 검증
+- 단위 테스트 100개(기존 89 + `RotatedPillTest` 7 + `IslandSettingsTest` 2 + `CutoutPlacementTest` 2) 전부 통과.
+- `versionCode = 19`, `versionName = "1.3.5"`.
 
 ## v1.3.4 변경
 

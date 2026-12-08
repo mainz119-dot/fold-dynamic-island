@@ -64,8 +64,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -162,8 +165,10 @@ fun IslandView(
     val data = ui.data
     val idle = data.mode == IslandMode.IDLE
     val status = data.status
-    // v1.3.4: 가로 회전으로 카메라 홀이 화면 옆면(LEFT/RIGHT)에 가면, 그 옆면에 붙는 세로 기둥으로 그립니다.
-    val verticalMode = ui.pillOrientation == PillOrientation.VERTICAL
+    // v1.3.5: 가로 회전으로 카메라 홀이 화면 옆면(LEFT/RIGHT)에 가면, 가로 알약을 90° 돌려 세운
+    // 32dp 날씬 알약을 그 옆면에 붙입니다. 단 **펼친 메인 화면**과 `가로모드 아일랜드` 토글을 끈 경우는
+    // 서비스가 HORIZONTAL 로 내려 주므로 여기서도 메인 화면은 한 번 더 막아 둡니다.
+    val verticalMode = ui.pillOrientation == PillOrientation.VERTICAL && !ui.isMainScreen
     val verticalPill = verticalMode && !ui.expanded
     // 시계·배터리 상태 알약(기본 ON). Idle 뿐 아니라 음악·알림·타이머·충전·내비 Compact 에서도
     // 알약 양쪽 끝에 시계(왼쪽)·배터리(오른쪽)가 그대로 유지됩니다.
@@ -247,6 +252,12 @@ fun IslandView(
     // Idle 알약은 좌우 내용 폭이 달라서 카메라 홀 자리가 알약 가운데가 아닙니다.
     // 이만큼 옮겨 주면 30dp 홀이 실제 카메라 홀에 정확히 앉습니다(펼친 화면은 0).
     // 세로 기둥은 홀이 기둥 가로 가운데에 있으므로 보정이 필요 없습니다.
+    // 90° 회전 알약은 창을 옮기는 대신, 이 **홀의 치우침**을 그대로 받아 세로 위치로 환산합니다.
+    val idleGapOffsetDp = if (idleStatus && !ui.expanded) {
+        IslandWidth.gapOffsetDp(idleContentWidths.first, idleContentWidths.second, scale)
+    } else {
+        0f
+    }
     val gapShift = if (idleStatus && !ui.expanded && !verticalPill) {
         IslandWidth.clampGapShiftDp(
             shiftDp = IslandWidth.gapShiftDp(idleContentWidths.first, idleContentWidths.second, scale),
@@ -307,18 +318,40 @@ fun IslandView(
         },
     ) {
     if (verticalPill) {
-        VerticalIslandPill(
-            ui = ui,
-            data = data,
-            scale = scale,
-            swipeThreshold = swipeThreshold,
-            onToggleExpanded = onToggleExpanded,
-            onLongPress = onLongPress,
-            onSwipe = onSwipe,
-            onAlbumStep = onAlbumStep,
-            onOpenAlbum = onOpenAlbum,
-            onMetrics = onIslandMetrics,
-        )
+        // v1.3.5: 가로 알약을 통째로 90° 돌려 세운 32dp 날씬 알약이 기본입니다.
+        // 화면 높이가 너무 낮아 회전한 알약이 내용을 다 담지 못할 때만 v1.3.4 쌓기형으로 대체합니다.
+        if (RotatedPill.canRotate(targetWidth.value, ui.screenHeightDp)) {
+            RotatedIslandPill(
+                ui = ui,
+                data = data,
+                scale = scale,
+                contentWidth = targetWidth,
+                contentHeight = targetHeight,
+                gapOffsetDp = idleGapOffsetDp,
+                idle = idle,
+                idleStatus = idleStatus,
+                swipeThreshold = swipeThreshold,
+                onToggleExpanded = onToggleExpanded,
+                onLongPress = onLongPress,
+                onSwipe = onSwipe,
+                onAlbumStep = onAlbumStep,
+                onOpenAlbum = onOpenAlbum,
+                onMetrics = onIslandMetrics,
+            )
+        } else {
+            VerticalIslandPill(
+                ui = ui,
+                data = data,
+                scale = scale,
+                swipeThreshold = swipeThreshold,
+                onToggleExpanded = onToggleExpanded,
+                onLongPress = onLongPress,
+                onSwipe = onSwipe,
+                onAlbumStep = onAlbumStep,
+                onOpenAlbum = onOpenAlbum,
+                onMetrics = onIslandMetrics,
+            )
+        }
     } else {
     Box(
         modifier = Modifier
@@ -370,47 +403,14 @@ fun IslandView(
             exit = fadeOut(tween(90)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            Box(Modifier.fillMaxSize()) {
-                if (idleStatus) {
-                    val idleStat = data.status
-                    if (idleStat != null) {
-                        IdleStatusCompact(
-                            status = idleStat,
-                            scale = scale,
-                            thumb = data.photoThumb,
-                            onOpenAlbum = onOpenAlbum,
-                        )
-                    }
-                } else if (idle) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val thumb = data.photoThumb
-                        if (thumb != null) {
-                            // 사진이 등록돼 있으면 작은 점 대신 미니 사진이 앉습니다.
-                            AlbumThumb(thumb, size = 22.dp * scale, onClick = onOpenAlbum)
-                        } else {
-                            Box(
-                                Modifier
-                                    .size(4.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.20f))
-                            )
-                        }
-                    }
-                } else {
-                    CompactContent(data, scale)
-                }
-                // 카메라 홀(가운데)에는 점이 가려지므로, 컴팩트의 점은 알약 왼쪽 아래에 작게 그립니다.
-                if (ui.itemCount >= 2) {
-                    PageDots(
-                        count = ui.itemCount,
-                        index = ui.activeIndex,
-                        scale = scale,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 12.dp * scale, bottom = 2.5.dp * scale),
-                    )
-                }
-            }
+            CollapsedPillContent(
+                ui = ui,
+                data = data,
+                scale = scale,
+                idle = idle,
+                idleStatus = idleStatus,
+                onOpenAlbum = onOpenAlbum,
+            )
         }
 
         androidx.compose.animation.AnimatedVisibility(
@@ -506,6 +506,65 @@ private fun PageDots(count: Int, index: Int, scale: Float, modifier: Modifier = 
 //
 // 커버 화면 가운데의 카메라 홀(약 30dp)을 가운데 여백으로 비워 두고
 // 왼쪽 절반과 오른쪽 절반에만 내용을 배치합니다. 글자가 홀에 가려지지 않습니다.
+
+/**
+ * 접힌 알약의 내용 — 가로 알약(그리고 90° 돌리기 전의 회전 알약)이 함께 씁니다.
+ *
+ * - 시계·배터리 알약(기본 ON): [IdleStatusCompact]
+ * - 그 밖의 평소: 가운데 점(또는 전자 앨범 썸네일)
+ * - 음악·알림·타이머·충전·내비·블루투스: [CompactContent]
+ */
+@Composable
+private fun CollapsedPillContent(
+    ui: IslandUiState,
+    data: IslandData,
+    scale: Float,
+    idle: Boolean,
+    idleStatus: Boolean,
+    onOpenAlbum: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        if (idleStatus) {
+            val idleStat = data.status
+            if (idleStat != null) {
+                IdleStatusCompact(
+                    status = idleStat,
+                    scale = scale,
+                    thumb = data.photoThumb,
+                    onOpenAlbum = onOpenAlbum,
+                )
+            }
+        } else if (idle) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val thumb = data.photoThumb
+                if (thumb != null) {
+                    // 사진이 등록돼 있으면 작은 점 대신 미니 사진이 앉습니다.
+                    AlbumThumb(thumb, size = 22.dp * scale, onClick = onOpenAlbum)
+                } else {
+                    Box(
+                        Modifier
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.20f))
+                    )
+                }
+            }
+        } else {
+            CompactContent(data, scale)
+        }
+        // 카메라 홀(가운데)에는 점이 가려지므로, 컴팩트의 점은 알약 왼쪽 아래에 작게 그립니다.
+        if (ui.itemCount >= 2) {
+            PageDots(
+                count = ui.itemCount,
+                index = ui.activeIndex,
+                scale = scale,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp * scale, bottom = 2.5.dp * scale),
+            )
+        }
+    }
+}
 private val CompactCameraGap = IslandWidth.CAMERA_GAP_DP.dp
 private val CompactSidePadding = 11.dp
 
@@ -1435,6 +1494,154 @@ private fun StatusChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+// --------------------------------------- 옆면 90° 회전 알약 (v1.3.5)
+//
+// 커버 화면을 가로로 돌려 카메라 홀이 화면 옆면(LEFT/RIGHT)으로 가면, 세로 모드의 **가로 알약을
+// 통째로 90° 돌려 세워** 옆면에 붙입니다. 글씨도 같이 돌아가므로 폭은 가로 알약의 높이 그대로
+// **32dp**(Compact 36dp)까지 줄고, 길이는 가로 알약의 폭(내용만큼, 최대 296dp)이 됩니다.
+//
+//   ┌──┐  ← 폭 32dp
+//   │12│
+//   │:5│  회전 전 가로 알약 `12:59 ⚡... (홀 30) ☁️8° 100%` 가
+//   │9 │  시계 방향으로 돌아가면서 한 줄로 이어집니다.
+//   │  │
+//   └──┘
+//
+// 확장 카드·앱 서랍·상용구·메모·전자 앨범은 지금처럼 **정방향 가로 글씨**로 화면 안쪽에 펼칩니다
+// (`verticalPill` 이 false 가 되어 가로 확장 카드가 그대로 나옵니다).
+
+/**
+ * 옆면 90° 회전 알약.
+ *
+ * 회전 전 내용은 가로 알약과 **완전히 같습니다**([CollapsedPillContent]) — 그래서 시계·배터리·날씨·
+ * 앨범 썸네일·카드 내용이 가로 알약과 똑같이 나오고, 폭만 32dp 로 날씬해집니다.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RotatedIslandPill(
+    ui: IslandUiState,
+    data: IslandData,
+    scale: Float,
+    contentWidth: Dp,
+    contentHeight: Dp,
+    gapOffsetDp: Float,
+    idle: Boolean,
+    idleStatus: Boolean,
+    swipeThreshold: Float,
+    onToggleExpanded: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwipe: (Int) -> Unit,
+    onAlbumStep: (Int) -> Unit,
+    onOpenAlbum: () -> Unit,
+    onMetrics: ((IslandMetrics) -> Unit)?,
+) {
+    val rotation = RotatedPill.rotationFor(ui.cutoutSide)
+    val widthDp = RotatedPill.widthDp(contentHeight.value)
+    val heightDp = RotatedPill.heightDp(contentWidth.value, ui.screenHeightDp)
+    val shape = RoundedCornerShape((widthDp / 2f).dp)
+    val metricsCallback by rememberUpdatedState(onMetrics)
+
+    // 홀 자리는 회전 전 가로 알약의 30dp 를 그대로 돌린 것이라 계산으로 알 수 있습니다.
+    // 그 중심을 서비스가 컷아웃 중심 높이에 맞춥니다(`CutoutPlacement.verticalPlacement`).
+    LaunchedEffect(widthDp, heightDp, gapOffsetDp, rotation) {
+        metricsCallback?.invoke(
+            IslandMetrics(
+                widthDp = widthDp,
+                heightDp = heightDp,
+                gapCenterXDp = RotatedPill.gapCenterXDp(widthDp),
+                gapCenterYDp = RotatedPill.gapCenterYDp(heightDp, gapOffsetDp, rotation),
+            )
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .width(widthDp.dp)
+            .height(heightDp.dp)
+            .clip(shape)
+            .background(IslandBlack)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            // 좌우 스와이프로 카드(또는 앨범 사진)를 넘깁니다 — 가로 알약과 같습니다.
+            .pointerInput(ui.itemCount, data.mode) {
+                val stepAlbum = data.mode == IslandMode.ALBUM
+                if (!stepAlbum && ui.itemCount < 2) return@pointerInput
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                    onDragEnd = {
+                        when {
+                            total <= -swipeThreshold -> if (stepAlbum) onAlbumStep(1) else onSwipe(1)
+                            total >= swipeThreshold -> if (stepAlbum) onAlbumStep(-1) else onSwipe(-1)
+                        }
+                    },
+                    onDragCancel = { total = 0f },
+                )
+            }
+            // 짧게 누르면 확장(화면 안쪽으로 가로 카드가 펼쳐짐), 길게 누르면 앱 서랍.
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    when {
+                        data.mode == IslandMode.ALBUM -> onOpenAlbum()
+                        else -> onToggleExpanded()
+                    }
+                },
+                onLongClick = { onLongPress() },
+            ),
+    ) {
+        RotatedPillContent(
+            rotation = rotation,
+            widthDp = widthDp,
+            heightDp = heightDp,
+        ) {
+            Box(
+                Modifier
+                    .width(contentWidth)
+                    .height(contentHeight)
+            ) {
+                CollapsedPillContent(
+                    ui = ui,
+                    data = data,
+                    scale = scale,
+                    idle = idle,
+                    idleStatus = idleStatus,
+                    onOpenAlbum = onOpenAlbum,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 내용을 [rotation] 도 만큼 돌려 놓는 아주 작은 `Layout`.
+ *
+ * `graphicsLayer` 는 **자기 중심**을 축으로 돌기 때문에, 회전 결과가 이 상자
+ * (`widthDp` × `heightDp`) 를 꼭 채우도록 회전 전 내용을 옮겨 놓습니다
+ * ([RotatedPill.contentOffsetPx]). 터치도 레이어 변환을 거쳐 그대로 전달됩니다.
+ */
+@Composable
+private fun RotatedPillContent(
+    rotation: Float,
+    widthDp: Float,
+    heightDp: Float,
+    content: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            Box(Modifier.graphicsLayer { rotationZ = rotation }) { content() }
+        },
+    ) { measurables, _ ->
+        val widthPx = widthDp.dp.roundToPx().coerceAtLeast(1)
+        val heightPx = heightDp.dp.roundToPx().coerceAtLeast(1)
+        // 회전은 가로·세로를 맞바꿉니다. 내용은 가로 알약 그대로 (높이 × 폭) 으로 잽니다.
+        val placeable = measurables.first().measure(Constraints.fixed(heightPx, widthPx))
+        val (x, y) = RotatedPill.contentOffsetPx(widthPx, heightPx)
+        layout(widthPx, heightPx) { placeable.place(x, y) }
     }
 }
 

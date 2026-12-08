@@ -174,6 +174,8 @@ class IslandOverlayService : Service() {
     private var charging = false
     private var isMainScreen = false
     private var screenWidthDp = 360
+    /** 화면 높이(dp) — 옆면 90° 회전 알약의 길이를 화면 안으로 가두는 데 씁니다(v1.3.5). */
+    private var screenHeightDp = 640
 
     // ------------------------------------------------- 알약 폭·창 크기 동기화 (v1.3.2)
     /** Compose 알약이 알려 준 목표 가로 폭(dp) — 창(터치 영역)을 이 폭에 맞춥니다. */
@@ -194,7 +196,7 @@ class IslandOverlayService : Service() {
     private var displayBounds = DisplayBounds(0, 0)
     /** 화면이 가로로 돌아가 있는지. */
     private var landscape = false
-    /** 지금 알약을 가로로 그릴지, 옆면 세로 기둥으로 그릴지. */
+    /** 지금 알약을 가로로 그릴지, 옆면 90° 회전 알약으로 그릴지. */
     private var pillOrientation = PillOrientation.HORIZONTAL
     /** 옆면 컷아웃 깊이(px) — 확장 카드를 화면 안쪽으로 들이는 거리. */
     private var cutoutDepthPx = 0
@@ -319,15 +321,17 @@ class IslandOverlayService : Service() {
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
 
         val config = resources.configuration
-        val (main, widthDp) = computeScreen(config)
+        val (main, widthDp, heightDp) = computeScreen(config)
         isMainScreen = main
         screenWidthDp = widthDp
+        screenHeightDp = heightDp
 
         val profile = IslandPrefs.profileFor(isMainScreen)
         drawerTab = IslandPrefs.settings.drawerTab
         uiState.value = IslandUiState(
             isMainScreen = isMainScreen,
             screenWidthDp = screenWidthDp,
+            screenHeightDp = screenHeightDp,
             offsetX = profile.offsetX,
             offsetY = profile.offsetY,
             scale = profile.scale,
@@ -407,14 +411,16 @@ class IslandOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val (main, widthDp) = computeScreen(newConfig)
+        val (main, widthDp, heightDp) = computeScreen(newConfig)
         isMainScreen = main
         screenWidthDp = widthDp
+        screenHeightDp = heightDp
         val profile = IslandPrefs.profileFor(main)
         uiState.update {
             it.copy(
                 isMainScreen = main,
                 screenWidthDp = screenWidthDp,
+                screenHeightDp = screenHeightDp,
                 offsetX = profile.offsetX,
                 offsetY = profile.offsetY,
                 scale = profile.scale,
@@ -861,6 +867,10 @@ class IslandOverlayService : Service() {
                         scale = profile.scale,
                     )
                 }
+                applyWindowPosition(animated = false)
+                // `가로모드 아일랜드` 토글처럼 회전 판정에 영향을 주는 설정이 바뀌면
+                // 옆면 90° 회전 알약 ↔ 가로 알약을 바로 다시 정합니다 (v1.3.5).
+                refreshCutout()
                 applyWindowPosition(animated = false)
                 refreshDrawerShortcuts(settings.drawerPackages)
                 refreshIsland()
@@ -1452,9 +1462,13 @@ class IslandOverlayService : Service() {
     }
 
     /** 현재 화면이 펼친 메인 화면인지, 오버레이가 쓸 화면 폭이 얼마인지 계산합니다. */
-    private fun computeScreen(config: Configuration): Pair<Boolean, Int> {
+    private fun computeScreen(config: Configuration): Triple<Boolean, Int, Int> {
         val shortSide = minOf(config.screenWidthDp, config.screenHeightDp)
-        return (shortSide >= 600) to config.screenWidthDp.coerceAtLeast(280)
+        return Triple(
+            shortSide >= 600,
+            config.screenWidthDp.coerceAtLeast(280),
+            config.screenHeightDp.coerceAtLeast(280),
+        )
     }
 
     /**
@@ -1469,15 +1483,23 @@ class IslandOverlayService : Service() {
         if (widthPx <= 0 || heightPx <= 0) return
         val shortDp = (minOf(widthPx, heightPx) / metrics.density).roundToInt()
         val widthDp = (widthPx / metrics.density).roundToInt().coerceAtLeast(280)
+        val heightDp = (heightPx / metrics.density).roundToInt().coerceAtLeast(280)
         val main = shortDp >= 600
-        if (main == isMainScreen && kotlin.math.abs(widthDp - screenWidthDp) < 40) return
+        if (main == isMainScreen &&
+            kotlin.math.abs(widthDp - screenWidthDp) < 40 &&
+            kotlin.math.abs(heightDp - screenHeightDp) < 40
+        ) {
+            return
+        }
         isMainScreen = main
         screenWidthDp = widthDp
+        screenHeightDp = heightDp
         val profile = IslandPrefs.profileFor(main)
         uiState.update {
             it.copy(
                 isMainScreen = main,
                 screenWidthDp = widthDp,
+                screenHeightDp = heightDp,
                 offsetX = profile.offsetX,
                 offsetY = profile.offsetY,
                 scale = profile.scale,
@@ -1533,7 +1555,12 @@ class IslandOverlayService : Service() {
             display = bounds,
             tolerancePx = (CutoutPlacement.EDGE_TOLERANCE_DP * density).roundToInt(),
         )
-        val orientation = CutoutPlacement.orientationFor(info.side, nowLandscape)
+        val orientation = CutoutPlacement.orientationFor(
+            side = info.side,
+            landscape = nowLandscape,
+            enabled = IslandPrefs.settings.landscapeIsland,
+            isMainScreen = isMainScreen,
+        )
         val depthPx = info.rect?.let { CutoutPlacement.depthPx(info.side, it, bounds) } ?: 0
         val previousOrientation = pillOrientation
 

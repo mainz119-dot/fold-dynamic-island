@@ -330,6 +330,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onShowChargingChange = { IslandPrefs.setShowCharging(it) },
                     onShowStatusChange = { IslandPrefs.setShowStatusBarInIdle(it) },
+                    onLandscapeIslandChange = { IslandPrefs.setLandscapeIsland(it) },
                     onEditProfile = {
                         editingMain = it
                         previewExpanded = false

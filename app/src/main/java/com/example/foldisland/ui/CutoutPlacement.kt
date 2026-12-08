@@ -113,9 +113,26 @@ object CutoutPlacement {
         return CutoutInfo(side, rect)
     }
 
-    /** 가로 회전에서만 옆면 세로 기둥을 씁니다. 세로에서는 항상 가로 알약입니다. */
-    fun orientationFor(side: CutoutSide, landscape: Boolean): PillOrientation =
-        if (landscape && (side == CutoutSide.LEFT || side == CutoutSide.RIGHT)) {
+    /**
+     * 가로 회전에서만 옆면 세로 알약을 씁니다. 세로에서는 항상 가로 알약입니다.
+     *
+     * v1.3.5 부터는 다음 **두 가지를 더** 봅니다.
+     *
+     * @param enabled 설정의 `가로모드 아일랜드` 토글. 끄면 가로로 돌려도 상단 가로 알약 그대로입니다.
+     * @param isMainScreen 펼친 메인 화면인지. 메인 화면은 카메라 홀이 없고(UDC) 화면이 넓어, 가로로 돌려도
+     *   세로 알약으로 바꾸지 않고 기존 가로 알약을 유지합니다.
+     */
+    fun orientationFor(
+        side: CutoutSide,
+        landscape: Boolean,
+        enabled: Boolean = true,
+        isMainScreen: Boolean = false,
+    ): PillOrientation =
+        if (enabled &&
+            !isMainScreen &&
+            landscape &&
+            (side == CutoutSide.LEFT || side == CutoutSide.RIGHT)
+        ) {
             PillOrientation.VERTICAL
         } else {
             PillOrientation.HORIZONTAL

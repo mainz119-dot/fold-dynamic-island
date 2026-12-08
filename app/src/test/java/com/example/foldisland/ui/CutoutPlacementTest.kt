@@ -104,6 +104,55 @@ class CutoutPlacementTest {
     }
 
     @Test
+    fun `가로모드 아일랜드 토글을 끄면 커버 화면 가로에서도 가로 알약이다`() {
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(CutoutSide.LEFT, landscape = true, enabled = true),
+        )
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(CutoutSide.LEFT, landscape = true, enabled = false),
+        )
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(CutoutSide.RIGHT, landscape = true, enabled = false),
+        )
+    }
+
+    @Test
+    fun `펼친 메인 화면은 가로로 돌려도 세로 알약으로 바뀌지 않는다`() {
+        // 카메라 홀이 옆면으로 가는 커버 화면과 같은 조건이라도, 메인 화면이면 항상 가로 알약입니다.
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.LEFT,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+            ),
+        )
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.RIGHT,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+            ),
+        )
+        // 커버 화면(!isMainScreen)에서는 그대로 세로 알약입니다.
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.RIGHT,
+                landscape = true,
+                enabled = true,
+                isMainScreen = false,
+            ),
+        )
+    }
+
+    @Test
     fun `옆면 컷아웃 깊이는 화면 가장자리에서 안쪽으로 파고든 거리다`() {
         val left = CutoutRect(0, 480, 72, 600)
         val right = CutoutRect(2328, 480, 2400, 600)
