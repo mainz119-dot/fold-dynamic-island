@@ -6,6 +6,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -159,6 +161,11 @@ fun IslandView(
      * 창 폭 동기화·X 위치 보정·컷아웃 정렬에 씁니다. (v1.3.2 → v1.3.4 에서 [IslandMetrics] 로 확장)
      */
     onIslandMetrics: ((IslandMetrics) -> Unit)? = null,
+    /**
+     * 분리형 미니 원(v1.3.8)을 탭했습니다 — 그 2순위 활동을 메인으로 올립니다.
+     * 서비스는 이 카드를 고르고 확장 카드를 열어 바로 확인·조작할 수 있게 합니다.
+     */
+    onMiniTap: () -> Unit = {},
 ) {
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     // v1.3.7: 가로 길이만 늘이는 배율과 알약 안 카메라 홀 위치 보정(-40~+40dp).
@@ -186,6 +193,14 @@ fun IslandView(
     // 글자 폭을 그대로 재므로 `11°`·`100%` 처럼 자리수가 늘어도 잘리거나 `...` 되지 않습니다.
     val albumMode = data.mode == IslandMode.ALBUM
     val idleThumb = if (idle) data.photoThumb else null
+
+    // ---------------------------------------------------- 분리형 미니 원 (v1.3.8)
+    // 살아 있는 활동이 2개 이상이고, 알약이 접혀 있을 때만 2순위 활동을 옆에 따로 띄웁니다.
+    // 확장 카드·앱 서랍·전자 앨범 확장 중에는 메인 알약이 그 자리를 쓰므로 띄우지 않습니다.
+    val miniData = ui.secondary?.takeIf { MiniBubble.isEligible(it) }
+    val miniVisible = miniData != null && !ui.expanded && !ui.drawerOpen && !albumMode && !verticalPill
+    // 알약 폭을 계산할 때 미니 원 자리(간격+지름)를 미리 빼 두어, 둘이 함께 화면에 들어갑니다.
+    val miniReserveDp = if (miniVisible) MiniBubble.reserveDp(scale) else 0f
 
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -219,6 +234,7 @@ fun IslandView(
             screenWidthDp = ui.screenWidthDp,
             widthScale = widthScale,
             manualGapDp = holeOffsetDp,
+            reserveDp = miniReserveDp,
         ).dp
     }
     val idleHeight = if (idleStatus) 32.dp * scale else 30.dp * scale
@@ -232,6 +248,7 @@ fun IslandView(
             screenWidthDp = ui.screenWidthDp,
             widthScale = widthScale,
             manualGapDp = holeOffsetDp,
+            reserveDp = miniReserveDp,
         ).dp
     } else {
         minOf(220.dp * scale * widthScale, compactMaxWidth)
@@ -291,19 +308,47 @@ fun IslandView(
         idle -> idleHeight
         else -> compactHeight
     }
-    LaunchedEffect(targetWidth, targetHeight, windowGapShift, verticalPill) {
+    // v1.3.8: 미니 원은 알약 옆에 붙어 창 내용을 넓힙니다. 알약의 30dp 홀은 그대로 두고
+    // 원만 오른쪽(자리가 없으면 왼쪽)으로 나가도록 창 보정값을 다시 계산합니다.
+    val miniLayout = if (miniVisible) {
+        val pillWidthNow = if (idle) idleWidth.value else compactWidth.value
+        MiniBubble.horizontalLayout(
+            pillWidthDp = pillWidthNow,
+            holeCenterInPillDp = pillWidthNow / 2f - gapShift,
+            scale = scale,
+            screenWidthDp = ui.screenWidthDp,
+            offsetXDp = ui.offsetX.toFloat(),
+        )
+    } else {
+        null
+    }
+    LaunchedEffect(targetWidth, targetHeight, windowGapShift, verticalPill, miniLayout) {
         if (!verticalPill && targetWidth.value > 0f) {
-            // 가로 알약: 카메라 홀은 가운데 30dp 자리입니다. 창 보정값(gapShift)을 반영해
-            // 홀 중심이 알약 안 어디에 있는지(dp)를 알려 줍니다.
-            onIslandMetrics?.invoke(
-                IslandMetrics(
-                    widthDp = targetWidth.value,
-                    heightDp = targetHeight.value,
-                    gapCenterXDp = targetWidth.value / 2f - windowGapShift,
-                    gapCenterYDp = targetHeight.value / 2f,
-                    windowShiftDp = windowGapShift,
+            if (miniLayout != null) {
+                // 미니 원이 붙으면 창은 알약 + 간격 + 원 만큼 넓어집니다. 홀 중심은 그 안에서
+                // 알약 쪽에 있고, 넓어진 만큼 창을 옮겨 홀은 화면 제자리에 남깁니다.
+                onIslandMetrics?.invoke(
+                    IslandMetrics(
+                        widthDp = miniLayout.contentWidthDp,
+                        heightDp = targetHeight.value,
+                        gapCenterXDp = miniLayout.holeCenterXDp,
+                        gapCenterYDp = targetHeight.value / 2f,
+                        windowShiftDp = miniLayout.windowShiftDp,
+                    )
                 )
-            )
+            } else {
+                // 가로 알약: 카메라 홀은 가운데 30dp 자리입니다. 창 보정값(gapShift)을 반영해
+                // 홀 중심이 알약 안 어디에 있는지(dp)를 알려 줍니다.
+                onIslandMetrics?.invoke(
+                    IslandMetrics(
+                        widthDp = targetWidth.value,
+                        heightDp = targetHeight.value,
+                        gapCenterXDp = targetWidth.value / 2f - windowGapShift,
+                        gapCenterYDp = targetHeight.value / 2f,
+                        windowShiftDp = windowGapShift,
+                    )
+                )
+            }
         }
     }
     val targetRadius = when {
@@ -345,8 +390,20 @@ fun IslandView(
             onAlbumStep = onAlbumStep,
             onOpenAlbum = onOpenAlbum,
             onMetrics = onIslandMetrics,
+            // 옆면 기둥에서는 미니 원이 기둥 **아래**에 붙습니다(v1.3.8).
+            mini = miniData?.takeIf { !albumMode },
+            onMiniTap = onMiniTap,
         )
     } else {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (miniLayout != null && miniLayout.side == MiniBubbleSide.LEFT) {
+            MiniBubbleSlot(
+                data = miniData ?: data,
+                layout = miniLayout,
+                scale = scale,
+                onTap = onMiniTap,
+            )
+        }
     Box(
         modifier = Modifier
             // 서랍이 열려 창이 서랍 폭만큼 넓을 때는 알약만 홀 쪽으로 옮깁니다.
@@ -442,6 +499,16 @@ fun IslandView(
             }
         }
     }
+        // v1.3.8: 2순위 활동은 알약 오른쪽에 6~8dp 떨어져 따로 떠 있습니다.
+        if (miniLayout != null && miniLayout.side == MiniBubbleSide.RIGHT) {
+            MiniBubbleSlot(
+                data = miniData ?: data,
+                layout = miniLayout,
+                scale = scale,
+                onTap = onMiniTap,
+            )
+        }
+    }
     }
 
             // 꾹 눌러 열린 앱 서랍 — 알약 아래로 펼쳐집니다.
@@ -492,6 +559,187 @@ private fun PageDots(count: Int, index: Int, scale: Float, modifier: Modifier = 
                         if (dot == index) Color.White.copy(alpha = 0.90f)
                         else Color.White.copy(alpha = 0.30f)
                     )
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------ 분리형 미니 원 (v1.3.8)
+
+/**
+ * 메인 알약 옆에 따로 떠 있는 **2순위 활동** 원.
+ *
+ * 알약과 6~8dp([MiniBubble.GAP_DP]) 떨어져 놓이고, 탭하면 그 활동이 메인으로 올라와 확장
+ * 카드가 열립니다. 좌우 자리·지름은 좁은 화면에서도 화면 밖으로 나가지 않도록 [MiniBubble] 이
+ * 미리 계산해 둔 값을 그대로 씁니다.
+ */
+@Composable
+private fun MiniBubbleSlot(
+    data: IslandData,
+    layout: MiniBubbleLayout,
+    scale: Float,
+    onTap: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (layout.side == MiniBubbleSide.LEFT) {
+            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap)
+            Spacer(Modifier.width(layout.gapDp.dp))
+        } else {
+            Spacer(Modifier.width(layout.gapDp.dp))
+            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap)
+        }
+    }
+}
+
+/**
+ * 떨어진 미니 원 하나 — 알약과 같은 리얼 블랙·같은 테두리로 '형제'처럼 보입니다.
+ *
+ * 나타날 때 스프링으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의 아이콘으로 새로 튉니다.
+ */
+@Composable
+private fun MiniBubbleCircle(
+    data: IslandData,
+    diameterDp: Dp,
+    scale: Float,
+    onTap: () -> Unit,
+) {
+    var born by remember(data.key, data.mode) { mutableStateOf(false) }
+    LaunchedEffect(data.key, data.mode) { born = true }
+    val pop by animateFloatAsState(
+        targetValue = if (born) 1f else 0.35f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 640f),
+        label = "miniBubblePop",
+    )
+    val fade by animateFloatAsState(
+        targetValue = if (born) 1f else 0f,
+        animationSpec = tween(110),
+        label = "miniBubbleFade",
+    )
+    Box(
+        modifier = Modifier
+            .size(diameterDp)
+            .graphicsLayer {
+                scaleX = pop
+                scaleY = pop
+                alpha = fade
+            }
+            .clip(CircleShape)
+            .background(IslandBlack)
+            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onTap() },
+        contentAlignment = Alignment.Center,
+    ) {
+        MiniBubbleIcon(data, diameterDp)
+        if (data.mode == IslandMode.NOTIFICATION) {
+            // 새 알림 표시 — 원 오른쪽 위의 아주 작은 점.
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 1.dp * scale, end = 1.dp * scale)
+                    .size(5.dp * scale)
+                    .clip(CircleShape)
+                    .background(Amber)
+            )
+        }
+    }
+}
+
+/** 미니 원 안의 아이콘 — 한눈에 어떤 활동인지 알아보게 모드별로 다릅니다. */
+@Composable
+private fun MiniBubbleIcon(data: IslandData, diameterDp: Dp) {
+    val inner = diameterDp * 0.62f
+    when (data.mode) {
+        // 재생 중인 음악 — 알약과 같은 초록 이퀄라이저.
+        IslandMode.MUSIC -> Equalizer(
+            playing = data.isPlaying,
+            color = Green,
+            height = diameterDp * 0.34f,
+        )
+        // 타이머 — 남은 비율 고리 + 시계.
+        IslandMode.TIMER -> Box(contentAlignment = Alignment.Center) {
+            MiniRing(
+                progress = if (data.timerTotalSec > 0) {
+                    data.timerRemainingSec.toFloat() / data.timerTotalSec.toFloat()
+                } else {
+                    0f
+                },
+                color = Amber,
+                diameterDp = diameterDp,
+            )
+            Text("⏱", fontSize = (diameterDp.value * 0.30f).sp)
+        }
+        // 충전 — 초록 번개.
+        IslandMode.CHARGING -> StatusGlyph(MiniGlyph.BOLT, inner, Green)
+        // 내비·배달·호출 — 진행률 고리 + 종류 아이콘.
+        IslandMode.LIVE -> Box(contentAlignment = Alignment.Center) {
+            MiniRing(
+                progress = data.progressFraction,
+                color = liveAccent(data.liveKind),
+                diameterDp = diameterDp,
+            )
+            Text(data.glyph.ifEmpty { "🧭" }, fontSize = (diameterDp.value * 0.30f).sp)
+        }
+        // 알림 — 앱 아이콘(있으면) 아니면 알림 글자. 새 알림 점은 [MiniBubbleCircle] 이 그립니다.
+        IslandMode.NOTIFICATION -> {
+            val icon = data.icon
+            if (icon != null) {
+                Image(
+                    bitmap = icon.asImageBitmap(),
+                    contentDescription = data.appLabel,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(inner)
+                        .clip(RoundedCornerShape(inner * 0.28f)),
+                )
+            } else {
+                Text(
+                    text = data.glyph.ifEmpty { "💬" },
+                    fontSize = (diameterDp.value * 0.36f).sp,
+                )
+            }
+        }
+        // 블루투스 — 이어폰·워치 등 기기 아이콘.
+        IslandMode.BLUETOOTH -> Text(
+            text = data.glyph.ifEmpty { "🔵" },
+            fontSize = (diameterDp.value * 0.36f).sp,
+        )
+        else -> Text(
+            text = "•",
+            color = MutedText,
+            fontSize = (diameterDp.value * 0.40f).sp,
+        )
+    }
+}
+
+/** 원 가장자리를 따라 도는 가는 진행 고리 — 타이머 남은 양·내비 진행률. */
+@Composable
+private fun MiniRing(progress: Float, color: Color, diameterDp: Dp) {
+    val fraction = if (progress.isNaN()) 0f else progress.coerceIn(0f, 1f)
+    Canvas(Modifier.size(diameterDp)) {
+        val stroke = size.minDimension * 0.075f
+        val inset = stroke / 2f + size.minDimension * 0.05f
+        val ringSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+        drawArc(
+            color = color.copy(alpha = 0.26f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = ringSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        if (fraction > 0f) {
+            drawArc(
+                color = color,
+                startAngle = -90f,
+                sweepAngle = 360f * fraction,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = ringSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
         }
     }
@@ -1565,6 +1813,9 @@ private fun VerticalIslandPill(
     onAlbumStep: (Int) -> Unit,
     onOpenAlbum: () -> Unit,
     onMetrics: ((IslandMetrics) -> Unit)?,
+    /** 옆면 기둥 **아래**에 붙는 미니 원(2순위 활동, v1.3.8). null 이면 기둥만 그립니다. */
+    mini: IslandData? = null,
+    onMiniTap: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val status = data.status
@@ -1576,10 +1827,12 @@ private fun VerticalIslandPill(
 
     val gapDp = VerticalPill.gapHeightDp(scale)
     // 낮은 화면(멀티윈도우)에서도 기둥이 화면을 넘지 않게 세로 글자 줄 수를 줄입니다.
-    val maxTextChars = remember(ui.screenHeightDp, scale, idle) {
+    // v1.3.8: 기둥 아래 미니 원까지 함께 화면에 들어가도록 그 높이도 빼 둡니다.
+    val maxTextChars = remember(ui.screenHeightDp, scale, idle, mini != null) {
         VerticalPill.maxTextCharsForHeight(
             screenHeightDp = ui.screenHeightDp,
-            fixedHeightDp = gapDp + VerticalPill.COMPACT_CHROME_DP * scale,
+            fixedHeightDp = gapDp + VerticalPill.COMPACT_CHROME_DP * scale +
+                if (mini != null) MiniBubble.verticalExtraHeightDp(scale) else 0f,
             lineHeightDp = VerticalPill.TEXT_LINE_DP * scale,
             limit = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS,
         )
@@ -1587,15 +1840,19 @@ private fun VerticalIslandPill(
 
     // 그려진 기둥의 크기와 30dp 홀 중심(창 왼쪽 위 기준 px).
     var pillSize by remember { mutableStateOf(Size.Zero) }
+    var bundleSize by remember { mutableStateOf(Size.Zero) }
     var gapCenter by remember { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(pillSize, gapCenter) {
+    LaunchedEffect(pillSize, gapCenter, bundleSize) {
         val callback = metricsCallback ?: return@LaunchedEffect
         if (pillSize.width <= 0f || pillSize.height <= 0f) return@LaunchedEffect
+        val totalHeight = if (bundleSize.height > 0f) bundleSize.height else pillSize.height
+        val totalWidth = if (bundleSize.width > 0f) bundleSize.width else pillSize.width
         with(density) {
             callback(
                 IslandMetrics(
-                    widthDp = pillSize.width.toDp().value,
-                    heightDp = pillSize.height.toDp().value,
+                    widthDp = totalWidth.toDp().value,
+                    // 미니 원까지 포함한 높이 — 창을 화면 아래로 넘치지 않게 가두는 데 씁니다(v1.3.8).
+                    heightDp = totalHeight.toDp().value,
                     gapCenterXDp = gapCenter.x.toDp().value,
                     gapCenterYDp = gapCenter.y.toDp().value,
                 )
@@ -1603,6 +1860,12 @@ private fun VerticalIslandPill(
         }
     }
 
+    Column(
+        modifier = Modifier.onGloballyPositioned { coords ->
+            bundleSize = Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
     Column(
         modifier = Modifier
             .width(widthDp.dp)
@@ -1658,6 +1921,17 @@ private fun VerticalIslandPill(
                 }
         )
         VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)
+    }
+        // v1.3.8: 옆면 기둥에서는 2순위 활동이 기둥 아래에 조용히 떨어져 있습니다.
+        if (mini != null) {
+            Spacer(Modifier.height(MiniBubble.verticalGapDp(scale).dp))
+            MiniBubbleCircle(
+                data = mini,
+                diameterDp = MiniBubble.verticalDiameterDp(scale).dp,
+                scale = scale,
+                onTap = onMiniTap,
+            )
+        }
     }
 }
 

@@ -48,6 +48,7 @@ import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.HorizontalAnchor
 import com.example.foldisland.ui.IslandMetrics
 import com.example.foldisland.ui.IslandView
+import com.example.foldisland.ui.MiniBubble
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -508,6 +509,7 @@ class IslandOverlayService : Service() {
                     onCancelMemo = { endMemoEditing() },
                     onDeleteMemo = { id -> SnippetStore.removeMemo(id) },
                     onIslandMetrics = { metrics -> onIslandMetrics(metrics) },
+                    onMiniTap = { promoteSecondary() },
                 )
             }
         }
@@ -1232,6 +1234,29 @@ class IslandOverlayService : Service() {
         refreshIsland()
     }
 
+    /**
+     * 분리형 미니 원(v1.3.8)을 탭했을 때 — 그 2순위 활동을 메인 알약으로 올리고,
+     * 바로 확인·조작할 수 있도록 확장 카드를 엽니다.
+     *
+     * 예: 음악이 메인일 때 미니 원(알림)을 탭하면 알림이 메인으로 올라오고 답장 칩까지 펼쳐집니다.
+     */
+    private fun promoteSecondary() {
+        val items = IslandRepository.items
+        val target = MiniBubble.secondaryIndex(
+            items = items,
+            activeIndex = IslandRepository.index,
+            enabled = IslandPrefs.settings.miniBubble,
+        ) ?: return
+        val key = IslandRepository.keyOf(items[target])
+        if (albumActive) leaveAlbumForAlert()
+        if (drawerOpen) closeDrawer()
+        IslandRepository.select(key)
+        pendingSelectKey = null
+        refreshIsland()
+        setExpanded(true)
+        vibrateShort()
+    }
+
     private fun handleAction(action: IslandAction) {
         val current = IslandRepository.current
         when (action) {
@@ -1721,7 +1746,22 @@ class IslandOverlayService : Service() {
         }
         val count = IslandRepository.count.coerceAtLeast(1)
         val index = if (IslandRepository.count == 0) 0 else IslandRepository.index
-        uiState.update { it.copy(data = data, itemCount = count, activeIndex = index) }
+        // v1.3.8: 살아 있는 활동이 2개 이상이고 `분리형 미니 버블` 이 켜져 있으면,
+        // 2순위 활동을 알약 옆 작은 원으로 띄웁니다.
+        val secondaryIndex = MiniBubble.secondaryIndex(
+            items = IslandRepository.items,
+            activeIndex = index,
+            enabled = settings.miniBubble,
+        )
+        val secondary = secondaryIndex?.let { IslandRepository.items.getOrNull(it) }
+        uiState.update {
+            it.copy(
+                data = data,
+                itemCount = count,
+                activeIndex = index,
+                secondary = secondary,
+            )
+        }
     }
 
     private fun modeOf(scene: String): IslandMode = when (scene) {

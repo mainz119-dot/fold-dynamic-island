@@ -138,6 +138,14 @@ data class IslandUiState(
     val itemCount: Int = 1,
     /** 그중 지금 보여 주는 카드의 위치(0부터). */
     val activeIndex: Int = 0,
+    /**
+     * 메인 알약 옆에 분리해 띄우는 **2순위 활동**(v1.3.8).
+     *
+     * null 이면 미니 원을 그리지 않습니다. 서비스는 설정의 `분리형 미니 버블` 이 켜져 있고
+     * 살아 있는 카드가 2개 이상일 때만 2순위 카드를 채웁니다. 탭하면 이 카드가 메인으로 올라와
+     * 확장 카드가 열립니다(`IslandOverlayService.promoteSecondary`).
+     */
+    val secondary: IslandData? = null,
     /** 꾹 눌러 펼친 앱 서랍이 열려 있는지. */
     val drawerOpen: Boolean = false,
     /** 앱 서랍에 놓인 앱들(최대 5개). */

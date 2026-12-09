@@ -29,6 +29,24 @@ class IslandSettingsTest {
         assertNotEquals(IslandSettings().landscapeIsland, off.landscapeIsland)
     }
 
+    // ---------------------------------------- v1.3.8 분리형 미니 버블
+
+    @Test
+    fun `분리형 미니 버블은 기본으로 켜져 있다`() {
+        assertTrue(DEFAULT_MINI_BUBBLE)
+        assertTrue(IslandSettings().miniBubble)
+    }
+
+    @Test
+    fun `미니 버블을 끈 설정은 다른 토글과 섞이지 않는다`() {
+        val off = IslandSettings().copy(miniBubble = false)
+        assertEquals(false, off.miniBubble)
+        // 가로모드·시계 배터리 토글은 그대로입니다.
+        assertTrue(off.landscapeIsland)
+        assertTrue(off.showStatusBarInIdle)
+        assertEquals(true, IslandSettings().miniBubble)
+    }
+
     // ---------------------------------------- v1.3.7 가로 길이·카메라 홀 위치
 
     @Test

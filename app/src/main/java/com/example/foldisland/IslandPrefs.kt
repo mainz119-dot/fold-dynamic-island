@@ -10,6 +10,15 @@ import kotlinx.coroutines.flow.asStateFlow
 const val DEFAULT_LANDSCAPE_ISLAND = true
 
 /**
+ * `분리형 미니 버블` 토글의 기본값 — 켜 둡니다 (v1.3.8).
+ *
+ * 켜 두면 활동이 2개 이상일 때 2순위 활동이 알약 옆 작은 원으로 떨어져 뜨고,
+ * 탭하면 그 활동이 메인으로 올라옵니다. 끄면 예전처럼 알약 하나만 뜨고
+ * 좌우 스와이프로만 카드를 넘깁니다.
+ */
+const val DEFAULT_MINI_BUBBLE = true
+
+/**
  * 가로 길이 배율(`widthScale`)의 허용 범위 (v1.3.7).
  *
  * 알약의 **가로 폭에만** 곱해집니다 — 높이(32/36dp)·글자·아이콘 크기는 `scale` 만 따릅니다.
@@ -87,6 +96,8 @@ data class IslandSettings(
      * 어느 쪽이든 **펼친 메인 화면**은 항상 가로 알약입니다.
      */
     val landscapeIsland: Boolean = DEFAULT_LANDSCAPE_ISLAND,
+    /** 활동이 2개 이상일 때 2순위 활동을 알약 옆 작은 원으로 띄웁니다 (v1.3.8, 기본 ON). */
+    val miniBubble: Boolean = DEFAULT_MINI_BUBBLE,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -108,6 +119,7 @@ object IslandPrefs {
     private const val KEY_SHOW_CHARGING = "show_charging"
     private const val KEY_SHOW_STATUS_IN_IDLE = "show_status_in_idle"
     private const val KEY_LANDSCAPE_ISLAND = "landscape_island"
+    private const val KEY_MINI_BUBBLE = "mini_bubble"
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
@@ -149,6 +161,11 @@ object IslandPrefs {
     /** 커버 화면 가로 회전 시 옆면 90° 회전 알약을 쓸지 저장합니다. */
     fun setLandscapeIsland(enabled: Boolean) {
         commit { it.putBoolean(KEY_LANDSCAPE_ISLAND, enabled) }
+    }
+
+    /** 분리형 미니 버블(2순위 활동을 알약 옆 작은 원으로)을 쓸지 저장합니다 (v1.3.8). */
+    fun setMiniBubble(enabled: Boolean) {
+        commit { it.putBoolean(KEY_MINI_BUBBLE, enabled) }
     }
 
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
@@ -196,6 +213,7 @@ object IslandPrefs {
         showCharging = p.getBoolean(KEY_SHOW_CHARGING, true),
         showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
         landscapeIsland = p.getBoolean(KEY_LANDSCAPE_ISLAND, DEFAULT_LANDSCAPE_ISLAND),
+        miniBubble = p.getBoolean(KEY_MINI_BUBBLE, DEFAULT_MINI_BUBBLE),
         cover = ScreenProfile(
             offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
             offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),

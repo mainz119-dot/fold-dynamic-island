@@ -97,6 +97,7 @@ fun MainScreen(
     onPreviewSwipe: (Int) -> Unit,
     onPreviewReply: (String) -> Unit,
     onPreviewNotificationAction: (Int) -> Unit,
+    onPreviewMiniTap: () -> Unit,
     onRequestOverlay: () -> Unit,
     onOpenListenerSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -107,6 +108,7 @@ fun MainScreen(
     onShowChargingChange: (Boolean) -> Unit,
     onShowStatusChange: (Boolean) -> Unit,
     onLandscapeIslandChange: (Boolean) -> Unit,
+    onMiniBubbleChange: (Boolean) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
@@ -189,6 +191,7 @@ fun MainScreen(
             onPreviewSwipe = onPreviewSwipe,
             onPreviewReply = onPreviewReply,
             onPreviewNotificationAction = onPreviewNotificationAction,
+            onPreviewMiniTap = onPreviewMiniTap,
         )
 
         Panel {
@@ -296,6 +299,22 @@ fun MainScreen(
                 Switch(
                     checked = settings.landscapeIsland,
                     onCheckedChange = onLandscapeIslandChange,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("분리형 미니 버블", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "활동이 2개 이상일 때(음악 + 알림 등) 2순위 활동이 알약 옆 작은 원으로 떨어져 뜹니다. " +
+                            "그 원을 누르면 바로 확장되어 확인·조작할 수 있습니다. " +
+                            "끄면 예전처럼 알약 하나만 뜨고 좌우로 밀어 넘깁니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.miniBubble,
+                    onCheckedChange = onMiniBubbleChange,
                 )
             }
         }
@@ -647,6 +666,7 @@ private fun PreviewPanel(
     onPreviewSwipe: (Int) -> Unit,
     onPreviewReply: (String) -> Unit,
     onPreviewNotificationAction: (Int) -> Unit,
+    onPreviewMiniTap: () -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
     Box(
@@ -699,6 +719,7 @@ private fun PreviewPanel(
                         onSwipe = onPreviewSwipe,
                         onReply = onPreviewReply,
                         onNotificationAction = onPreviewNotificationAction,
+                        onMiniTap = onPreviewMiniTap,
                         onIslandMetrics = { metrics -> islandShiftDp = metrics.windowShiftDp },
                         modifier = Modifier
                             .padding(top = 4.dp)

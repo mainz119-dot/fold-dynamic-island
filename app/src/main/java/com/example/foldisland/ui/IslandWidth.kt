@@ -88,6 +88,8 @@ object IslandWidth {
      * @param widthScale 가로 길이만 늘이는 배율(v1.3.7, 0.7~1.8). 세로 두께에는 영향을 주지 않습니다.
      * @param manualGapDp 알약 안 카메라 홀 자리를 옮길 거리(dp, v1.3.7). 홀을 옮긴 만큼(2×) 폭도 늘려
      *   반대쪽 내용이 잘리지 않게 합니다([gapHoleSpacerDp]).
+     * @param reserveDp 알약 오른쪽에 비워 둘 자리(dp, v1.3.8). 분리형 미니 원이 떠 있을 때
+     *   그만큼 화면 폭을 덜 쓰게 해, 알약 + 간격 + 미니 원이 화면 밖으로 나가지 않습니다.
      */
     fun idleWidthDp(
         leftContentDp: Float,
@@ -96,6 +98,7 @@ object IslandWidth {
         screenWidthDp: Int,
         widthScale: Float = 1f,
         manualGapDp: Float = 0f,
+        reserveDp: Float = 0f,
     ): Float {
         val s = clampScale(scale)
         val w = clampWidthScale(widthScale)
@@ -103,7 +106,8 @@ object IslandWidth {
         val raw = (max(leftContentDp, 0f) + max(rightContentDp, 0f) + fixed) * w +
             gapHoleSpacerDp(manualGapDp)
         // 가로 배율을 크게 줘도 화면 폭(좌우 4dp)을 넘지 않습니다.
-        val max = (screenWidthDp - 8f).coerceAtLeast(1f)
+        // v1.3.8: 미니 원 자리를 미리 빼 두어 둘이 함께 화면에 들어갑니다.
+        val max = (screenWidthDp - 8f - max(reserveDp, 0f)).coerceAtLeast(1f)
         val min = minOf(IDLE_MIN_DP * s * w, max)
         return raw.coerceIn(min, max)
     }
@@ -150,6 +154,7 @@ object IslandWidth {
      * ([compactContentChars]). 0글자 → 240dp, 12글자 이상 → 296dp.
      *
      * `widthScale`(v1.3.7)은 가로 폭에만 곱해지고, `manualGapDp` 는 홀을 옮긴 만큼(2×) 폭을 늘립니다.
+     * `reserveDp`(v1.3.8)는 알약 오른쪽에 비워 둘 미니 원 자리입니다.
      */
     fun compactWidthDp(
         contentChars: Int,
@@ -157,6 +162,7 @@ object IslandWidth {
         screenWidthDp: Int,
         widthScale: Float = 1f,
         manualGapDp: Float = 0f,
+        reserveDp: Float = 0f,
     ): Float {
         val s = clampScale(scale)
         val w = clampWidthScale(widthScale)
@@ -164,7 +170,11 @@ object IslandWidth {
         val raw = (COMPACT_BASE_DP + chars * COMPACT_CHAR_DP) * s * w +
             gapHoleSpacerDp(manualGapDp)
         // 가로 배율을 크게 줘도 화면 폭(좌우 8dp)을 넘지 않습니다(v1.3.7).
-        val max = minOf(COMPACT_MAX_DP * s * w, (screenWidthDp - 16f).coerceAtLeast(1f))
+        // v1.3.8: 미니 원 자리를 함께 빼 두어 알약 + 원이 화면에 들어갑니다.
+        val max = minOf(
+            COMPACT_MAX_DP * s * w,
+            (screenWidthDp - 16f - max(reserveDp, 0f)).coerceAtLeast(1f),
+        )
         val min = minOf(COMPACT_BASE_DP * s * w, max)
         return raw.coerceIn(min, max)
     }

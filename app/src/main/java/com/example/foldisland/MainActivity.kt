@@ -31,6 +31,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.MainScreen
+import com.example.foldisland.ui.MiniBubble
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -244,6 +245,13 @@ class MainActivity : ComponentActivity() {
                 }
                 val activeIndex = previewIndex.coerceIn(0, previewItems.size - 1)
                 val previewData = previewItems[activeIndex]
+                // v1.3.8: 설정 미리보기에서도 2순위 활동이 알약 옆 떨어진 원으로 보입니다.
+                val previewSecondaryIndex = MiniBubble.secondaryIndex(
+                    items = previewItems,
+                    activeIndex = activeIndex,
+                    enabled = settings.miniBubble,
+                )
+                val previewSecondary = previewSecondaryIndex?.let { previewItems[it] }
                 val previewUi = IslandUiState(
                     data = previewData,
                     expanded = previewExpanded,
@@ -257,6 +265,7 @@ class MainActivity : ComponentActivity() {
                     cameraGapOffsetDp = profile.cameraGapOffsetDp,
                     itemCount = previewItems.size,
                     activeIndex = activeIndex,
+                    secondary = previewSecondary,
                 )
 
                 MainScreen(
@@ -301,6 +310,15 @@ class MainActivity : ComponentActivity() {
                             previewFeedback = previewData.key to "\"${action.title}\" · 시뮬레이션"
                         }
                     },
+                    // v1.3.8: 미리보기의 분리형 미니 원을 누르면 그 활동이 메인으로 올라옵니다.
+                    onPreviewMiniTap = {
+                        val target = previewSecondaryIndex
+                        if (target != null) {
+                            previewIndex = target
+                            previewExpanded = true
+                            previewFeedback = null
+                        }
+                    },
                     onRequestOverlay = { openOverlaySettings(context) },
                     onOpenListenerSettings = { openListenerSettings(context) },
                     onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
@@ -333,6 +351,7 @@ class MainActivity : ComponentActivity() {
                     onShowChargingChange = { IslandPrefs.setShowCharging(it) },
                     onShowStatusChange = { IslandPrefs.setShowStatusBarInIdle(it) },
                     onLandscapeIslandChange = { IslandPrefs.setLandscapeIsland(it) },
+                    onMiniBubbleChange = { IslandPrefs.setMiniBubble(it) },
                     onEditProfile = {
                         editingMain = it
                         previewExpanded = false
