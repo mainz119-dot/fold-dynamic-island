@@ -623,25 +623,33 @@ private fun MiniBubbleCircle(
                 scaleY = pop
                 alpha = fade
             }
-            .clip(CircleShape)
-            .background(IslandBlack)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) { onTap() },
         contentAlignment = Alignment.Center,
     ) {
-        MiniBubbleIcon(data, diameterDp)
+        // 원 몸통 — 알약과 같은 리얼 블랙 + 얇은 테두리.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(IslandBlack)
+                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            MiniBubbleIcon(data, diameterDp)
+        }
         if (data.mode == IslandMode.NOTIFICATION) {
-            // 새 알림 표시 — 원 오른쪽 위의 아주 작은 점.
+            // 새 알림 점 — 원 테두리에 걸려 보이도록 잘리지 않는 바깥 상자에 그립니다.
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 1.dp * scale, end = 1.dp * scale)
-                    .size(5.dp * scale)
+                    .offset(x = 1.dp, y = (-1).dp)
+                    .size(6.dp * scale)
                     .clip(CircleShape)
                     .background(Amber)
+                    .border(1.5.dp, IslandBlack, CircleShape)
             )
         }
     }
@@ -669,7 +677,7 @@ private fun MiniBubbleIcon(data: IslandData, diameterDp: Dp) {
                 color = Amber,
                 diameterDp = diameterDp,
             )
-            Text("⏱", fontSize = (diameterDp.value * 0.30f).sp)
+            Text("⏱", fontSize = (diameterDp.value * 0.32f).sp)
         }
         // 충전 — 초록 번개.
         IslandMode.CHARGING -> StatusGlyph(MiniGlyph.BOLT, inner, Green)
@@ -680,7 +688,7 @@ private fun MiniBubbleIcon(data: IslandData, diameterDp: Dp) {
                 color = liveAccent(data.liveKind),
                 diameterDp = diameterDp,
             )
-            Text(data.glyph.ifEmpty { "🧭" }, fontSize = (diameterDp.value * 0.30f).sp)
+            Text(data.glyph.ifEmpty { "🧭" }, fontSize = (diameterDp.value * 0.32f).sp)
         }
         // 알림 — 앱 아이콘(있으면) 아니면 알림 글자. 새 알림 점은 [MiniBubbleCircle] 이 그립니다.
         IslandMode.NOTIFICATION -> {
@@ -697,14 +705,14 @@ private fun MiniBubbleIcon(data: IslandData, diameterDp: Dp) {
             } else {
                 Text(
                     text = data.glyph.ifEmpty { "💬" },
-                    fontSize = (diameterDp.value * 0.36f).sp,
+                    fontSize = (diameterDp.value * 0.42f).sp,
                 )
             }
         }
         // 블루투스 — 이어폰·워치 등 기기 아이콘.
         IslandMode.BLUETOOTH -> Text(
             text = data.glyph.ifEmpty { "🔵" },
-            fontSize = (diameterDp.value * 0.36f).sp,
+            fontSize = (diameterDp.value * 0.42f).sp,
         )
         else -> Text(
             text = "•",
