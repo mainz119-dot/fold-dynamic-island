@@ -47,6 +47,30 @@ class IslandSettingsTest {
         assertEquals(true, IslandSettings().miniBubble)
     }
 
+    // ---------------------------------------- v1.4.0 무지개 테두리
+
+    @Test
+    fun `무지개 테두리 두 토글은 기본으로 켜져 있다`() {
+        assertTrue(DEFAULT_RAINBOW_NOTIFICATION)
+        assertTrue(DEFAULT_RAINBOW_MUSIC)
+        val settings = IslandSettings()
+        assertTrue(settings.rainbowNotification)
+        assertTrue(settings.rainbowMusic)
+    }
+
+    @Test
+    fun `무지개 토글은 서로 섞이지 않는다`() {
+        val notificationOff = IslandSettings().copy(rainbowNotification = false)
+        assertEquals(false, notificationOff.rainbowNotification)
+        // 음악 토글·미니 버블은 그대로입니다.
+        assertTrue(notificationOff.rainbowMusic)
+        assertTrue(notificationOff.miniBubble)
+
+        val musicOff = IslandSettings().copy(rainbowMusic = false)
+        assertEquals(false, musicOff.rainbowMusic)
+        assertTrue(musicOff.rainbowNotification)
+    }
+
     // ---------------------------------------- v1.3.7 가로 길이·카메라 홀 위치
 
     @Test

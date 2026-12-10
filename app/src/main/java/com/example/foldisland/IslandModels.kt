@@ -169,6 +169,18 @@ data class IslandUiState(
     val pillOrientation: PillOrientation = PillOrientation.HORIZONTAL,
     /** 지금 카메라 컷아웃이 놓인 변. 세로 기둥을 화면 어느 쪽에 붙일지 정하는 데 씁니다. */
     val cutoutSide: CutoutSide = CutoutSide.NONE,
+    /**
+     * 새 알림이 도착한 시각(ms) — 무지개 빛 펄스의 시작점 (v1.4.0).
+     *
+     * 0 이면 펄스가 없습니다. 값이 **바뀔 때마다** 알약이 펄스를 새로 시작하므로, 알림이 연달아
+     * 오면 타이머가 리셋됩니다([com.example.foldisland.ui.RainbowBorder.nextPulseAt]).
+     * 펄스가 끝나도 값을 지우지 않습니다 — 화면은 스스로 3.8초를 세고 꺼집니다.
+     */
+    val rainbowPulseAt: Long = 0L,
+    /** 설정 `알림 무지개 테두리` (v1.4.0, 기본 ON) — 새 알림이 올 때 무지개 빛이 한 바퀴 돕니다. */
+    val rainbowNotification: Boolean = true,
+    /** 설정 `음악 무지개 테두리` (v1.4.0, 기본 ON) — 음악이 재생되는 동안 테두리가 계속 돕니다. */
+    val rainbowMusic: Boolean = true,
     /** 화면이 가로로 돌아가 있는지. */
     val landscape: Boolean = false,
     /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(dp) — 확장 카드를 들이는 거리. */

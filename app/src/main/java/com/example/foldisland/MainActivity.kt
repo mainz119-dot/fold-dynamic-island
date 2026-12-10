@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.foldisland.ui.FoldIslandTheme
 import com.example.foldisland.ui.MainScreen
 import com.example.foldisland.ui.MiniBubble
+import com.example.foldisland.ui.RainbowBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -115,6 +116,8 @@ class MainActivity : ComponentActivity() {
                 var previewIndex by remember { mutableStateOf(0) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }
                 var previewMusicPlaying by remember { mutableStateOf(true) }
+                // v1.4.0: 미리보기에서 알림 장면을 켜면 알약에 무지개 펄스가 한 번 돕니다.
+                var previewRainbowPulseAt by remember { mutableStateOf(0L) }
                 var previewFeedback by remember { mutableStateOf<Pair<String, String>?>(null) }
 
                 // 미리보기 기본 상태에도 실제 기기 시계·배터리·날씨·Wi-Fi·소리·알람 상태를 보여 줍니다.
@@ -266,6 +269,9 @@ class MainActivity : ComponentActivity() {
                     itemCount = previewItems.size,
                     activeIndex = activeIndex,
                     secondary = previewSecondary,
+                    rainbowPulseAt = previewRainbowPulseAt,
+                    rainbowNotification = settings.rainbowNotification,
+                    rainbowMusic = settings.rainbowMusic,
                 )
 
                 MainScreen(
@@ -352,6 +358,8 @@ class MainActivity : ComponentActivity() {
                     onShowStatusChange = { IslandPrefs.setShowStatusBarInIdle(it) },
                     onLandscapeIslandChange = { IslandPrefs.setLandscapeIsland(it) },
                     onMiniBubbleChange = { IslandPrefs.setMiniBubble(it) },
+                    onRainbowNotificationChange = { IslandPrefs.setRainbowNotification(it) },
+                    onRainbowMusicChange = { IslandPrefs.setRainbowMusic(it) },
                     onEditProfile = {
                         editingMain = it
                         previewExpanded = false
@@ -366,6 +374,13 @@ class MainActivity : ComponentActivity() {
                         previewFeedback = null
                         if (!wasActive) {
                             if (scene == IslandSimulation.TIMER) previewTimerRemaining = 142
+                            // v1.4.0: 알림 장면을 켜면 미리보기 알약에도 무지개 펄스가 돕니다.
+                            if (scene == IslandSimulation.NOTIFY || scene == IslandSimulation.REPLY) {
+                                previewRainbowPulseAt = RainbowBorder.nextPulseAt(
+                                    previewRainbowPulseAt,
+                                    System.currentTimeMillis(),
+                                )
+                            }
                             previewIndex = IslandSimulation.all.filter { next.contains(it) }
                                 .indexOf(scene)
                                 .coerceAtLeast(0)

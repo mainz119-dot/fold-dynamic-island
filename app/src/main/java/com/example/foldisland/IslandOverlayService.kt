@@ -49,6 +49,7 @@ import com.example.foldisland.ui.HorizontalAnchor
 import com.example.foldisland.ui.IslandMetrics
 import com.example.foldisland.ui.IslandView
 import com.example.foldisland.ui.MiniBubble
+import com.example.foldisland.ui.RainbowBorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -169,6 +170,14 @@ class IslandOverlayService : Service() {
     private var expanded = false
     private var simulatedScenes = linkedSetOf<String>()
     private var simulatedPlaying = true
+    /**
+     * 무지개 빛 펄스의 시작 시각(ms) (v1.4.0).
+     *
+     * 새 알림이 도착할 때마다 값이 **새로 잡혀** 알약의 3.8초 타이머가 리셋됩니다.
+     * 펄스가 끝난 뒤에도 값을 지우지 않습니다 — 지우면 화면이 같은 시각을 다시 받을 때
+     * 펄스가 다시 시작되므로, 화면이 스스로 세고 꺼지는 편이 안전합니다.
+     */
+    private var rainbowPulseAt = 0L
     private var timerEndAt = 0L
     private var timerTotalSec = 0
     private var batteryPercent = -1
@@ -341,6 +350,8 @@ class IslandOverlayService : Service() {
             drawerTab = drawerTab,
             snippets = SnippetStore.snippets.value,
             memos = SnippetStore.memos.value,
+            rainbowNotification = IslandPrefs.settings.rainbowNotification,
+            rainbowMusic = IslandPrefs.settings.rainbowMusic,
         )
 
         registerComponentCallbacks(this)
@@ -815,6 +826,11 @@ class IslandOverlayService : Service() {
         val targetY = target.y
 
         if (!animated) {
+            // v1.4.0: 바뀐 것이 없으면 창을 다시 잡지 않습니다.
+            // v1.3.9 는 서랍이 자라는 동안 `onIslandMetrics` 가 프레임마다 `settleWindowSize()` 를
+            // 불러 여기까지 왔고, 값이 같은데도 `updateViewLayout` 을 호출해 창을 다시 배치했습니다.
+            // 그 반복되는 창 재배치가 서랍의 위아래 튐·잔상의 원인이었습니다.
+            if (params.x == targetX && params.y == targetY) return
             params.x = targetX
             params.y = targetY
             runCatching { activeWindowManager.updateViewLayout(view, params) }
@@ -823,6 +839,8 @@ class IslandOverlayService : Service() {
 
         val startX = params.x
         val startY = params.y
+        // 움직일 거리가 없으면 260ms 애니메이터를 돌리지 않습니다(프레임마다 updateViewLayout 방지).
+        if (startX == targetX && startY == targetY) return
         val animator = ValueAnimator.ofFloat(0f, 1f)
         animator.duration = 260L
         animator.interpolator = DecelerateInterpolator()
@@ -873,6 +891,9 @@ class IslandOverlayService : Service() {
                         scale = profile.scale,
                         widthScale = profile.widthScale,
                         cameraGapOffsetDp = profile.cameraGapOffsetDp,
+                        // v1.4.0 무지개 테두리 설정 — 바꾸면 그 자리에서 빛이 꺼지거나 켜집니다.
+                        rainbowNotification = settings.rainbowNotification,
+                        rainbowMusic = settings.rainbowMusic,
                     )
                 }
                 applyWindowPosition(animated = false)
@@ -969,6 +990,12 @@ class IslandOverlayService : Service() {
      * 경우에는 불리지 않으므로, 앨범을 보는 도중 저절로 접히지 않습니다.
      */
     private fun onNewAlert(key: String) {
+        // v1.4.0: 새 알림이 도착하면 알약 외곽선에 무지개 빛이 한 바퀴 돕니다.
+        // 알림이 연달아 오면 [RainbowBorder.nextPulseAt] 이 시작 시각을 새로 잡아 타이머를 리셋합니다.
+        if (key.startsWith("ntf:")) {
+            rainbowPulseAt = RainbowBorder.nextPulseAt(rainbowPulseAt, System.currentTimeMillis())
+            uiState.update { it.copy(rainbowPulseAt = rainbowPulseAt) }
+        }
         // refreshIsland() 안에서 곧바로 새 카드가 선택되도록 먼저 기억합니다.
         pendingSelectKey = key
         closeDrawer()

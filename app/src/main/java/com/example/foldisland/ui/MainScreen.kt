@@ -109,6 +109,8 @@ fun MainScreen(
     onShowStatusChange: (Boolean) -> Unit,
     onLandscapeIslandChange: (Boolean) -> Unit,
     onMiniBubbleChange: (Boolean) -> Unit,
+    onRainbowNotificationChange: (Boolean) -> Unit,
+    onRainbowMusicChange: (Boolean) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
@@ -315,6 +317,38 @@ fun MainScreen(
                 Switch(
                     checked = settings.miniBubble,
                     onCheckedChange = onMiniBubbleChange,
+                )
+            }
+            // ------------------------------------------------ v1.4.0 무지개 테두리 빛
+            // 알약(pill)이 접혀 있을 때만 둘레에 빛이 돕니다. 펼친 카드·앱 서랍에서는 숨습니다.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("🌈 알림 무지개 테두리", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "새 알림이 도착하면 알약 외곽선을 따라 무지개 빛이 약 3.8초 돌고 부드럽게 사라집니다. " +
+                            "알림이 연달아 오면 처음부터 다시 돕니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.rainbowNotification,
+                    onCheckedChange = onRainbowNotificationChange,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("🎵 음악 무지개 테두리", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "음악이 재생되는 동안 알약 주위의 무지개 빛이 계속 돕니다. " +
+                            "일시정지·종료하면 빛이 느려지면서 자연스럽게 사라집니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.rainbowMusic,
+                    onCheckedChange = onRainbowMusicChange,
                 )
             }
         }

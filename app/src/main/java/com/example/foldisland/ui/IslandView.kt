@@ -337,7 +337,16 @@ fun IslandView(
         stiffness = IslandMotion.SPRING_STIFFNESS,
     )
     val drawerSizeSpring = spring<IntSize>(
-        dampingRatio = IslandMotion.SPRING_DAMPING_RATIO,
+        // v1.4.0: 서랍 높이는 **감쇠비 1.0(임계 감쇠)** — 튀지 않으면서 스프링의 부드러운
+        // 가속·감속은 그대로입니다. 카드용 0.78 은 높이가 큰(≈230dp) 서랍에서 최종 높이를
+        // 넘겼다 돌아오며 창 높이까지 흔들어 "위아래로 튀는" 모습이 됐습니다.
+        dampingRatio = IslandMotion.DRAWER_SPRING_DAMPING_RATIO,
+        stiffness = IslandMotion.SPRING_STIFFNESS,
+    )
+    // 서랍 폭·곡률도 같은 이유로 넘치지 않는 스프링을 씁니다 — 폭이 최종값을 살짝 넘었다
+    // 줄면 창(서피스) 폭까지 함께 흔들려 좌우 잔상이 생깁니다.
+    val drawerSpringDp = spring<Dp>(
+        dampingRatio = IslandMotion.DRAWER_SPRING_DAMPING_RATIO,
         stiffness = IslandMotion.SPRING_STIFFNESS,
     )
     val width by animateDpAsState(targetValue = targetWidth, animationSpec = springSpec, label = "islandWidth")
@@ -366,25 +375,44 @@ fun IslandView(
             ui.screenWidthDp / 2f + ui.offsetX + windowGapShift
         },
     ).dp
+    val drawerStartWidth = IslandMotion.drawerStartWidthDp(pillWidthDpNow.value, drawerFullWidth.value).dp
     val drawerWidth by animateDpAsState(
         // 닫혀 있을 때는 알약 폭(다 열린 폭보다 넓을 수는 없음)에 머무릅니다 — 다음에 열 때
         // 바로 이 값에서 출발하므로 첫 프레임에 창 폭이 튀지 않습니다.
-        targetValue = if (ui.drawerOpen) {
-            drawerFullWidth
-        } else {
-            IslandMotion.drawerStartWidthDp(pillWidthDpNow.value, drawerFullWidth.value).dp
-        },
-        animationSpec = springSpec,
+        targetValue = if (ui.drawerOpen) drawerFullWidth else drawerStartWidth,
+        animationSpec = drawerSpringDp,
         label = "drawerWidth",
     )
     val drawerRadius by animateDpAsState(
         targetValue = if (ui.drawerOpen) IslandMotion.DRAWER_CORNER_RADIUS_DP.dp * scale else targetRadius,
-        animationSpec = springSpec,
+        animationSpec = drawerSpringDp,
         label = "drawerRadius",
+    )
+    // v1.4.0: 서랍 **내용**(탭·아이콘·목록)만 카드처럼 늦게 나타나고 빠르게 사라집니다.
+    // 검은 몸통은 페이드하지 않습니다 — 몸통까지 함께 페이드하면 열고 닫는 동안 반투명한 검은
+    // 상자가 뒤 화면을 비쳐 "잔상"처럼 보였습니다(카드는 몸통이 늘 불투명합니다).
+    val drawerContentAlpha by animateFloatAsState(
+        targetValue = if (ui.drawerOpen) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (ui.drawerOpen) {
+                IslandMotion.CONTENT_FADE_IN_MS
+            } else {
+                IslandMotion.CONTENT_FADE_OUT_MS
+            },
+            delayMillis = if (ui.drawerOpen) IslandMotion.CONTENT_FADE_IN_DELAY_MS else 0,
+        ),
+        label = "drawerContentAlpha",
     )
 
     // 창(오버레이)이 알약과 서랍을 함께 정확히 감싸도록 크기·홀 중심을 알려 줍니다.
-    LaunchedEffect(targetWidth, targetHeight, drawerWidth, windowGapShift, verticalPill, miniLayout) {
+    //
+    // v1.4.0: 창에 알려 주는 폭은 **목표 폭**(서랍이 다 열린 폭 또는 알약 폭)입니다. v1.3.9 는
+    // 스프링 중간값(`drawerWidth`)을 알려 주었는데, 이 값이 프레임마다 바뀌어 서비스의
+    // `onIslandMetrics` 가 매 프레임 돌고 `WindowManager.updateViewLayout` 까지 불렸습니다.
+    // 그 창 리사이즈가 서랍을 위아래로 튀게 하고 잔상을 남겼습니다(알림 카드는 `targetWidth` 라는
+    // 목표값만 알려 주어 애니메이션 중에는 창을 건드리지 않습니다 — 같은 방식으로 맞춥니다).
+    val drawerWindowWidth = if (ui.drawerOpen) drawerFullWidth else drawerStartWidth
+    LaunchedEffect(targetWidth, targetHeight, drawerWindowWidth, windowGapShift, verticalPill, miniLayout) {
         if (!verticalPill && targetWidth.value > 0f) {
             if (miniLayout != null) {
                 // 미니 원이 붙으면 창은 알약 + 간격 + 원 만큼 넓어집니다. 홀 중심은 그 안에서
@@ -405,7 +433,7 @@ fun IslandView(
                 // 않습니다 — 알약이 제자리에 남는 이유입니다(v1.3.9).
                 val box = IslandMotion.drawerBox(
                     pillWidthDp = targetWidth.value,
-                    drawerWidthDp = drawerWidth.value,
+                    drawerWidthDp = drawerWindowWidth.value,
                     gapShiftDp = windowGapShift,
                 )
                 onIslandMetrics?.invoke(
@@ -560,6 +588,19 @@ fun IslandView(
                 }
             }
         }
+
+        // v1.4.0: 알약 외곽선을 따라 도는 무지개 빛(엣지 라이팅). 콘텐츠 위에 얇게 얹기만 해서
+        // 글자·아이콘·카메라 홀을 가리지 않습니다. 펼친 카드·앱 서랍에서는 스스로 숨습니다.
+        RainbowPillRim(
+            modifier = Modifier.matchParentSize(),
+            cornerRadiusDp = radius.value,
+            pulseAt = ui.rainbowPulseAt,
+            pulseEnabled = ui.rainbowNotification,
+            musicEnabled = ui.rainbowMusic,
+            mode = data.mode,
+            playing = data.isPlaying,
+            allowed = RainbowBorder.collapsed(ui.expanded, ui.drawerOpen),
+        )
     }
         // v1.3.8: 2순위 활동은 알약 오른쪽에 6~8dp 떨어져 따로 떠 있습니다.
         if (miniLayout != null && miniLayout.side == MiniBubbleSide.RIGHT) {
@@ -573,21 +614,18 @@ fun IslandView(
     }
     }
 
-            // 꾹 눌러 열린 앱 서랍 — 알약 아래로 펼쳐집니다 (v1.3.9).
-            // 알림 카드를 펼칠 때와 **같은 규칙**입니다: 카드와 같은 스프링으로 높이가 자라고
-            // (dampingRatio 0.78 / stiffness 380), 내용은 80ms 늦게 220ms 동안 나타나며,
-            // 접힐 때는 80ms 만에 빠집니다. 폭은 [drawerWidth] 가 알약 폭에서 스프링으로 넓혀,
-            // 창(오버레이) 폭이 한 프레임에 튀지 않습니다.
+            // 꾹 눌러 열린 앱 서랍 — 알약 아래로 펼쳐집니다 (v1.3.9 → v1.4.0).
+            // 알림 카드를 펼칠 때와 **같은 규칙**입니다: 카드처럼 스프링으로 높이가 자라고,
+            // 내용만 80ms 늦게 220ms 동안 나타나며 접힐 때는 80ms 만에 빠집니다.
+            // v1.4.0: (1) 몸통(검은 배경)은 **페이드 없이** 크기만 스프링으로 바뀍니다 —
+            //            v1.3.9 는 몸통까지 페이드해 반투명 검은 상자가 자라며 잔상을 남겼습니다.
+            //         (2) 높이는 감쇠비 1.0 스프링으로 튜지 않습니다(카드용 0.78 은 큰 패널에서
+            //            최종 높이를 넘겼다 돌아와 위아래로 튀었습니다).
+            //         (3) 창(오버레이)에는 목표 폭만 알려 주어, 자라는 동안 창을 다시 잡지 않습니다.
             androidx.compose.animation.AnimatedVisibility(
                 visible = ui.drawerOpen,
-                enter = fadeIn(
-                    tween(
-                        IslandMotion.CONTENT_FADE_IN_MS,
-                        delayMillis = IslandMotion.CONTENT_FADE_IN_DELAY_MS,
-                    )
-                ) + expandVertically(animationSpec = drawerSizeSpring),
-                exit = fadeOut(tween(IslandMotion.CONTENT_FADE_OUT_MS)) +
-                    shrinkVertically(animationSpec = drawerSizeSpring),
+                enter = expandVertically(animationSpec = drawerSizeSpring),
+                exit = shrinkVertically(animationSpec = drawerSizeSpring),
             ) {
                 DrawerPanel(
                     apps = ui.drawerApps,
@@ -598,6 +636,7 @@ fun IslandView(
                     memoEditingId = ui.memoEditingId,
                     memoEditingText = ui.memoEditingText,
                     scale = scale,
+                    contentAlpha = drawerContentAlpha,
                     width = drawerWidth,
                     contentWidth = drawerFullWidth,
                     radius = drawerRadius,
@@ -1948,6 +1987,8 @@ private fun VerticalIslandPill(
         },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+    // v1.4.0: 옆면 세로 기둥도 같은 무지개 테두리 빛이 돕니다 — 폭의 절반을 반지름으로 쓴 캡슐.
+    Box {
     Column(
         modifier = Modifier
             .width(widthDp.dp)
@@ -2003,6 +2044,18 @@ private fun VerticalIslandPill(
                 }
         )
         VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)
+    }
+        // v1.4.0: 같은 무지개 테두리 빛 — 세로 기둥의 곡률(폭의 절반)을 그대로 따릅니다.
+        RainbowPillRim(
+            modifier = Modifier.matchParentSize(),
+            cornerRadiusDp = widthDp / 2f,
+            pulseAt = ui.rainbowPulseAt,
+            pulseEnabled = ui.rainbowNotification,
+            musicEnabled = ui.rainbowMusic,
+            mode = data.mode,
+            playing = data.isPlaying,
+            allowed = RainbowBorder.collapsed(ui.expanded, ui.drawerOpen),
+        )
     }
         // v1.3.8: 옆면 기둥에서는 2순위 활동이 기둥 아래에 조용히 떨어져 있습니다.
         if (mini != null) {
@@ -2794,6 +2847,13 @@ private fun DrawerPanel(
     memoEditingId: String?,
     memoEditingText: String,
     scale: Float,
+    /**
+     * 서랍 **내용**의 투명도 (v1.4.0).
+     *
+     * 몸통(검은 배경·테두리)은 늘 불투명하고, 내용만 카드처럼 늦게 나타나고 빠르게 사라집니다.
+     * 열고 닫는 동안 반투명한 검은 상자가 뒤 화면을 비쳐 보이던 잔상을 없앱니다.
+     */
+    contentAlpha: Float,
     /** 지금 그리는 서랍의 바깥 폭 — 알약 폭에서 다 열린 폭까지 스프링으로 움직입니다. */
     width: Dp,
     /** 다 열렸을 때의 폭 — 내용(아이콘·탭·✕)은 이 폭 기준으로 배치합니다. */
@@ -2826,6 +2886,7 @@ private fun DrawerPanel(
             modifier = Modifier
                 // 부모 폭이 아직 좁아도 내용은 다 열린 폭 그대로 배치합니다(줄바꿈 없음).
                 .requiredWidth(contentWidth)
+                .graphicsLayer { alpha = contentAlpha.coerceIn(0f, 1f) }
                 .padding(horizontal = 10.dp * scale, vertical = 8.dp * scale),
         ) {
         Row(

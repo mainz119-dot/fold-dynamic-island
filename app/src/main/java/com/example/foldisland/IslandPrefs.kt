@@ -19,6 +19,22 @@ const val DEFAULT_LANDSCAPE_ISLAND = true
 const val DEFAULT_MINI_BUBBLE = true
 
 /**
+ * `알림 무지개 테두리` 토글의 기본값 — 켜 둡니다 (v1.4.0).
+ *
+ * 켜 두면 새 알림이 도착할 때 알약 외곽선을 따라 무지개 빛이 약 3.8초 돕니다.
+ * 알림이 연달아 오면 타이머가 리셋됩니다.
+ */
+const val DEFAULT_RAINBOW_NOTIFICATION = true
+
+/**
+ * `음악 무지개 테두리` 토글의 기본값 — 켜 둡니다 (v1.4.0).
+ *
+ * 켜 두면 음악이 **재생 중**일 때 알약 둘레의 무지개 빛이 계속 돌고,
+ * 일시정지·종료되면 느려지며 사라집니다.
+ */
+const val DEFAULT_RAINBOW_MUSIC = true
+
+/**
  * 가로 길이 배율(`widthScale`)의 허용 범위 (v1.3.7).
  *
  * 알약의 **가로 폭에만** 곱해집니다 — 높이(32/36dp)·글자·아이콘 크기는 `scale` 만 따릅니다.
@@ -98,6 +114,10 @@ data class IslandSettings(
     val landscapeIsland: Boolean = DEFAULT_LANDSCAPE_ISLAND,
     /** 활동이 2개 이상일 때 2순위 활동을 알약 옆 작은 원으로 띄웁니다 (v1.3.8, 기본 ON). */
     val miniBubble: Boolean = DEFAULT_MINI_BUBBLE,
+    /** 새 알림이 올 때 무지개 테두리 빛을 돌립니다 (v1.4.0, 기본 ON). */
+    val rainbowNotification: Boolean = DEFAULT_RAINBOW_NOTIFICATION,
+    /** 음악이 재생되는 동안 무지개 테두리 빛을 계속 돌립니다 (v1.4.0, 기본 ON). */
+    val rainbowMusic: Boolean = DEFAULT_RAINBOW_MUSIC,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -120,6 +140,8 @@ object IslandPrefs {
     private const val KEY_SHOW_STATUS_IN_IDLE = "show_status_in_idle"
     private const val KEY_LANDSCAPE_ISLAND = "landscape_island"
     private const val KEY_MINI_BUBBLE = "mini_bubble"
+    private const val KEY_RAINBOW_NOTIFICATION = "rainbow_notification"
+    private const val KEY_RAINBOW_MUSIC = "rainbow_music"
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
@@ -168,6 +190,16 @@ object IslandPrefs {
         commit { it.putBoolean(KEY_MINI_BUBBLE, enabled) }
     }
 
+    /** 새 알림이 올 때 알약을 도는 무지개 테두리 빛을 쓸지 저장합니다 (v1.4.0). */
+    fun setRainbowNotification(enabled: Boolean) {
+        commit { it.putBoolean(KEY_RAINBOW_NOTIFICATION, enabled) }
+    }
+
+    /** 음악이 재생되는 동안 무지개 테두리 빛을 계속 돌릴지 저장합니다 (v1.4.0). */
+    fun setRainbowMusic(enabled: Boolean) {
+        commit { it.putBoolean(KEY_RAINBOW_MUSIC, enabled) }
+    }
+
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
     fun setDrawerPackages(packages: List<String>) {
         commit {
@@ -214,6 +246,8 @@ object IslandPrefs {
         showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
         landscapeIsland = p.getBoolean(KEY_LANDSCAPE_ISLAND, DEFAULT_LANDSCAPE_ISLAND),
         miniBubble = p.getBoolean(KEY_MINI_BUBBLE, DEFAULT_MINI_BUBBLE),
+        rainbowNotification = p.getBoolean(KEY_RAINBOW_NOTIFICATION, DEFAULT_RAINBOW_NOTIFICATION),
+        rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
         cover = ScreenProfile(
             offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
             offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),
