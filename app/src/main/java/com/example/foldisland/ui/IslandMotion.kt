@@ -3,49 +3,34 @@ package com.example.foldisland.ui
 import kotlin.math.min
 
 /**
- * 다이나믹 아일랜드의 **움직임 한 곳** (v1.3.9).
+ * 다이나믹 아일랜드의 **움직임 한 곳** (v1.3.9 → v1.4.1).
  *
- * 알약이 알림 카드로 펼쳐지고 접힐 때 쓰는 스프링·페이드 값과, 꾹 눌러 여는 **앱 서랍**의 크기를
- * 같은 값으로 맞추기 위해 모았습니다. 화면 없이 검증할 수 있도록 순수 값·순수 함수만 둡니다
+ * 알약이 알림 카드·앱 서랍으로 커지고 접힐 때 쓰는 스프링·페이드 값과, 꾹 눌러 여는 **앱 서랍**의
+ * 크기를 같은 값으로 맞추기 위해 모았습니다. 화면 없이 검증할 수 있도록 순수 값·순수 함수만 둡니다
  * (`IslandMotionTest`).
  *
- * ## v1.3.8 까지 서랍이 부자연스러웠던 이유
- * - **폭이 0ms 만에 튀었습니다**: 서랍은 288dp 고정 폭이라, 열리는 프레임에 오버레이 창
- *   (`WRAP_CONTENT`)이 알약 폭(~150dp)에서 288dp 로 한 번에 넓어졌습니다. 창은 화면 가운데
- *   정렬이므로 알약도 그 순간 좌우로 밀렸습니다.
- * - **창과 알약이 따로 움직였습니다**: 열리는 순간 창 보정값(`windowGapShift`)을 `gapShift → 0`
- *   으로 바꾸고 창은 260ms `ValueAnimator`(Decelerate)로
- *   미끄러뜨리는 동안, 알약은 Compose `offset` 으로 즉시 `gapShift` 만큼 튀었습니다 —
- *   서로 다른 두 애니메이션이 겹쳐 알약이 흔들렸습니다.
- * - **곡선이 달랐습니다**: 카드는 `spring(dampingRatio 0.78, stiffness 380)` 인데 서랍은
- *   `expandVertically(tween(190))`·`shrinkVertically(tween(150))`, 내용 페이드도
- *   `fadeIn(tween(140))`/`fadeOut(tween(90))` 로 시간·곡선이 달랐습니다(카드는 80ms 늦게
- *   220ms 동안 나타남).
- * - **가로(위쪽 컷아웃)에서는 창 폭을 서랍 폭으로 몰랐습니다**: 창 왼쪽을 컷아웃 중심에 맞추는
- *   배치라, 창이 서랍 폭만큼 넓어지는 순간 알약이 오른쪽으로 `(서랍폭-알약폭)/2` 만큼 튀었습니다.
+ * ## v1.4.1 — 서랍을 카드와 **같은 몸통**으로
+ * v1.3.9·v1.4.0 은 서랍을 알약 **아래 별도 패널**로 붙였습니다
+ * (`AnimatedVisibility(visible = drawerOpen, enter = expandVertically, exit = shrinkVertically)`).
+ * 그 패널은 알약과 **다른 애니메이션**으로 자기 높이·폭·곡률을 따로 움직였고, 알약 높이에 더해져
+ * 오버레이 창(`WRAP_CONTENT`)의 높이를 또 한 번 흔들었습니다 — 실기기에서 "위아래로 엄청 튀고
+ * 잔상이 생긴다"는 피드백이 v1.4.0 에서도 그대로였던 이유입니다.
  *
- * v1.3.9 는 서랍도 카드와 **같은 스프링·같은 페이드**로 알약 아래 가운데에서 자라고 접히게 하고,
- * 열기 시작 폭을 알약 폭으로 두어 창 폭이 튀지 않게 했습니다([drawerStartWidthDp]).
+ * v1.4.1 은 서랍을 **없애고** 서랍 상태를 카드와 똑같이 만듭니다:
+ * - 몸통(`IslandView` 의 알약 `Box`) 하나가 `targetWidth`·`targetHeight`·`targetRadius` 로 자라고,
+ *   그 안에서 `CollapsedPillContent` ↔ `DrawerContent` 가 카드처럼 `fadeIn(220, delay 80)`/`fadeOut(80)`
+ *   으로 전환됩니다([CONTENT_FADE_IN_MS]·[CONTENT_FADE_IN_DELAY_MS]·[CONTENT_FADE_OUT_MS]).
+ * - 높이는 **다 열린 서랍 내용의 실제 높이**([drawerBodyHeightDp])이고, 폭은 [drawerFullWidthDp] 입니다.
+ * - 창에는 목표 크기만 알려 주어 자라는 동안 창을 다시 잡지 않습니다(카드와 같은 규칙).
  */
 object IslandMotion {
 
-    // ---------------------------------------------------------- 알림 카드 = 서랍 공통
+    // ---------------------------------------------------------- 알약 = 카드 = 서랍 공통
     /** 알약·카드·서랍이 함께 쓰는 스프링 감쇠비. 끝에서 덜 튀고 부드럽게 앉습니다. */
     const val SPRING_DAMPING_RATIO = 0.78f
 
     /** 알약·카드·서랍이 함께 쓰는 스프링 강성. 반응이 빠르고 약 300ms 안에 끝납니다. */
     const val SPRING_STIFFNESS = 380f
-
-    /**
-     * 앱 서랍 **높이**가 자라고 접힐 때 쓰는 스프링 감쇠비 — 1.0(임계 감쇠), 튀지 않음 (v1.4.0).
-     *
-     * 카드·알약은 0.78 로 끝에서 살짝 튀는 것이 자연스럽지만, 서랍은 높이가 큰(≈230dp) 패널이라
-     * 그 탄성이 최종 높이를 넘겼다 돌아오면서 **위아래로 튀는** 모습으로 보였습니다. 게다가 서랍은
-     * 오버레이 창(`WRAP_CONTENT`)의 높이를 그대로 키우므로, 넘쳤다 줄어드는 동안 창 서피스까지
-     * 함께 커졌다 작아졌습니다. 감쇠비 1.0 은 넘치지 않으면서 스프링의 부드러운 가속·감속은
-     * 그대로 유지합니다.
-     */
-    const val DRAWER_SPRING_DAMPING_RATIO = 1f
 
     /** 펼친 내용이 나타나는 시간(ms). */
     const val CONTENT_FADE_IN_MS = 220
@@ -72,7 +57,7 @@ object IslandMotion {
     /** 서랍과 화면 변 사이 여유(dp, 한쪽). */
     const val DRAWER_SCREEN_MARGIN_DP = 8f
 
-    /** 알약과 서랍 사이 간격(dp). */
+    /** 알약과 서랍 내용 사이 간격(dp) — 알약이 있던 자리(카메라 홀)를 비우는 여백의 일부입니다. */
     const val DRAWER_PILL_GAP_DP = 6f
 
     /** 다 열린 서랍의 모서리 곡률(dp, 배율 전). */
@@ -113,8 +98,8 @@ object IslandMotion {
     /**
      * 서랍이 **열리기 시작하는** 폭(dp) — 지금 알약 폭 그대로입니다.
      *
-     * 카드를 펼칠 때 알약 폭이 `animateDpAsState` 로 이어지듯, 서랍도 알약 폭에서 출발해야 창
-     * 폭이 한 프레임에 튀지 않습니다(v1.3.8 의 가장 큰 문제).
+     * v1.4.1 에서는 몸통 하나가 알약 폭에서 자라므로 이 값이 곧 몸통의 출발 폭입니다(카드가 알약 폭에서
+     * 자라듯). 그래서 열리는 첫 프레임에 창 폭이 튀지 않습니다.
      */
     fun drawerStartWidthDp(pillWidthDp: Float, fullWidthDp: Float): Float {
         val pill = if (pillWidthDp.isNaN()) 0f else pillWidthDp.coerceAtLeast(0f)
@@ -123,14 +108,27 @@ object IslandMotion {
     }
 
     /**
-     * 서랍이 열린 상태의 **창 내용 상자**(폭·홀 중심·창 보정값).
+     * 서랍이 열렸을 때의 몸통 **높이**(dp).
      *
-     * 알림 카드를 펼칠 때와 같은 규칙입니다 — 창은 알약 홀 자리에 그대로 있고, 내용 폭만 커집니다.
+     * [contentHeightDp] 는 다 열린 서랍 내용의 실제 높이(알약이 있던 자리 여백 + 탭 + 목록)이고,
+     * 아직 재기 전에는 0 이라 알약 높이에 머뭅니다 — 다음 프레임에 재지면 그 값으로 스프링이
+     * **이어서** 자라므로 튀는 프레임이 없습니다. 알약보다 작아질 수는 없습니다(카메라 홀이 잘리지 않게).
+     */
+    fun drawerBodyHeightDp(pillHeightDp: Float, contentHeightDp: Float): Float {
+        val pill = if (pillHeightDp.isNaN()) 0f else pillHeightDp.coerceAtLeast(0f)
+        val content = if (contentHeightDp.isNaN()) 0f else contentHeightDp.coerceAtLeast(0f)
+        return maxOf(pill, content)
+    }
+
+    /**
+     * 몸통이 열린 상태의 **창 내용 상자**(폭·홀 중심·창 보정값).
+     *
+     * 알림 카드·서랍이 **같은 규칙**을 씁니다 — 창은 알약 홀 자리에 그대로 있고, 내용 폭만 커집니다.
      * [windowShiftDp] 가 [gapShiftDp] 그대로인 것이 핵심입니다: 열고 닫는 동안 값이 바뀌지 않으므로
      * 서비스가 창을 따로 미끄러뜨리지 않고, 알약도 제자리에 남습니다.
      *
-     * @param pillWidthDp 지금 알약 폭(dp)
-     * @param drawerWidthDp 지금 서랍 폭(dp, 스프링이 도는 중이면 그 중간값)
+     * @param pillWidthDp 지금 그리는 몸통의 목표 폭(dp)
+     * @param drawerWidthDp 다 열린 서랍의 목표 폭(dp) — 알약보다 좁으면 알약 폭을 지킵니다
      * @param gapShiftDp 홀을 화면 제자리에 앉히는 창 보정값(dp)
      */
     fun drawerBox(

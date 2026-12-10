@@ -44,6 +44,9 @@
   **1.2dp 심 + 2.6dp 글로우 + 5dp 번짐**의 세 겹이라 얇고 선명하면서 은은하며, 글자·아이콘·카메라
   홀은 가리지 않습니다. 카드·앱 서랍이 펼쳐지면 숨고, 가로 회전의 옆면 세로 기둥에서도 같은 빛이 돕니다.
   설정의 `🌈 알림 무지개 테두리`·`🎵 음악 무지개 테두리` 로 각각 끌 수 있습니다(기본 모두 ON).
+- **앱 서랍 = 알림 카드와 같은 움직임 (v1.4.1)**: 꾹 누르면 열리는 앱 서랍도 이제 **같은 몸통**이
+  `spring(0.78/380)` 으로 자라고 접힙니다(별도 패널·`expandVertically` 없음). 열고 닫을 때
+  위아래로 튀거나 잔상이 남지 않고, 내용(탭·아이콘·상용구·메모)만 카드처럼 80ms 늦게 나타납니다.
 
 ## 핵심 기능
 
@@ -65,7 +68,7 @@
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
-| **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행 | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/MainScreen.kt` |
+| **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행. **v1.4.1**: 알약 아래 별도 패널을 없애고 알림 카드와 **같은 몸통**을 같은 스프링으로 자라게 함(내용은 80ms 늦게 220ms 페이드) | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/IslandMotion.kt`, `ui/MainScreen.kt` |
 | **상용구 · 빠른 메모 (v1.3.0)** — 꾹 누른 패널 위쪽 탭에서 바로 전환, 상용구 한 번 탭 = 클립보드 복사, ＋ 새 메모는 키보드로 입력 | `SnippetStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `ui/MainScreen.kt` |
 | **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1), ✕ 터치 영역 40dp·가운데 탭 닫기 (v1.3.0), ✕·닫기 = **앨범 모드 완전 종료** (v1.3.1) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt`, `IslandRepository.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
@@ -276,6 +279,41 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.4.1 변경
+
+### 앱 서랍을 알림 카드와 **완전히 같은 몸통**으로 통합 (위아래 튐·잔상 제거)
+- **증상**: v1.4.0 을 설치해 보니 "무지개는 이쁘다. 그런데 앱서랍 튕김 잔상은 엄청 심해 이전과 다르지 않아."
+  — v1.3.9·v1.4.0 두 번의 수정(스프링 통일·창 재배치 제거·감쇠비 1.0)으로도 그대로였습니다.
+- **원인 (구조 자체)**
+  - 서랍은 알약 **아래 별도 패널**이었습니다(`AnimatedVisibility(visible = drawerOpen,
+    enter = expandVertically, exit = shrinkVertically)`). 그래서 알약은 `animateDpAsState` 로, 패널은
+    `expandVertically` 로 **두 개의 서로 다른 애니메이션이 겹쳐** 같은 창을 밀고 당겼습니다.
+  - `expandVertically` 는 매 프레임 **자기 높이를 고정 제약으로 다시 재는** 방식이라 패널 내용까지
+    매 프레임 다시 배치됐고, 알약 높이에 더해진 만큼 `WRAP_CONTENT` 창(서피스)의 높이를 또 한 번
+    흔들었습니다 — 이것이 "위아래로 튀고 잔상이 남는" 모습이었습니다.
+  - 정상 동작하는 알림 카드는 **알약 몸통 `Box` 하나**가 `targetWidth`·`targetHeight`·`targetRadius`
+    로 자라고, 그 안에서 내용만 `fadeIn(220, delay 80)`/`fadeOut(80)` 으로 바뀝니다.
+- **수정 (`ui/IslandView.kt`, `ui/IslandMotion.kt`)**
+  - 알약 아래 패널과 `expandVertically`/`shrinkVertically`·서랍 전용 스프링을 **모두 삭제**했습니다.
+    이제 `drawerOpen` 일 때도 **알약 몸통 그 자체**가 서랍 크기로 자랍니다(폭 `drawerFullWidthDp`,
+    높이 = 다 열린 내용의 실제 높이, 곡률 22dp) — 카드와 **똑같은 `spring(0.78/380)`** 입니다.
+  - 몸통 안에서 `CollapsedPillContent` ↔ `DrawerContent`(앱 서랍·상용구/메모 탭)가 카드처럼
+    **80ms 늦게 220ms 동안** 나타나고 **80ms 만에** 빠집니다. 검은 몸통은 늘 불투명합니다.
+  - 서랍 내용 높이는 열 때 `onGloballyPositioned` 로 **한 번 재서** 그 값까지 자랍니다. 재기 전
+    프레임에는 알약 높이에 머물다가 이어서 자라므로 튀는 프레임이 없습니다
+    (`IslandMotion.drawerBodyHeightDp`).
+  - 서랍 내용은 **다 열린 폭으로 한 번만** 배치하고(`requiredWidth`) `wrapContentSize(unbounded)` 로
+    재서, 몸통이 자라는 동안 아이콘·탭이 줄바꿈되거나 가운데로 모였다 퍼지지 않습니다 — 몸통 밖은
+    몸통의 둥근 클립이 잘라 내므로 위에서 아래로 '걷히듯' 열립니다.
+  - 위쪽에는 알약이 있던 자리(카메라 홀)만큼 여백을 두어 내용이 펀치홀과 겹치지 않습니다(알림 카드와
+    같은 규칙). 이제 화면 모양은 v1.4.0 과 같고, 움직이는 주체만 하나입니다.
+  - 접힌 알약 내용은 몸통이 커지는 동안에도 **알약 높이**로 위쪽 가운데에 남습니다(시계·배터리가
+    흘러내리지 않음). 서랍이 열리면 ✕·탭만 남고, 서랍이 열린 상태의 빈 곳 탭으로는 닫히지 않습니다.
+  - 가로 회전(옆면 세로 기둥)에서도 서랍은 카드와 같은 확장 경로를 탑니다(기둥 → 가로 카드).
+  - 무지개 테두리·분리형 미니 원·상용구/메모·전자 앨범은 그대로입니다(서랍·카드에서는 테두리가 숨음).
+- 단위 테스트 `IslandMotionTest`(+2) — 서랍 몸통 높이 규칙과 "서랍도 알약·카드와 같은 스프링 하나"를
+  고정. **전체 170개 통과.**
 
 ## v1.4.0 변경
 

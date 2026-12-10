@@ -146,32 +146,25 @@ class IslandMotionTest {
         assertEquals(380f, IslandMotion.SPRING_STIFFNESS, 0.0001f)
     }
 
-    // --------------------------------------- v1.4.0 서랍 위아래 튐·잔상 수정
+    // --------------------------------------- v1.4.1 서랍 = 카드와 같은 몸통
 
     @Test
-    fun `서랍 높이 스프링은 튀지 않는다`() {
-        // v1.3.9 는 카드용 0.78 을 그대로 쿼서, 높이 230dp 짜리 패널이 최종 높이를 넘겼다
-        // 돌아오며 위아래로 튀었습니다(창 높이까지 함께 흔들림). 1.0(임계 감쇠)은 넘치지 않습니다.
-        assertEquals(1f, IslandMotion.DRAWER_SPRING_DAMPING_RATIO, 0.0001f)
-        assertTrue(IslandMotion.DRAWER_SPRING_DAMPING_RATIO >= 1f)
-        // 카드·알약은 종전대로 끝에서 살짝 튀는 값입니다.
-        assertTrue(IslandMotion.SPRING_DAMPING_RATIO < IslandMotion.DRAWER_SPRING_DAMPING_RATIO)
+    fun `서랍 몸통 높이는 내용 높이를 따르고 알약보다 작아지지 않는다`() {
+        // 다 열린 서랍 내용(알약 자리 여백 38 + 탭 30 + 목록) 높이 그대로 몸통이 자랍니다.
+        assertEquals(152f, IslandMotion.drawerBodyHeightDp(pillHeightDp = 32f, contentHeightDp = 152f), 0.01f)
+        // 아직 내용을 재기 전(0)에는 알약 높이에 머뭅니다 — 다음 프레임에 이어서 자랍니다.
+        assertEquals(32f, IslandMotion.drawerBodyHeightDp(pillHeightDp = 32f, contentHeightDp = 0f), 0.01f)
+        // 내용이 알약보다 짧아도 카메라 홀이 있는 알약 높이는 지킵니다.
+        assertEquals(36f, IslandMotion.drawerBodyHeightDp(pillHeightDp = 36f, contentHeightDp = 20f), 0.01f)
+        assertEquals(0f, IslandMotion.drawerBodyHeightDp(Float.NaN, Float.NaN), 0.001f)
     }
 
     @Test
-    fun `서랍 창 상자는 자라는 중간값이 아니라 목표 폭을 쓴다`() {
-        // v1.4.0: 화면은 프레임마다 변하는 drawlerWidth 대신 **목표 폭**(다 열린 폭 또는 알약 폭)만
-        // 서비스에 알려 줍니다. 그래서 자라는 동안 창 상자가 바뀌지 않습니다(창 재배치 없음).
-        val opening = IslandMotion.drawerBox(
-            pillWidthDp = 151.5f,
-            drawerWidthDp = IslandMotion.drawerFullWidthDp(1f, coverScreen, coverScreen / 2f),
-            gapShiftDp = 6.5f,
-        )
-        val open = IslandMotion.drawerBox(pillWidthDp = 151.5f, drawerWidthDp = 288f, gapShiftDp = 6.5f)
-        // 열리는 첫 프레임부터 다 열린 상자와 같은 폭·홀 중심입니다(중간 프레임 없음).
-        assertEquals(open.contentWidthDp, opening.contentWidthDp, 0.01f)
-        assertEquals(open.holeCenterXDp, opening.holeCenterXDp, 0.01f)
-        assertEquals(open.windowShiftDp, opening.windowShiftDp, 0.001f)
+    fun `서랍도 알약·카드와 같은 스프링 하나만 쓴다`() {
+        // v1.4.0 까지 있던 서랍 전용 스프링(감쇠비 1.0)·별도 높이 애니메이션을 없애고,
+        // 몸통 하나가 카드와 같은 0.78/380 으로 자라고 접히도록 통일했습니다.
+        assertEquals(0.78f, IslandMotion.SPRING_DAMPING_RATIO, 0.0001f)
+        assertEquals(380f, IslandMotion.SPRING_STIFFNESS, 0.0001f)
     }
 
     @Test
