@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 재부팅·앱 업데이트 뒤 아일랜드를 자동으로 다시 켜기 위해 필요합니다 (v1.4.2). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 기본 상태 알약에서 Wi-Fi 연결 여부를 읽기 위한 일반 권한(사용자 팝업 없음) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 현재 동네 날씨(Open-Meteo) 조회용. 권한이 없으면 동탄 기본 좌표로 조회합니다. -->
@@ -76,6 +78,21 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <!-- 재부팅(BOOT_COMPLETED)·앱 업데이트(MY_PACKAGE_REPLACED) 뒤 아일랜드를 자동으로 다시 켭니다 (v1.4.2).
+             BOOT_COMPLETED 는 시스템만 보내는 보호된 방송이라 exported="true" 로 두어도 외부 앱이
+             악용할 수 없고, 자동 실행 여부는 IslandAutoStart 가 사용자 설정(켜 둠)·오버레이 권한으로 다시 판단합니다. -->
+        <receiver
+            android:name=".IslandBootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.example.foldisland.action.AUTO_START_RETRY" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".IslandNotificationListener"

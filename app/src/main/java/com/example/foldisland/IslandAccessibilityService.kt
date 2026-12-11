@@ -17,6 +17,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 이 서비스는 "상태바 위에 붙일 수 있는 WindowManager"만 빌려 줍니다.
  * 접근성 서비스가 꺼져 있으면 `IslandOverlayService` 가 기존 `TYPE_APPLICATION_OVERLAY` 로
  * 자동 폴백하며, 두 방식의 창이 동시에 뜨지는 않습니다.
+ *
+ * 재부팅·앱 업데이트 뒤에는 시스템이 이 서비스를 자동으로 다시 붙여 주므로, 그 순간
+ * [IslandAutoStart] 로 오버레이 서비스도 함께 깨웁니다(v1.4.2).
  */
 class IslandAccessibilityService : AccessibilityService() {
 
@@ -77,6 +80,9 @@ class IslandAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         setActive(this)
+        // 재부팅·업데이트 뒤 시스템이 접근성 서비스를 다시 붙여 줄 때 아일랜드도 깨웁니다 (v1.4.2).
+        // 이미 띄어 있으면 IslandAutoStart 가 중복 시작을 거릅니다.
+        IslandAutoStart.request(this, AutoStartPolicy.Trigger.ACCESSIBILITY_CONNECTED)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

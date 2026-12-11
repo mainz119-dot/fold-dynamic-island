@@ -27,6 +27,9 @@ class IslandNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         IslandNotificationGateway.attach(this)
         syncActiveNotifications()
+        // 재부팅·업데이트 뒤 시스템이 리스너를 다시 붙여 줄 때 아일랜드도 함께 깨웁니다 (v1.4.2).
+        // 사용자가 앱에서 꺼 두었거나 오버레이 권한이 없으면 IslandAutoStart 가 알아서 거릅니다.
+        IslandAutoStart.request(this, AutoStartPolicy.Trigger.LISTENER_CONNECTED)
     }
 
     override fun onListenerDisconnected() {

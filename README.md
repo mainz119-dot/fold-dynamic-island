@@ -47,12 +47,19 @@
 - **앱 서랍 = 알림 카드와 같은 움직임 (v1.4.1)**: 꾹 누르면 열리는 앱 서랍도 이제 **같은 몸통**이
   `spring(0.78/380)` 으로 자라고 접힙니다(별도 패널·`expandVertically` 없음). 열고 닫을 때
   위아래로 튀거나 잔상이 남지 않고, 내용(탭·아이콘·상용구·메모)만 카드처럼 80ms 늦게 나타납니다.
+- **재부팅 후 자동 실행 (v1.4.2)**: 폰을 다시 켜거나 앱을 업데이트해도 아일랜드가 **알아서 다시 뜹니다**.
+  `BOOT_COMPLETED`·`MY_PACKAGE_REPLACED` 방송을 받는 `IslandBootReceiver` 가 켜고, 혹시 막히면
+  알림 리스너·접근성 서비스가 시스템에 다시 붙는 순간 한 번 더 시도합니다. 앱에서 아일랜드를
+  **꺼 두었으면 켜지 않고**, 오버레이 권한이 없을 때도 켜지 않습니다. 부팅 직후 포그라운드 서비스
+  시작이 막히는 빌드를 위해 `ForegroundServiceStartNotAllowedException` 을 잡아
+  20·40·60초 세 번까지 조용히 재시도합니다(크래시 없음).
 
 ## 핵심 기능
 
 | 기능 | 구현 위치 |
 | --- | --- |
 | 오버레이 서비스 (`TYPE_APPLICATION_OVERLAY`, Foreground Service) | `IslandOverlayService.kt` |
+| **재부팅·업데이트 후 자동 실행 (v1.4.2)** — `RECEIVE_BOOT_COMPLETED` + `IslandBootReceiver`(`BOOT_COMPLETED`·`QUICKBOOT_POWERON`·`MY_PACKAGE_REPLACED`) → 켜 둔 상태(`IslandPrefs.enabled`)·오버레이 권한·미실행일 때만 시작. 리스너·접근성 서비스 재연결에서도 한 번 더 시도하고 중복 시작은 막음. `ForegroundServiceStartNotAllowedException` 은 잡아서 20·40·60초 재시도 3회 | `AutoStartPolicy.kt`, `IslandBootReceiver.kt`, `AndroidManifest.xml`, `IslandNotificationListener.onListenerConnected()`, `IslandAccessibilityService.onServiceConnected()` |
 | 접근성 오버레이 (`TYPE_ACCESSIBILITY_OVERLAY`) — 상태바 맨 위에서도 터치를 직접 받고, 꺼져 있으면 위 방식으로 자동 폴백 (창은 항상 하나) | `IslandAccessibilityService.kt`, `res/xml/accessibility_service_config.xml`, `IslandOverlayService.rebindOverlay()` |
 | 상태바·카메라 홀 위까지 올라가는 창 (`FLAG_NOT_FOCUSABLE \| FLAG_LAYOUT_IN_SCREEN \| FLAG_LAYOUT_NO_LIMITS`) — 메모 입력 때만 포커스를 잠시 허용 | `IslandOverlayService.showOverlay()`, `enableKeyboard()` |
 | 커버/메인 화면 자동 감지 (`screenWidthDp`, `ComponentCallbacks`, DisplayMetrics 보정) | `IslandOverlayService.onConfigurationChanged()`, `syncScreenFromMetrics()` |
@@ -279,6 +286,28 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.4.2 변경
+
+### 재부팅(부팅·앱 업데이트) 후 아일랜드 자동 실행
+- **증상**: 폰을 재부팅하면 다이나믹 아일랜드가 다시 뜨지 않고 사라져 있었습니다. 오버레이 서비스는
+  `START_STICKY` 지만 프로세스가 재부팅과 함께 죽으면 다시 살릴 주체가 없었습니다(부팅 리시버 없음).
+- **구현**
+  - `AndroidManifest.xml` — `RECEIVE_BOOT_COMPLETED` 권한과 `IslandBootReceiver` 등록
+    (`BOOT_COMPLETED`, 삼성 `QUICKBOOT_POWERON`, `MY_PACKAGE_REPLACED`, 내부 재시도 액션).
+  - `IslandBootReceiver.kt` — 부팅·업데이트 방송을 받아 `IslandAutoStart.request()` 로 넘깁니다.
+  - `AutoStartPolicy.kt`(순수 함수) — `enabled`(사용자가 켜 둔 상태) + `canShowOverlay` + `!serviceRunning`
+    일 때만 시작. **앱에서 직접 끄면 `IslandPrefs` 에 `enabled=false` 가 남아 재부팅해도 켜지지 않고**,
+    첫 설치 직후(기본값 `false`)에도 저절로 뜨지 않습니다.
+  - `IslandNotificationListener.onListenerConnected()` · `IslandAccessibilityService.onServiceConnected()` —
+    부팅 뒤 시스템이 두 서비스를 자동으로 다시 붙여 줄 때도 같은 규칙으로 오버레이 서비스를 깨웁니다.
+    `IslandOverlayService.isRunning()` 으로 **중복 시작을 막습니다**.
+  - Android 14·15 는 `BOOT_COMPLETED` 리시버에서 일부 포그라운드 서비스 타입의 시작을 막습니다
+    (`specialUse` 는 허용 목록). 제조사 빌드에서 `ForegroundServiceStartNotAllowedException` 이 나도
+    크래시하지 않도록 `try-catch` 로 잡고 `AlarmManager` 로 20·40·60초 **3회 재시도**합니다.
+    `startForeground()` 자체가 막히는 경우에도 프로세스를 죽이지 않고 서비스만 내립니다.
+- 단위 테스트 `AutoStartPolicyTest`(+12) — 부팅·빠른 부팅·업데이트 액션 판별, 꺼 둔 상태·권한 없음·
+  중복 실행 시 시작하지 않음, 재시도 간격·횟수 상한. **전체 182개 통과.**
 
 ## v1.4.1 변경
 

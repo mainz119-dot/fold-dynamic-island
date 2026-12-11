@@ -1,6 +1,7 @@
 package com.example.foldisland
 
 import android.animation.ValueAnimator
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -21,6 +22,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -90,6 +92,9 @@ class IslandOverlayService : Service() {
         private const val CHANNEL_ID = "island_overlay"
         private const val NOTIFICATION_ID = 9101
 
+        /** 로그 태그 — 자동 실행·포그라운드 실패 진단용. */
+        private const val TAG = "IslandOverlayService"
+
         /** 확장 상태에서 가로 오프셋을 반영하는 비율(가운데 기준으로 자연스럽게 펼쳐지도록). */
         private const val EXPANDED_X_FACTOR = 0.15f
 
@@ -142,6 +147,18 @@ class IslandOverlayService : Service() {
         }
 
         fun stopTimer(context: Context) = send(context, ACTION_TIMER_STOP, null)
+
+        /**
+         * 지금 오버레이 서비스가 살아 있는지 (v1.4.2).
+         *
+         * 재부팅·앱 업데이트·알림 리스너 연결 뒤 자동 실행이 **중복으로** 서비스를 켜지 않도록
+         * [IslandAutoStart] 가 이 값을 먼저 확인합니다.
+         */
+        fun isRunning(): Boolean = running
+
+        /** 서비스 인스턴스가 살아 있는 동안 true — onCreate 에서 켜고 onDestroy 에서 내립니다. */
+        @Volatile
+        private var running = false
 
         private fun send(context: Context, action: String, scene: String?) {
             val intent = Intent(context, IslandOverlayService::class.java).setAction(action)
@@ -323,6 +340,7 @@ class IslandOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         IslandPrefs.init(this)
         AlbumStore.init(this)
         SnippetStore.init(this)
@@ -472,6 +490,7 @@ class IslandOverlayService : Service() {
         hostManager = null
         if (::overlayOwner.isInitialized) overlayOwner.destroy()
         scope.cancel()
+        running = false
         super.onDestroy()
     }
 
@@ -1964,10 +1983,28 @@ class IslandOverlayService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        startAsForegroundSafely(notification)
+    }
+
+    /**
+     * 포그라운드 전환을 크래시 없이 시도합니다 (v1.4.2).
+     *
+     * 재부팅·앱 업데이트 직후처럼 앱이 백그라운드일 때 `startForeground()` 가
+     * `ForegroundServiceStartNotAllowedException`·`SecurityException` 을 던지는 빌드가 있습니다.
+     * 그대로 두면 프로세스가 죽으므로, 실패하면 서비스만 조용히 내리고 [IslandAutoStart] 의
+     * 재시도(또는 접근성·알림 리스너 재연결)에 맡깁니다.
+     */
+    private fun startAsForegroundSafely(notification: Notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "포그라운드 전환 실패: ${e.javaClass.simpleName} ${e.message}")
+            running = false
+            stopSelf()
         }
     }
 
