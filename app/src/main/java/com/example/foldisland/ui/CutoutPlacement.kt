@@ -258,7 +258,8 @@ object CutoutPlacement {
     }
 
     /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(px). 확장 카드를 들이는 거리입니다. */
-    fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {        CutoutSide.LEFT -> rect.right.coerceAtLeast(0)
+    fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {
+        CutoutSide.LEFT -> rect.right.coerceAtLeast(0)
         CutoutSide.RIGHT -> (display.widthPx - rect.left).coerceAtLeast(0)
         CutoutSide.TOP -> rect.bottom.coerceAtLeast(0)
         CutoutSide.BOTTOM -> (display.heightPx - rect.top).coerceAtLeast(0)
