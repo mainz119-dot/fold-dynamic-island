@@ -691,4 +691,70 @@ class CutoutPlacementTest {
         assertEquals(0, placement.xPx)
         assertTrue(placement.yPx >= 0)
     }
+
+    // ---------------------------------------- v1.5.2 회전 각도별(90° / 270°) 위치
+
+    @Test
+    fun `90도와 270도는 각자 맞춘 상하 값으로 따로 움직인다`() {
+        val height = 1800
+        val offsetX = 200
+        // 90° 는 위로 54px, 270° 는 아래로 81px — 한쪽을 맞춘 값이 다른 쪽에 새지 않습니다.
+        val at90 = CutoutPlacement.fallbackCenterYPx(
+            height, offsetX, CutoutPlacement.ROTATION_90, adjustPx = -54,
+        )
+        val at270 = CutoutPlacement.fallbackCenterYPx(
+            height, offsetX, CutoutPlacement.ROTATION_270, adjustPx = 81,
+        )
+        assertEquals(900 - offsetX - 54, at90)
+        assertEquals(900 + offsetX + 81, at270)
+        // 270° 를 맞춘 뒤에도 90° 값은 그대로입니다.
+        assertEquals(
+            at90,
+            CutoutPlacement.fallbackCenterYPx(
+                height, offsetX, CutoutPlacement.ROTATION_90, adjustPx = -54,
+            ),
+        )
+        assertTrue(at90 != at270)
+    }
+
+    @Test
+    fun `가장자리 여백은 기둥을 화면 안쪽으로도 바깥쪽으로도 옮긴다`() {
+        // 들이는 몫만 있을 때(기존)는 화면 끝에 붙습니다.
+        assertEquals(0, CutoutPlacement.pillarInsetPx(expandedInsetPx = 0, edgeOffsetPx = 0))
+        // 확장 카드는 컷아웃 깊이 + 여유만큼 안쪽으로
+        assertEquals(87, CutoutPlacement.pillarInsetPx(expandedInsetPx = 87, edgeOffsetPx = 0))
+        // ★ 사용자가 "안쪽 12dp" 를 고르면 그만큼 더 들어갑니다.
+        assertEquals(99, CutoutPlacement.pillarInsetPx(expandedInsetPx = 87, edgeOffsetPx = 12))
+        // ★ "바깥쪽 20dp" 는 화면 밖으로 나가는 만큼(음수)입니다.
+        assertEquals(-20, CutoutPlacement.pillarInsetPx(expandedInsetPx = 0, edgeOffsetPx = -20))
+    }
+
+    @Test
+    fun `바깥쪽 여백은 오른쪽 기둥을 화면 밖으로 내보낸다`() {
+        val side = CutoutSide.RIGHT
+        val display = DisplayBounds(2160, 1800)
+        val placement = CutoutPlacement.verticalPlacement(
+            side = side,
+            cutoutCenterYPx = 900,
+            gapCenterYPx = 300f,
+            windowHeightPx = 600,
+            displayHeightPx = display.heightPx,
+            inwardInsetPx = CutoutPlacement.pillarInsetPx(0, -20),
+            marginPx = 8,
+        )
+        // END 기준에서는 거리가 음수 = 화면 오른쪽 바깥으로 20px 나갑니다.
+        assertEquals(HorizontalAnchor.END, placement.anchorX)
+        assertEquals(-20, placement.xPx)
+        // 안쪽으로 고르면 그만큼 화면 안으로 들어옵니다.
+        val inward = CutoutPlacement.verticalPlacement(
+            side = side,
+            cutoutCenterYPx = 900,
+            gapCenterYPx = 300f,
+            windowHeightPx = 600,
+            displayHeightPx = display.heightPx,
+            inwardInsetPx = CutoutPlacement.pillarInsetPx(0, 25),
+            marginPx = 8,
+        )
+        assertEquals(25, inward.xPx)
+    }
 }

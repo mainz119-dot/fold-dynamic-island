@@ -459,6 +459,7 @@ class IslandOverlayService : Service() {
             scale = profile.scale,
             widthScale = profile.widthScale,
             cameraGapOffsetDp = profile.cameraGapOffsetDp,
+            rotationGapOffsetDp = rotationGapOffsetDp(),
             drawerTab = drawerTab,
             snippets = SnippetStore.snippets.value,
             memos = SnippetStore.memos.value,
@@ -552,6 +553,7 @@ class IslandOverlayService : Service() {
                 scale = profile.scale,
                 widthScale = profile.widthScale,
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
+                rotationGapOffsetDp = rotationGapOffsetDp(),
             )
         }
         // 화면을 돌리면 카메라 홀이 옆면으로 갈 수 있습니다 — 컷아웃을 다시 읽고 그 자리에 맞춥니다.
@@ -989,6 +991,29 @@ class IslandOverlayService : Service() {
     }
 
     /**
+     * 지금 화면·회전에서 쓸 **회전 각도별 위치 보정값** (v1.5.2).
+     *
+     * 펼친 메인 화면만 90°/270° 값을 쓰고, 커버 화면은 실제 컷아웃을 그대로 따르므로 늘 보정 없음
+     * ([RotationProfile.DEFAULT]) 입니다 — 커버 화면의 카메라 홀은 컷아웃 사각형이 정확히 알려 줍니다.
+     */
+    private fun activeRotationProfile(): RotationProfile =
+        if (isMainScreen) {
+            IslandPrefs.settings.rotationProfileFor(displayRotation)
+        } else {
+            RotationProfile.DEFAULT
+        }
+
+    /**
+     * 그 회전 각도의 **`홀 자리` 보정값** (v1.5.2).
+     *
+     * 펼친 메인 화면을 가로로 돌렸을 때만 값이 있습니다. `IslandView` 는 이 값을 세로 기둥의
+     * 홀 자리(기둥 안에서 홀을 위/아래로)와 가로 알약의 홀 위치에 더합니다 — 세로(0°)에서 맞춘
+     * `cameraGapOffsetDp` 와는 별개로 저장되므로, 가로에서만 따로 미세 조정할 수 있습니다.
+     */
+    private fun rotationGapOffsetDp(): Int =
+        if (isMainScreen && landscape) activeRotationProfile().gapOffsetDp else 0
+
+    /**
      * 지금 기준 변에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 또는 메인 화면 UDC 폴백).
      * 폴백 TOP 은 `cutoutEffectiveSide == NONE` 이라 여기 걸리지 않고 기존 보정값을 그대로 씁니다.
      */
@@ -1032,23 +1057,31 @@ class IslandOverlayService : Service() {
         }
         val gapX = metrics.gapCenterXDp * density
         val gapY = metrics.gapCenterYDp * density
+        // v1.5.2: 메인 화면은 회전 각도(90°/270°)마다 사용자가 따로 맞춘 값으로 미세 조정합니다.
+        // 커버 화면은 실제 컷아웃을 그대로 따르므로 보정값이 0(기본)입니다.
+        val rotationProfile = activeRotationProfile()
 
         if (cutoutAligned() && widthPx > 0 && heightPx > 0) {
             if (pillOrientation == PillOrientation.VERTICAL) {
-                // 확장 카드·서랍은 컷아웃을 덮지 않도록 그 깊이만큼 안쪽으로 들입니다.
-                val inward = if (expanded || drawerOpen) {
-                    cutoutDepthPx + dpToPx(CutoutPlacement.EXPANDED_INSET_DP)
-                } else {
-                    0
-                }
+                // 확장 카드·서랍은 컷아웃을 덮지 않도록 그 깊이만큼 안쪽으로 들이고, v1.5.2 부터는
+                // 그 각도에서 사용자가 맞춘 `가장자리 여백`을 더합니다(음수 = 화면 밖으로).
+                val inward = CutoutPlacement.pillarInsetPx(
+                    expandedInsetPx = if (expanded || drawerOpen) {
+                        cutoutDepthPx + dpToPx(CutoutPlacement.EXPANDED_INSET_DP)
+                    } else {
+                        0
+                    },
+                    edgeOffsetPx = dpToPx(rotationProfile.edgeOffsetDp),
+                )
                 // 컷아웃이 잡히면 그 중심을, UDC 폴백이면 세로에서 맞춘 X 보정을 회전에 따라
-                // 높이로 바꾼 자리(＋사용자의 상하 미세 조정)를 기준으로 삼습니다 (v1.5.0 → v1.5.1).
-                val centerY = rect?.centerY ?: CutoutPlacement.fallbackCenterYPx(
+                // 높이로 바꾼 자리를 기준으로 삼습니다 (v1.5.0 → v1.5.1). 그 위에 그 각도에서
+                // 사용자가 맞춘 상하 보정을 더합니다 (v1.5.2).
+                val baseCenterY = rect?.centerY ?: CutoutPlacement.fallbackCenterYPx(
                     displayHeightPx = bounds.heightPx,
                     portraitOffsetXPx = dpToPx(profile.offsetX),
                     rotation = displayRotation,
-                    adjustPx = dpToPx(IslandPrefs.settings.mainLandscapeYOffsetDp),
                 )
+                val centerY = baseCenterY + dpToPx(rotationProfile.yOffsetDp)
                 val placement = CutoutPlacement.verticalPlacement(
                     side = cutoutEffectiveSide,
                     cutoutCenterYPx = centerY,
@@ -1065,7 +1098,7 @@ class IslandOverlayService : Service() {
             if (cutoutEffectiveSide == CutoutSide.TOP && rect != null) {
                 val placement = CutoutPlacement.topPlacement(
                     cutoutCenterXPx = rect.centerX,
-                    cutoutCenterYPx = rect.centerY,
+                    cutoutCenterYPx = rect.centerY + dpToPx(rotationProfile.yOffsetDp),
                     gapCenterXPx = gapX,
                     gapCenterYPx = gapY,
                     windowWidthPx = widthPx,
@@ -1077,9 +1110,11 @@ class IslandOverlayService : Service() {
             }
         }
 
-        // 세로 모드·컷아웃 없음 — 사용자가 고른 보정값 그대로.
+        // 세로 모드·컷아웃 없음(또는 위쪽 가로 폴백) — 사용자가 고른 보정값 그대로.
+        // 가로로 돌린 메인 화면이면 그 각도에서 맞춘 상하 보정을 더합니다 (v1.5.2).
         val x = if (!expanded) dpToPx(profile.offsetX) + dpToPx(gapShiftDp) else targetXFor(view, profile.offsetX)
-        return WindowTarget(Gravity.TOP or Gravity.CENTER_HORIZONTAL, x, dpToPx(profile.offsetY))
+        val y = dpToPx(profile.offsetY) + dpToPx(rotationProfile.yOffsetDp)
+        return WindowTarget(Gravity.TOP or Gravity.CENTER_HORIZONTAL, x, y)
     }
 
     private fun applyWindowPosition(animated: Boolean) {
@@ -1169,6 +1204,7 @@ class IslandOverlayService : Service() {
                         scale = profile.scale,
                         widthScale = profile.widthScale,
                         cameraGapOffsetDp = profile.cameraGapOffsetDp,
+                        rotationGapOffsetDp = rotationGapOffsetDp(),
                         // v1.4.0 무지개 테두리 설정 — 바꾸면 그 자리에서 빛이 꺼지거나 켜집니다.
                         rainbowNotification = settings.rainbowNotification,
                         rainbowMusic = settings.rainbowMusic,
@@ -1851,6 +1887,7 @@ class IslandOverlayService : Service() {
                 scale = profile.scale,
                 widthScale = profile.widthScale,
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
+                rotationGapOffsetDp = rotationGapOffsetDp(),
             )
         }
         refreshCutout()
@@ -1985,6 +2022,8 @@ class IslandOverlayService : Service() {
                 cutoutSide = effective,
                 landscape = nowLandscape,
                 cutoutInsetDp = depthPx / density,
+                // v1.5.2: 90° ↔ 270° 로 넘어가면 그 각도에서 맞춘 홀 자리로 바로 바꿉니다.
+                rotationGapOffsetDp = rotationGapOffsetDp(),
             )
         }
         if (changed) {

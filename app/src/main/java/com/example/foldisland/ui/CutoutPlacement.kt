@@ -258,8 +258,7 @@ object CutoutPlacement {
     }
 
     /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(px). 확장 카드를 들이는 거리입니다. */
-    fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {
-        CutoutSide.LEFT -> rect.right.coerceAtLeast(0)
+    fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {        CutoutSide.LEFT -> rect.right.coerceAtLeast(0)
         CutoutSide.RIGHT -> (display.widthPx - rect.left).coerceAtLeast(0)
         CutoutSide.TOP -> rect.bottom.coerceAtLeast(0)
         CutoutSide.BOTTOM -> (display.heightPx - rect.top).coerceAtLeast(0)
@@ -267,11 +266,22 @@ object CutoutPlacement {
     }
 
     /**
+     * 세로 기둥을 화면 변에서 안쪽으로 들이는 거리(px) (v1.5.2).
+     *
+     * 확장 카드·앱 서랍이 컷아웃을 덮지 않도록 들이는 몫([expandedInsetPx])에 사용자가 맞춘
+     * `가장자리 여백`([edgeOffsetPx])을 더합니다. 결과가 **음수면 기둥이 화면 변 밖으로** 그만큼
+     * 나갑니다 — 홀이 화면 끝쪽에 더 가까워집니다.
+     */
+    fun pillarInsetPx(expandedInsetPx: Int, edgeOffsetPx: Int): Int =
+        expandedInsetPx.coerceAtLeast(0) + edgeOffsetPx
+
+    /**
      * 옆면(LEFT/RIGHT) 세로 기둥의 창 위치.
      *
      * - 가로 기준점: LEFT 는 화면 왼쪽 변(`START`), RIGHT 는 오른쪽 변(`END`)에 붙입니다.
      * - [inwardInsetPx]: 확장 카드·앱 서랍이 컷아웃을 덮지 않도록 화면 안쪽으로 들이는 거리.
-     *   접힌 기둥은 0 이라 화면 끝에 딱 붙습니다.
+     *   접힌 기둥은 0 이라 화면 끝에 딱 붙습니다. v1.5.2 부터는 사용자가 맞춘 `가장자리 여백` 이
+     *   여기에 더해지며, **음수면 기둥이 화면 밖으로 그만큼 나갑니다**(홀이 화면 끝쪽으로 다가감).
      * - 세로 위치: 30dp 홀 중심이 [cutoutCenterYPx] 에 오도록 놓고, 화면 밖으로 나가지 않게 가둡니다.
      *   [reserveBelowPx] 는 알약 아래에 함께 뜨는 앱 서랍처럼 창에 같이 들어 있지만 [windowHeightPx]
      *   에는 안 들어가는 부분의 높이입니다 — 그만큼 위로 올려 화면 아래로 넘치지 않게 합니다.
@@ -292,7 +302,7 @@ object CutoutPlacement {
             .coerceAtLeast(margin)
         return WindowPlacement(
             anchorX = if (side == CutoutSide.RIGHT) HorizontalAnchor.END else HorizontalAnchor.START,
-            xPx = inwardInsetPx.coerceAtLeast(0),
+            xPx = inwardInsetPx,
             yPx = y.coerceIn(margin, maxY),
         )
     }
@@ -311,9 +321,8 @@ object CutoutPlacement {
         windowWidthPx: Int,
         windowHeightPx: Int,
         display: DisplayBounds,
-        marginPx: Int = 0,
+        @Suppress("UNUSED_PARAMETER") marginPx: Int = 0,
     ): WindowPlacement {
-        val margin = marginPx.coerceAtLeast(0)
         val maxX = (display.widthPx - windowWidthPx).coerceAtLeast(0)
         val maxY = (display.heightPx - windowHeightPx).coerceAtLeast(0)
         return WindowPlacement(

@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.foldisland.CAMERA_GAP_OFFSET_LIMIT_DP
 import com.example.foldisland.DrawerTab
 import com.example.foldisland.CutoutSide
 import com.example.foldisland.IslandAction
@@ -170,7 +171,12 @@ fun IslandView(
     val scale = ui.scale.coerceIn(0.7f, 1.35f)
     // v1.3.7: 가로 길이만 늘이는 배율과 알약 안 카메라 홀 위치 보정(-40~+40dp).
     val widthScale = IslandWidth.clampWidthScale(ui.widthScale)
-    val holeOffsetDp = clampCameraGapOffsetDp(ui.cameraGapOffsetDp).toFloat()
+    // v1.5.2: 회전 각도별 `홀 자리` 보정 — 세로 기둥에서는 기둥 안 홀을 위/아래로 옮기는
+    // 값으로, 가로 알약에서는 0° 홀 위치에 더해 좌우로 움직이는 값으로 씁니다.
+    val rotationGapDp = ui.rotationGapOffsetDp
+    val holeOffsetDp = clampCameraGapOffsetDp(
+        ui.cameraGapOffsetDp + if (ui.landscape) rotationGapDp else 0,
+    ).toFloat()
     val data = ui.data
     val idle = data.mode == IslandMode.IDLE
     val status = data.status
@@ -452,6 +458,8 @@ fun IslandView(
             onAlbumStep = onAlbumStep,
             onOpenAlbum = onOpenAlbum,
             onMetrics = onIslandMetrics,
+            // v1.5.2: 세로(0°) 홀 값과 따로 저장된 `회전 각도별 홀 자리` — 기둥 안에서 홀을 옮깁니다.
+            holeShiftDp = rotationGapDp.toFloat(),
             // 옆면 기둥에서는 미니 원이 기둥 **아래**에 붙습니다(v1.3.8).
             mini = miniData?.takeIf { !albumMode },
             onMiniTap = onMiniTap,
@@ -1942,6 +1950,11 @@ private fun VerticalIslandPill(
     onAlbumStep: (Int) -> Unit,
     onOpenAlbum: () -> Unit,
     onMetrics: ((IslandMetrics) -> Unit)?,
+    /**
+     * **홀 자리** 보정(dp, v1.5.2). 양수면 홀이 기둥 안에서 아래로 내려갑니다 — 홀은 기준 높이에
+     * 남아 있고 기둥 몸통이 그만큼 위로 길어집니다(음수는 반대). 기본 0 은 v1.5.1 과 똑같습니다.
+     */
+    holeShiftDp: Float = 0f,
     /** 옆면 기둥 **아래**에 붙는 미니 원(2순위 활동, v1.3.8). null 이면 기둥만 그립니다. */
     mini: IslandData? = null,
     onMiniTap: () -> Unit = {},
@@ -1955,12 +1968,19 @@ private fun VerticalIslandPill(
     val metricsCallback by rememberUpdatedState(onMetrics)
 
     val gapDp = VerticalPill.gapHeightDp(scale)
+    // v1.5.2: 회전 각도별 `홀 자리` 보정 — 홀 위(양수) 또는 아래(음수)에 빈 자리를 더해
+    // 홀이 기준 높이에 그대로 있는 채로 기둥 몸통만 그만큼 길어집니다.
+    val holeShift = holeShiftDp.coerceIn(
+        -CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
+        CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
+    ).dp
     // 낮은 화면(멀티윈도우)에서도 기둥이 화면을 넘지 않게 세로 글자 줄 수를 줄입니다.
     // v1.3.8: 기둥 아래 미니 원까지 함께 화면에 들어가도록 그 높이도 빼 둡니다.
-    val maxTextChars = remember(ui.screenHeightDp, scale, idle, mini != null) {
+    val maxTextChars = remember(ui.screenHeightDp, scale, idle, mini != null, holeShiftDp) {
         VerticalPill.maxTextCharsForHeight(
             screenHeightDp = ui.screenHeightDp,
             fixedHeightDp = gapDp + VerticalPill.COMPACT_CHROME_DP * scale +
+                kotlin.math.abs(holeShiftDp) +
                 if (mini != null) MiniBubble.verticalExtraHeightDp(scale) else 0f,
             lineHeightDp = VerticalPill.TEXT_LINE_DP * scale,
             limit = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS,
@@ -2038,6 +2058,8 @@ private fun VerticalIslandPill(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         VerticalPillTop(data, status, scale, maxTextChars)
+        // v1.5.2: 홀 자리 보정 — 양수면 홀 위를 그만큼 비워 홀이 아래로 내려갑니다.
+        if (holeShift > 0.dp) Spacer(Modifier.height(holeShift))
         // 카메라 홀 자리 — 여기에는 아무것도 그리지 않고, 중심을 컷아웃 중심에 맞춥니다.
         Spacer(
             Modifier
@@ -2051,6 +2073,8 @@ private fun VerticalIslandPill(
                     )
                 }
         )
+        // 음수 보정은 홀 아래를 비워 홀이 위로 올라간 것처럼 보입니다(몸통은 아래로 길어짐).
+        if (holeShift < 0.dp) Spacer(Modifier.height(-holeShift))
         VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)
     }
         // v1.4.0: 같은 무지개 테두리 빛 — 세로 기둥의 곡률(폭의 절반)을 그대로 따릅니다.

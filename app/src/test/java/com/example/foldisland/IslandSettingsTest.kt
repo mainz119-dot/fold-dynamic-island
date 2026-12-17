@@ -1,5 +1,6 @@
 package com.example.foldisland
 
+import com.example.foldisland.ui.CutoutPlacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -172,10 +173,108 @@ class IslandSettingsTest {
 
     @Test
     fun `가로모드 UDC 상하 미세 조정은 기본 0 이고 범위를 벗어나면 자른다`() {
-        assertEquals(0, IslandSettings().mainLandscapeYOffsetDp)
+        assertEquals(0, RotationProfile.DEFAULT.yOffsetDp)
         assertEquals(-200, clampMainLandscapeYOffsetDp(-999))
         assertEquals(200, clampMainLandscapeYOffsetDp(999))
         assertEquals(-37, clampMainLandscapeYOffsetDp(-37))
         assertEquals(0, MAIN_LANDSCAPE_Y_LIMIT_DP - 200)
+    }
+
+    // ---------------------------------------- v1.5.2 회전 각도별(0°/90°/270°) 위치
+
+    @Test
+    fun `회전 각도별 프로필은 90도와 270도가 서로 섞이지 않는다`() {
+        val settings = IslandSettings()
+        assertEquals(RotationProfile.DEFAULT, settings.mainRotation90)
+        assertEquals(RotationProfile.DEFAULT, settings.mainRotation270)
+
+        val only90 = settings.copy(
+            mainRotation90 = RotationProfile(yOffsetDp = 48, edgeOffsetDp = 12, gapOffsetDp = -8),
+        )
+        assertEquals(48, only90.mainRotation90.yOffsetDp)
+        assertEquals(12, only90.mainRotation90.edgeOffsetDp)
+        assertEquals(-8, only90.mainRotation90.gapOffsetDp)
+        // 270° 와 세로 프로필은 그대로입니다.
+        assertEquals(RotationProfile.DEFAULT, only90.mainRotation270)
+        assertEquals(ScreenProfile.MAIN_DEFAULT, only90.main)
+        assertEquals(ScreenProfile.COVER_DEFAULT, only90.cover)
+
+        val only270 = settings.copy(
+            mainRotation270 = RotationProfile(yOffsetDp = -120, edgeOffsetDp = -20, gapOffsetDp = 15),
+        )
+        assertEquals(RotationProfile.DEFAULT, only270.mainRotation90)
+        assertEquals(-120, only270.mainRotation270.yOffsetDp)
+        assertEquals(15, only270.mainRotation270.gapOffsetDp)
+        // 0° 세로 값은 따로 남아 있습니다.
+        assertEquals(74, only270.main.offsetX)
+        assertEquals(0, only270.main.cameraGapOffsetDp)
+    }
+
+    @Test
+    fun `디스플레이 회전으로 그 각도의 프로필을 고른다`() {
+        val settings = IslandSettings().copy(
+            mainRotation90 = RotationProfile(yOffsetDp = 30),
+            mainRotation270 = RotationProfile(yOffsetDp = -30),
+        )
+        assertEquals(30, settings.rotationProfileFor(CutoutPlacement.ROTATION_90).yOffsetDp)
+        assertEquals(-30, settings.rotationProfileFor(CutoutPlacement.ROTATION_270).yOffsetDp)
+        // 세로(0°/180°)는 세로 프로필이 맡으므로 보정 없음입니다.
+        assertEquals(RotationProfile.DEFAULT, settings.rotationProfileFor(CutoutPlacement.ROTATION_0))
+        assertEquals(
+            RotationProfile.DEFAULT,
+            settings.rotationProfileFor(CutoutPlacement.ROTATION_180),
+        )
+    }
+
+    @Test
+    fun `회전 각도별 값은 저장 전에 범위 안으로 잘린다`() {
+        val sanitized = RotationProfile.sanitized(
+            RotationProfile(yOffsetDp = 999, edgeOffsetDp = -999, gapOffsetDp = 999),
+        )
+        assertEquals(MAIN_LANDSCAPE_Y_LIMIT_DP, sanitized.yOffsetDp)
+        assertEquals(-MAIN_ROTATION_EDGE_LIMIT_DP, sanitized.edgeOffsetDp)
+        assertEquals(CAMERA_GAP_OFFSET_LIMIT_DP, sanitized.gapOffsetDp)
+        // 범위 안 값은 그대로입니다.
+        assertEquals(
+            RotationProfile(yOffsetDp = 17, edgeOffsetDp = 6, gapOffsetDp = -3),
+            RotationProfile.sanitized(RotationProfile(17, 6, -3)),
+        )
+        assertEquals(40, MAIN_ROTATION_EDGE_LIMIT_DP)
+    }
+
+    @Test
+    fun `가장자리 여백은 플러스 마이너스 40dp 로 자른다`() {
+        assertEquals(-40, clampMainRotationEdgeOffsetDp(-999))
+        assertEquals(40, clampMainRotationEdgeOffsetDp(999))
+        assertEquals(0, clampMainRotationEdgeOffsetDp(0))
+        assertEquals(-13, clampMainRotationEdgeOffsetDp(-13))
+    }
+
+    @Test
+    fun `90도와 270도는 서로 다른 저장 키를 쓴다`() {
+        // 같은 키를 쓰면 한 각도를 맞출 때 다른 각도까지 움직입니다.
+        assertNotEquals(
+            MainRotationKeys.y(CutoutPlacement.ROTATION_90),
+            MainRotationKeys.y(CutoutPlacement.ROTATION_270),
+        )
+        assertNotEquals(
+            MainRotationKeys.edge(CutoutPlacement.ROTATION_90),
+            MainRotationKeys.edge(CutoutPlacement.ROTATION_270),
+        )
+        assertNotEquals(
+            MainRotationKeys.gap(CutoutPlacement.ROTATION_90),
+            MainRotationKeys.gap(CutoutPlacement.ROTATION_270),
+        )
+        // 상하·가장자리·홀은 같은 각도에서도 키가 다릅니다.
+        assertEquals(3, setOf(
+            MainRotationKeys.y(CutoutPlacement.ROTATION_270),
+            MainRotationKeys.edge(CutoutPlacement.ROTATION_270),
+            MainRotationKeys.gap(CutoutPlacement.ROTATION_270),
+        ).size)
+        // 세로(0°/180°)는 각도별로 저장하지 않습니다.
+        assertTrue(MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_90))
+        assertTrue(MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_270))
+        assertTrue(!MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_0))
+        assertTrue(!MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_180))
     }
 }

@@ -27,6 +27,8 @@
   **펼친 메인 화면**도 v1.5.0 부터 가로모드에서 세로 기둥을 씁니다. 메인 화면은 UDC 라 컷아웃이 없어서
   **v1.5.1 부터는 기본값 `회전 따라 자동`** 이 폰을 돌린 방향의 실제 UDC 쪽으로 기둥을 옮기고,
   세로에서 맞춘 X 를 그 높이로 자동 변환합니다(설정에서 고정 왼쪽/오른쪽/위쪽으로 바꿀 수 있음).
+  **v1.5.2 부터는 0° 세로 · 90° 왼쪽 · 270° 오른쪽 위치를 각도별로 따로 맞출 수 있습니다** — 폰을
+  그 각도로 돌린 채 설정의 각도 칩을 고르고 슬라이더를 움직이면 알약이 그 자리에서 바로 움직입니다.
   설정의 **가로모드 아일랜드** 스위치로 끌 수 있습니다(기본 ON).
   (v1.3.5: 가로 알약을 90° 돌린 32dp — 글자가 누워 읽기 어렵다는 피드백으로 되돌렸습니다.
   v1.3.4: 글자를 정방향으로 쌓은 58~68dp 기둥 — 카메라 홀이 옆면으로 가는 경우 홀 위치를 따라갑니다.)
@@ -60,6 +62,9 @@
   (**왼쪽 세로 기둥** 기본 · 오른쪽 세로 · 위쪽 가로 알약 유지)에 놓입니다. 게임·영상 전체화면처럼
   상태바가 숨겨지면 알약·미니 버블을 자동으로 내리고(기본 ON), 설정의 **제외 앱** 목록에 넣은 앱이
   화면에 있을 때도 숨깁니다. 전체화면 해제·다른 앱 전환 시 즉시 다시 보입니다.
+- **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
+  따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
+  (±40dp)** 슬라이더로 맞추면, 폰을 그 각도로 돌린 채 알약이 그 자리에서 바로 움직입니다.
 
 ## 핵심 기능
 
@@ -93,6 +98,7 @@
 | **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(≈320ms) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
 | **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 알약, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()` |
 | **옆면 정방향 세로쓰기 기둥 (v1.3.6)** — 글자를 회전하지 않고 **한 글자씩 위→아래**로 쌓아(상소문식) 폭 34dp(Compact 36dp)를 지킴. 시각은 `11`/`08` 두 줄, 6~8글자를 넘으면 세로 말줄임 `⋮`, 화면 높이에 맞춰 줄 수를 줄임. 30dp 홀은 컷아웃 중심에 맞춤. 메인 화면·토글 OFF 는 가로 알약 유지 | `ui/VerticalPill.kt`, `ui/IslandView.kt`, `IslandPrefs.landscapeIsland`, `ui/MainScreen.kt` |
+| **회전 각도별 위치 (v1.5.2)** — 메인 화면 90°/270° 를 따로 저장(`RotationProfile`: Y ±200dp · 가장자리 여백 ±40dp · 홀 자리 ±40dp). 지금 회전에 맞는 값만 `targetLayout()` 이 적용하고, 0° 는 기존 `ScreenProfile` 그대로. 설정은 `0° 세로`/`90° 왼쪽`/`270° 오른쪽` 칩 + 각도별 초기화 | `IslandPrefs.RotationProfile`, `IslandOverlayService.targetLayout()`, `ui/CutoutPlacement.pillarInsetPx()`, `ui/IslandView.VerticalIslandPill()`, `ui/MainScreen.kt` |
 
 ## 사용 방법
 
@@ -293,6 +299,41 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.2 변경
+
+### 회전 각도(0° / 90° / 270°)별 위치를 따로 맞추기
+- **증상/요청**: "정면기준으로 왼쪽으로 회전시 카메라홀 위치가 잘 맞는데 오른쪽으로 회전시 카메라 홀이랑
+  알약이랑 위치가 잘 안 맞네 — 동그란 카메라홀 위치를 0도 90도 270도 각자 내가 셋팅 가능하게".
+  v1.5.1 은 90°·270° 가 세로 `offsetX` 하나를 대칭으로 변환하고 상하 미세 조정도 **두 각도 공통**이라,
+  한쪽을 맞추면 다른 쪽이 어긋날 수밖에 없었습니다.
+- `RotationProfile(yOffsetDp, edgeOffsetDp, gapOffsetDp)` 를 추가하고 `IslandSettings.mainRotation90`·
+  `mainRotation270` 에 **두 각도를 완전히 따로** 저장합니다(`IslandPrefs`, 키 `main_rot90_*`·
+  `main_rot270_*`). 0°(세로)는 기존 `ScreenProfile` 의 X·Y·홀 위치를 그대로 씁니다.
+  - **세로 위치(Y)** −200~+200dp: 세로 기둥 전체를 위/아래로. v1.5.1 의 `offsetX → 높이` 자동 변환은
+    기본 기준으로 유지한 채 그 위에 더합니다.
+  - **가장자리 여백(좌우)** −40~+40dp: 기둥을 화면 변에서 안쪽(+)·바깥쪽(−)으로. 확장 카드가 컷아웃을
+    피해 들이는 여백 위에 더해집니다(`CutoutPlacement.pillarInsetPx`).
+  - **카메라 홀 자리** −40~+40dp: 홀을 기둥 안에서 위/아래로 옮깁니다(홀은 그 자리에 남고 기둥 몸통이
+    움직임 — `VerticalIslandPill(holeShiftDp)`). 가로 알약에서는 홀을 좌우로 옮깁니다.
+- `IslandOverlayService.targetLayout()` 이 `IslandPrefs.settings.rotationProfileFor(displayRotation)` 으로
+  **지금 회전에 맞는 값**만 적용합니다(커버 화면은 실제 컷아웃을 그대로 따르므로 보정 0).
+  `DisplayManager` 리스너로 90°↔270° 가 바뀌면 `refreshCutout()` 이 새 각도의 값으로 바로 바꿉니다.
+- 설정 `화면별 위치 보정` → `📖 메인 (펼침)` 에 **`0° 세로` | `90° 왼쪽` | `270° 오른쪽`** 칩을 두고,
+  고른 각도의 슬라이더 세 개와 `이 각도 기본값으로` 버튼을 보여 줍니다. 헤더에 `지금: 메인 화면 · 270°`
+  처럼 지금 돌아가 있는 각도를 표시하고, 설정을 열 때 그 각도가 미리 골라집니다.
+  슬라이더는 움직이는 즉시 `IslandPrefs.flow` → `observeSettings()` 로 오버레이에 반영됩니다.
+- v1.5.1 의 `가로모드 UDC 상하 조정`(각도 공통) 키는 지우지 않고, 각도별 키가 아직 없을 때
+  **두 각도의 Y 기본값으로 물려받습니다** — 업데이트 직후 v1.5.1 에서 맞춰 둔 위치가 그대로 유지됩니다.
+
+### 검증
+- 단위 테스트 **224개 통과** (기존 216 + 신규 8: `IslandSettingsTest` +5, `CutoutPlacementTest` +3).
+  90°/270° 프로필이 서로 섞이지 않는지, 0°/180° 는 보정 없음인지, 저장 키가 각도·항목별로 다른지,
+  범위 클램프, 각도별 상하 값이 따로 더해지는지, 가장자리 여백이 안쪽/바깥쪽(음수)으로 동작하는지를
+  고정했습니다.
+- `lintDebug` **0 errors**(10 warnings), `assembleDebug` 성공, `apksigner verify` 통과.
+- `downloads/fold-dynamic-island-v1.5.2.apk` (versionCode 29) — v1.5.1 과 같은 debug 서명 키
+  (SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`), 덮어쓰기 설치 가능.
 
 ## v1.5.1 변경
 

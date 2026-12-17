@@ -2,6 +2,7 @@ package com.example.foldisland
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.foldisland.ui.CutoutPlacement
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,15 +69,28 @@ const val DEFAULT_MAIN_WIDTH_SCALE = 1.25f
 const val CAMERA_GAP_OFFSET_LIMIT_DP = 40
 
 /**
- * `가로모드 UDC 위치 미세 조정` 의 허용 범위(±dp, v1.5.1).
+ * 가로모드 세로 기둥의 상하 위치 미세 조정 허용 범위(±dp, v1.5.1 → v1.5.2).
  *
- * 양수가 화면 **아래**, 음수가 화면 **위** 입니다. 세로 모드의 `offsetX` 자동 변환 위에 더해집니다.
+ * 양수가 화면 **아래**, 음수가 화면 **위** 입니다. v1.5.1 에서는 메인 화면 90°·270° 공통 값이었고,
+ * v1.5.2 부터는 회전 각도별([RotationProfile])로 따로 저장합니다.
  */
 const val MAIN_LANDSCAPE_Y_LIMIT_DP = 200
 
-/** `가로모드 UDC 위치 미세 조정` 을 ±200dp 로 자릅니다 (v1.5.1). */
+/** 가로모드 세로 기둥의 상하 위치를 ±200dp 로 자릅니다 (v1.5.1). */
 fun clampMainLandscapeYOffsetDp(value: Int): Int =
     value.coerceIn(-MAIN_LANDSCAPE_Y_LIMIT_DP, MAIN_LANDSCAPE_Y_LIMIT_DP)
+
+/**
+ * `가장자리 여백 (좌우)` 의 허용 범위(±dp, v1.5.2).
+ *
+ * 옆면에 붙는 세로 기둥을 화면 변에서 **안쪽(+)** 또는 **바깥쪽(−)** 으로 옮깁니다. 음수는 기둥이
+ * 화면 밖으로 조금 나가는 것을 뜻하며, 그만큼 카메라 홀이 화면 끝쪽으로 다가갑니다.
+ */
+const val MAIN_ROTATION_EDGE_LIMIT_DP = 40
+
+/** `가장자리 여백 (좌우)` 를 ±40dp 로 자릅니다 (v1.5.2). */
+fun clampMainRotationEdgeOffsetDp(value: Int): Int =
+    value.coerceIn(-MAIN_ROTATION_EDGE_LIMIT_DP, MAIN_ROTATION_EDGE_LIMIT_DP)
 
 /** 저장된 값이 범위를 벗어나도 알약이 깨지지 않게 0.7~1.8 로 자릅니다 (v1.3.7). */
 fun clampWidthScale(value: Float): Float =
@@ -125,6 +139,56 @@ data class ScreenProfile(
     }
 }
 
+/**
+ * 메인 화면을 가로로 돌렸을 때의 **회전 각도별 위치 보정값** (v1.5.2).
+ *
+ * 사용자 피드백: "왼쪽으로 회전시 카메라홀 위치가 잘 맞는데 오른쪽으로 회전시 카메라 홀이랑
+ * 알약이랑 위치가 잘 안 맞네 — 동그란 카메라홀 위치를 0도 90도 270도 각자 내가 셋팅 가능하게".
+ * 그래서 v1.5.1 의 `offsetX → 높이` 자동 변환은 **기본 기준으로만** 두고, 90°(왼쪽 가로)와
+ * 270°(오른쪽 가로)마다 아래 세 값을 따로 저장해 그 위에 더합니다.
+ *
+ * - [yOffsetDp]: 세로 기둥 전체를 화면 위/아래로 (−200~+200dp, 양수 = 아래).
+ *   자동 변환된 기준 높이에 더해집니다.
+ * - [edgeOffsetDp]: 기둥을 화면 변에서 안쪽/바깥쪽으로 (−40~+40dp, 양수 = 안쪽).
+ *   확장 카드가 컷아웃을 피해 들이는 여백 위에 더해집니다.
+ * - [gapOffsetDp]: 알약 안 **동그란 카메라 홀 자리**를 알약 몸통 기준으로 옮깁니다 (−40~+40dp).
+ *   홀이 카메라(또는 기준 높이)에 남아 있고 기둥 몸통이 그만큼 움직입니다.
+ *
+ * 0°(세로)는 기존 세로 프로필([ScreenProfile])의 X·Y·홀 위치를 그대로 씁니다.
+ */
+data class RotationProfile(
+    val yOffsetDp: Int = 0,
+    val edgeOffsetDp: Int = 0,
+    val gapOffsetDp: Int = 0,
+) {
+    companion object {
+        /** 보정 없는 기본값 — v1.5.1 까지와 똑같은 자리입니다. */
+        val DEFAULT = RotationProfile()
+
+        /** 저장값이 범위를 벗어나도 알약이 깨지지 않게 자릅니다. */
+        fun sanitized(profile: RotationProfile): RotationProfile = RotationProfile(
+            yOffsetDp = clampMainLandscapeYOffsetDp(profile.yOffsetDp),
+            edgeOffsetDp = clampMainRotationEdgeOffsetDp(profile.edgeOffsetDp),
+            gapOffsetDp = clampCameraGapOffsetDp(profile.gapOffsetDp),
+        )
+    }
+}
+
+/**
+ * 회전 각도별 위치 보정값의 `SharedPreferences` 키 (v1.5.2).
+ *
+ * 세로(0°/180°)는 [ScreenProfile] 이 맡으므로 키를 두지 않습니다 — 저장하는 각도는 90°·270° 뿐입니다.
+ */
+object MainRotationKeys {
+    /** 보정값을 따로 저장하는 각도인지(90°/270°). */
+    fun isStoredRotation(rotation: Int): Boolean =
+        rotation == CutoutPlacement.ROTATION_90 || rotation == CutoutPlacement.ROTATION_270
+
+    fun y(rotation: Int): String = "main_rot${rotation}_y"
+    fun edge(rotation: Int): String = "main_rot${rotation}_edge"
+    fun gap(rotation: Int): String = "main_rot${rotation}_gap"
+}
+
 data class IslandSettings(
     val enabled: Boolean = false,
     val showCharging: Boolean = true,
@@ -152,13 +216,14 @@ data class IslandSettings(
     /** 메인 화면 가로모드에서 컷아웃이 없을 때(UDC) 놓을 폴백 위치 (v1.5.0). */
     val mainLandscapeFallback: MainLandscapeFallback = DEFAULT_MAIN_LANDSCAPE_FALLBACK,
     /**
-     * 메인 화면 가로모드(UDC) 세로 기둥의 상하 미세 조정 (v1.5.1, −200~+200dp).
+     * 메인 화면 90°(왼쪽 가로) 위치 보정 (v1.5.2).
      *
-     * 기본 0 입니다. 세로 모드에서 UDC 카메라에 맞춰 둔 `offsetX` 가 회전에 따라 높이로
-     * 자동 변환된 뒤([com.example.foldisland.ui.CutoutPlacement.fallbackCenterYPx]) 이 값을
-     * 더합니다. 양수가 화면 아래, 음수가 위입니다.
+     * 세로에서 맞춘 `offsetX` 가 회전에 따라 높이로 자동 변환된 값
+     * ([CutoutPlacement.fallbackCenterYPx]) 위에 더해집니다.
      */
-    val mainLandscapeYOffsetDp: Int = 0,
+    val mainRotation90: RotationProfile = RotationProfile.DEFAULT,
+    /** 메인 화면 270°(오른쪽 가로) 위치 보정 (v1.5.2). 90° 와 완전히 따로 저장됩니다. */
+    val mainRotation270: RotationProfile = RotationProfile.DEFAULT,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -167,7 +232,19 @@ data class IslandSettings(
     val drawerInitialized: Boolean = false,
     /** 마지막으로 보던 패널 탭. 다음에 꾹 누를 때 그 탭으로 바로 엽니다. */
     val drawerTab: DrawerTab = DrawerTab.APPS,
-)
+) {
+    /**
+     * 지금 디스플레이 회전에 맞는 메인 화면 위치 보정값 (v1.5.2).
+     *
+     * 90° → [mainRotation90], 270° → [mainRotation270], 그 외(0°/180°) → 보정 없음(세로 프로필이
+     * X·Y 를 맡습니다).
+     */
+    fun rotationProfileFor(rotation: Int): RotationProfile = when (rotation) {
+        CutoutPlacement.ROTATION_90 -> mainRotation90
+        CutoutPlacement.ROTATION_270 -> mainRotation270
+        else -> RotationProfile.DEFAULT
+    }
+}
 
 /**
  * 커버 화면과 메인 화면의 보정값을 각각 독립 저장합니다.
@@ -268,9 +345,25 @@ object IslandPrefs {
         commit { it.putString(KEY_MAIN_LANDSCAPE_FALLBACK, fallback.name) }
     }
 
-    /** 메인 화면 가로모드(UDC) 세로 기둥의 상하 미세 조정을 저장합니다 (v1.5.1, ±200dp). */
-    fun setMainLandscapeYOffsetDp(offsetDp: Int) {
-        commit { it.putInt(KEY_MAIN_LANDSCAPE_Y, clampMainLandscapeYOffsetDp(offsetDp)) }
+    /**
+     * 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2).
+     *
+     * 그 각도의 키 세 개만 씁니다 — 다른 각도·세로 값은 건드리지 않습니다.
+     * 90°/270° 가 아니면 아무것도 저장하지 않습니다(세로는 [updateProfile] 이 맡습니다).
+     */
+    fun setMainRotationProfile(rotation: Int, profile: RotationProfile) {
+        if (!MainRotationKeys.isStoredRotation(rotation)) return
+        val safe = RotationProfile.sanitized(profile)
+        commit {
+            it.putInt(MainRotationKeys.y(rotation), safe.yOffsetDp)
+            it.putInt(MainRotationKeys.edge(rotation), safe.edgeOffsetDp)
+            it.putInt(MainRotationKeys.gap(rotation), safe.gapOffsetDp)
+        }
+    }
+
+    /** 그 각도의 보정값만 기본(0)으로 되돌립니다 — 다른 각도·세로 값은 그대로입니다 (v1.5.2). */
+    fun resetMainRotationProfile(rotation: Int) {
+        setMainRotationProfile(rotation, RotationProfile.DEFAULT)
     }
 
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
@@ -313,55 +406,83 @@ object IslandPrefs {
         updateProfile(isMainScreen, ScreenProfile.defaultFor(isMainScreen))
     }
 
-    private fun read(p: SharedPreferences): IslandSettings = IslandSettings(
-        enabled = p.getBoolean(KEY_ENABLED, false),
-        showCharging = p.getBoolean(KEY_SHOW_CHARGING, true),
-        showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
-        landscapeIsland = p.getBoolean(KEY_LANDSCAPE_ISLAND, DEFAULT_LANDSCAPE_ISLAND),
-        miniBubble = p.getBoolean(KEY_MINI_BUBBLE, DEFAULT_MINI_BUBBLE),
-        rainbowNotification = p.getBoolean(KEY_RAINBOW_NOTIFICATION, DEFAULT_RAINBOW_NOTIFICATION),
-        rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
-        autoHideFullscreen = p.getBoolean(KEY_AUTO_HIDE_FULLSCREEN, DEFAULT_AUTO_HIDE_FULLSCREEN),
-        excludedPackages = p.getString(KEY_EXCLUDED_PACKAGES, "")
-            .orEmpty()
-            .split("\n")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct(),
-        mainLandscapeFallback = runCatching {
-            MainLandscapeFallback.valueOf(
-                p.getString(KEY_MAIN_LANDSCAPE_FALLBACK, DEFAULT_MAIN_LANDSCAPE_FALLBACK.name)
-                    .orEmpty(),
-            )
-        }.getOrDefault(DEFAULT_MAIN_LANDSCAPE_FALLBACK),
-        mainLandscapeYOffsetDp = clampMainLandscapeYOffsetDp(p.getInt(KEY_MAIN_LANDSCAPE_Y, 0)),
-        cover = ScreenProfile(
-            offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
-            offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),
-            scale = p.getFloat("cover_scale", ScreenProfile.COVER_DEFAULT.scale),
-            widthScale = clampWidthScale(
-                p.getFloat(KEY_COVER_WIDTH_SCALE, DEFAULT_COVER_WIDTH_SCALE),
+    private fun read(p: SharedPreferences): IslandSettings {
+        // v1.5.1 의 `가로모드 UDC 상하 조정`(각도 공통)은 아래에서 90°·270° 로 물려줍니다.
+        val legacyLandscapeY = clampMainLandscapeYOffsetDp(p.getInt(KEY_MAIN_LANDSCAPE_Y, 0))
+        return IslandSettings(
+            enabled = p.getBoolean(KEY_ENABLED, false),
+            showCharging = p.getBoolean(KEY_SHOW_CHARGING, true),
+            showStatusBarInIdle = p.getBoolean(KEY_SHOW_STATUS_IN_IDLE, true),
+            landscapeIsland = p.getBoolean(KEY_LANDSCAPE_ISLAND, DEFAULT_LANDSCAPE_ISLAND),
+            miniBubble = p.getBoolean(KEY_MINI_BUBBLE, DEFAULT_MINI_BUBBLE),
+            rainbowNotification = p.getBoolean(KEY_RAINBOW_NOTIFICATION, DEFAULT_RAINBOW_NOTIFICATION),
+            rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
+            autoHideFullscreen = p.getBoolean(KEY_AUTO_HIDE_FULLSCREEN, DEFAULT_AUTO_HIDE_FULLSCREEN),
+            excludedPackages = p.getString(KEY_EXCLUDED_PACKAGES, "")
+                .orEmpty()
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct(),
+            mainLandscapeFallback = runCatching {
+                MainLandscapeFallback.valueOf(
+                    p.getString(KEY_MAIN_LANDSCAPE_FALLBACK, DEFAULT_MAIN_LANDSCAPE_FALLBACK.name)
+                        .orEmpty(),
+                )
+            }.getOrDefault(DEFAULT_MAIN_LANDSCAPE_FALLBACK),
+            mainRotation90 = readRotationProfile(p, CutoutPlacement.ROTATION_90, legacyLandscapeY),
+            mainRotation270 = readRotationProfile(p, CutoutPlacement.ROTATION_270, legacyLandscapeY),
+            cover = ScreenProfile(
+                offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
+                offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),
+                scale = p.getFloat("cover_scale", ScreenProfile.COVER_DEFAULT.scale),
+                widthScale = clampWidthScale(
+                    p.getFloat(KEY_COVER_WIDTH_SCALE, DEFAULT_COVER_WIDTH_SCALE),
+                ),
+                cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_COVER_GAP_X, 0)),
             ),
-            cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_COVER_GAP_X, 0)),
-        ),
-        main = ScreenProfile(
-            offsetX = p.getInt("main_x", ScreenProfile.MAIN_DEFAULT.offsetX),
-            offsetY = p.getInt("main_y", ScreenProfile.MAIN_DEFAULT.offsetY),
-            scale = p.getFloat("main_scale", ScreenProfile.MAIN_DEFAULT.scale),
-            widthScale = clampWidthScale(
-                p.getFloat(KEY_MAIN_WIDTH_SCALE, DEFAULT_MAIN_WIDTH_SCALE),
+            main = ScreenProfile(
+                offsetX = p.getInt("main_x", ScreenProfile.MAIN_DEFAULT.offsetX),
+                offsetY = p.getInt("main_y", ScreenProfile.MAIN_DEFAULT.offsetY),
+                scale = p.getFloat("main_scale", ScreenProfile.MAIN_DEFAULT.scale),
+                widthScale = clampWidthScale(
+                    p.getFloat(KEY_MAIN_WIDTH_SCALE, DEFAULT_MAIN_WIDTH_SCALE),
+                ),
+                cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_MAIN_GAP_X, 0)),
             ),
-            cameraGapOffsetDp = clampCameraGapOffsetDp(p.getInt(KEY_MAIN_GAP_X, 0)),
-        ),
-        drawerPackages = p.getString(KEY_DRAWER_PACKAGES, "")
-            .orEmpty()
-            .split("\n")
-            .filter { it.isNotBlank() },
-        drawerInitialized = p.getBoolean(KEY_DRAWER_INIT, false),
-        drawerTab = runCatching {
-            DrawerTab.valueOf(p.getString(KEY_DRAWER_TAB, DrawerTab.APPS.name).orEmpty())
-        }.getOrDefault(DrawerTab.APPS),
-    )
+            drawerPackages = p.getString(KEY_DRAWER_PACKAGES, "")
+                .orEmpty()
+                .split("\n")
+                .filter { it.isNotBlank() },
+            drawerInitialized = p.getBoolean(KEY_DRAWER_INIT, false),
+            drawerTab = runCatching {
+                DrawerTab.valueOf(p.getString(KEY_DRAWER_TAB, DrawerTab.APPS.name).orEmpty())
+            }.getOrDefault(DrawerTab.APPS),
+        )
+    }
+
+    /**
+     * 저장된 회전 각도별 위치 보정값을 읽습니다 (v1.5.2).
+     *
+     * v1.5.1 의 `가로모드 UDC 상하 조정` 은 90°·270° 공통 값이었으므로, 각도별 키가 아직 없으면
+     * ([legacyY]) 그 값을 두 각도의 상하 오프셋으로 물려받습니다 — 업데이트 직후 v1.5.1 에서 맞춰 둔
+     * 위치가 그대로 유지되고, 그 위에서 90°/270° 를 따로 다듬을 수 있습니다.
+     */
+    private fun readRotationProfile(
+        p: SharedPreferences,
+        rotation: Int,
+        legacyY: Int,
+    ): RotationProfile {
+        val yKey = MainRotationKeys.y(rotation)
+        val savedY = if (p.contains(yKey)) p.getInt(yKey, 0) else legacyY
+        return RotationProfile.sanitized(
+            RotationProfile(
+                yOffsetDp = savedY,
+                edgeOffsetDp = p.getInt(MainRotationKeys.edge(rotation), 0),
+                gapOffsetDp = p.getInt(MainRotationKeys.gap(rotation), 0),
+            ),
+        )
+    }
 
     private fun commit(block: (SharedPreferences.Editor) -> Unit) {
         val p = prefs ?: return

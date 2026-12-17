@@ -1,5 +1,8 @@
 package com.example.foldisland.ui
 
+import android.content.Context
+import android.view.Surface
+import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +51,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,8 +69,10 @@ import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
 import com.example.foldisland.IslandUiState
 import com.example.foldisland.MAIN_LANDSCAPE_Y_LIMIT_DP
+import com.example.foldisland.MAIN_ROTATION_EDGE_LIMIT_DP
 import com.example.foldisland.MainLandscapeFallback
 import com.example.foldisland.QuickMemo
+import com.example.foldisland.RotationProfile
 import com.example.foldisland.ScreenProfile
 import com.example.foldisland.Snippet
 import com.example.foldisland.WIDTH_SCALE_MAX
@@ -116,7 +123,10 @@ fun MainScreen(
     onRainbowMusicChange: (Boolean) -> Unit,
     onAutoHideFullscreenChange: (Boolean) -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
-    onMainLandscapeYOffsetChange: (Int) -> Unit,
+    /** 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2). */
+    onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
+    /** 그 각도의 보정값만 기본으로 되돌립니다 (v1.5.2). */
+    onResetMainRotationProfile: (Int) -> Unit,
     onExcludedPackagesChange: (List<String>) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
@@ -150,6 +160,12 @@ fun MainScreen(
     onCopyText: (String) -> Unit,
 ) {
     val profile = if (editingMain) settings.main else settings.cover
+    // 지금 폰이 돌아가 있는 각도 — 각도 칩과 `지금:` 표시에 씁니다 (v1.5.2).
+    val currentRotation = rememberDisplayRotationDegrees()
+    // 처음 열 때는 지금 돌아가 있는 각도를 골라 둡니다(세로·뒤집힘이면 0°).
+    var editingAngle by remember {
+        mutableStateOf(if (currentRotation == 90 || currentRotation == 270) currentRotation else 0)
+    }
     var pickerOpen by remember { mutableStateOf(false) }
     var excludedDialogOpen by remember { mutableStateOf(false) }
     var snippetDraft by remember { mutableStateOf<SnippetDraft?>(null) }
@@ -352,20 +368,11 @@ fun MainScreen(
                         Modifier.weight(1f),
                     ) { onMainLandscapeFallbackChange(MainLandscapeFallback.TOP) }
                 }
-                // v1.5.1 — 세로에서 맞춘 X 를 높이로 자동 변환한 위에 더하는 상하 미세 조정
-                SliderRow(
-                    label = "가로모드 UDC 상하 조정",
-                    value = settings.mainLandscapeYOffsetDp.toFloat(),
-                    range = -MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat()..MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat(),
-                    valueText = when {
-                        settings.mainLandscapeYOffsetDp == 0 -> "자동 맞춤 (0 dp)"
-                        settings.mainLandscapeYOffsetDp > 0 -> "아래 +${settings.mainLandscapeYOffsetDp} dp"
-                        else -> "위 ${settings.mainLandscapeYOffsetDp} dp"
-                    },
-                ) { value -> onMainLandscapeYOffsetChange(value.roundToInt()) }
+                // v1.5.2 — 상하·가장자리·홀 자리 보정은 `화면별 위치 보정` 패널에서 0°/90°/270° 칩으로 고릅니다.
                 Text(
                     "세로 모드에서 카메라에 맞춰 둔 가로 위치(X)가 가로 90°에서는 위로, 270°에서는 " +
-                        "아래로 자동 변환됩니다. 그 위에 이 값을 더합니다 — 양수가 화면 아래, 음수가 위입니다(−200~+200dp)",
+                        "아래로 자동 변환되고, 그 위에 아래 `화면별 위치 보정` 의 **각도별 슬라이더**가 더해집니다 — " +
+                        "90°·270° 를 따로 맞출 수 있습니다(−200~+200dp)",
                     color = TextMuted,
                     fontSize = 11.sp,
                 )
@@ -467,7 +474,7 @@ fun MainScreen(
                 Text("화면별 위치 보정", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "지금: ${if (currentIsMain) "메인 화면" else "커버 화면"}",
+                    text = "지금: ${if (currentIsMain) "메인 화면" else "커버 화면"} · ${currentRotation}°",
                     color = Accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -477,69 +484,115 @@ fun MainScreen(
                 ProfileTab("📱 커버 (접힘)", !editingMain, Modifier.weight(1f)) { onEditProfile(false) }
                 ProfileTab("📖 메인 (펼침)", editingMain, Modifier.weight(1f)) { onEditProfile(true) }
             }
-            Text(
-                text = if (editingMain)
-                    "메인 화면 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp (X는 ±360dp까지 이동) · 가로 길이 1.25×"
-                else
-                    "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp (X는 ±360dp까지 이동) · 가로 길이 1.00×",
-                color = TextMuted,
-                fontSize = 11.sp,
-            )
-            Text(
-                text = "컴팩트 알약은 292dp로 넓혀서 왼쪽 끝 시각 · 가운데 30dp(카메라 홀 자리) · " +
-                    "오른쪽 끝 배터리 % 를 고정하고, 그 사이에 음악·알림 내용을 넣습니다. " +
-                    "X가 0dp일 때 카메라 홀이 알약 가운데와 겹칩니다.",
-                color = TextMuted,
-                fontSize = 11.sp,
-            )
-            SliderRow(
-                label = "가로 위치 (X)",
-                value = profile.offsetX.toFloat(),
-                range = -360f..360f,
-                valueText = "${profile.offsetX} dp",
-            ) { value -> onProfileChange(editingMain, profile.copy(offsetX = value.roundToInt())) }
-            SliderRow(
-                label = "세로 위치 (Y)",
-                value = profile.offsetY.toFloat(),
-                range = -60f..200f,
-                valueText = "${profile.offsetY} dp",
-            ) { value -> onProfileChange(editingMain, profile.copy(offsetY = value.roundToInt())) }
-            SliderRow(
-                label = "알약 크기 (Scale)",
-                value = profile.scale,
-                range = 0.75f..1.25f,
-                valueText = "%.2f×".format(profile.scale),
-            ) { value -> onProfileChange(editingMain, profile.copy(scale = value)) }
-            SliderRow(
-                label = "가로 길이 (Width)",
-                value = profile.widthScale,
-                range = WIDTH_SCALE_MIN..WIDTH_SCALE_MAX,
-                valueText = "%.2f×".format(profile.widthScale),
-            ) { value -> onProfileChange(editingMain, profile.copy(widthScale = value)) }
-            SliderRow(
-                label = "카메라 홀 위치",
-                value = profile.cameraGapOffsetDp.toFloat(),
-                range = -CAMERA_GAP_OFFSET_LIMIT_DP.toFloat()..CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
-                valueText = when {
-                    profile.cameraGapOffsetDp == 0 -> "가운데"
-                    profile.cameraGapOffsetDp > 0 -> "오른쪽 +${profile.cameraGapOffsetDp} dp"
-                    else -> "왼쪽 ${profile.cameraGapOffsetDp} dp"
-                },
-            ) { value ->
-                onProfileChange(
-                    editingMain,
-                    profile.copy(cameraGapOffsetDp = value.roundToInt()),
+            // ------------------------------------------------ v1.5.2 회전 각도(0° / 90° / 270°) 선택
+            // 폰을 그 각도로 돌린 채 칩을 고르고 슬라이더를 움직이면, 오버레이가 observeSettings() 로
+            // 그 자리에서 바로 움직입니다 — 저장 후 다시 돌려 볼 필요가 없습니다.
+            if (editingMain) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProfileTab("0° 세로", editingAngle == 0, Modifier.weight(1f)) { editingAngle = 0 }
+                    ProfileTab("90° 왼쪽", editingAngle == 90, Modifier.weight(1f)) { editingAngle = 90 }
+                    ProfileTab("270° 오른쪽", editingAngle == 270, Modifier.weight(1f)) { editingAngle = 270 }
+                }
+                Text(
+                    text = "각도마다 위치를 따로 저장합니다. 지금 폰은 ${currentRotation}° 이고, " +
+                        "위치를 맞출 때는 폰을 그 방향으로 돌린 채 슬라이더를 움직이면 바로 눈으로 보면서 맞출 수 있습니다",
+                    color = TextMuted,
+                    fontSize = 11.sp,
                 )
             }
-            Text(
-                text = "크기는 알약 전체(높이·글자)를, 가로 길이는 가로 폭만 늘이는 배율입니다" +
-                    " (0.70×~1.80×). 카메라 홀 위치는 알약 안 30dp 빈 자리를 좌우로 옮기는 값으로," +
-                    " 홀은 실제 카메라 위에 그대로 두고 알약 몸통이 그만큼 움직입니다(±40dp).",
-                color = TextMuted,
-                fontSize = 11.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MiniButton("기본값으로 되돌리기", false) { onResetProfile(editingMain) }
+            when {
+                editingMain && editingAngle != 0 -> {
+                    val rotationProfile = if (editingAngle == 90) {
+                        settings.mainRotation90
+                    } else {
+                        settings.mainRotation270
+                    }
+                    RotationProfileEditor(
+                        label = if (editingAngle == 90) {
+                            "90° 왼쪽 가로 프로필 · 왼쪽 옆면 세로 기둥"
+                        } else {
+                            "270° 오른쪽 가로 프로필 · 오른쪽 옆면 세로 기둥"
+                        },
+                        profile = rotationProfile,
+                        onChange = { onMainRotationProfileChange(editingAngle, it) },
+                        onReset = { onResetMainRotationProfile(editingAngle) },
+                    )
+                    // 다른 각도를 골라 둔 채 움직이면 오버레이는 지금 각도 그대로라 화면에서 안 보입니다.
+                    if (editingAngle != currentRotation) {
+                        Text(
+                            text = "지금 폰은 ${currentRotation}° 입니다 — 이 각도의 값은 폰을 ${editingAngle}° 로 " +
+                                "돌렸을 때 화면에 보입니다(값은 지금 저장됩니다)",
+                            color = Amber,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = if (editingMain)
+                            "0° 세로 프로필 · 오른쪽 카메라 홀 기준으로 기본 X +74dp (X는 ±360dp까지 이동) · 가로 길이 1.25×"
+                        else
+                            "커버 화면 프로필 · 중앙 카메라 홀 기준으로 기본 X 0dp (X는 ±360dp까지 이동) · 가로 길이 1.00×",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        text = "컴팩트 알약은 292dp로 넓혀서 왼쪽 끝 시각 · 가운데 30dp(카메라 홀 자리) · " +
+                            "오른쪽 끝 배터리 % 를 고정하고, 그 사이에 음악·알림 내용을 넣습니다. " +
+                            "X가 0dp일 때 카메라 홀이 알약 가운데와 겹칩니다.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                    SliderRow(
+                        label = "가로 위치 (X)",
+                        value = profile.offsetX.toFloat(),
+                        range = -360f..360f,
+                        valueText = "${profile.offsetX} dp",
+                    ) { value -> onProfileChange(editingMain, profile.copy(offsetX = value.roundToInt())) }
+                    SliderRow(
+                        label = "세로 위치 (Y)",
+                        value = profile.offsetY.toFloat(),
+                        range = -60f..200f,
+                        valueText = "${profile.offsetY} dp",
+                    ) { value -> onProfileChange(editingMain, profile.copy(offsetY = value.roundToInt())) }
+                    SliderRow(
+                        label = "알약 크기 (Scale)",
+                        value = profile.scale,
+                        range = 0.75f..1.25f,
+                        valueText = "%.2f×".format(profile.scale),
+                    ) { value -> onProfileChange(editingMain, profile.copy(scale = value)) }
+                    SliderRow(
+                        label = "가로 길이 (Width)",
+                        value = profile.widthScale,
+                        range = WIDTH_SCALE_MIN..WIDTH_SCALE_MAX,
+                        valueText = "%.2f×".format(profile.widthScale),
+                    ) { value -> onProfileChange(editingMain, profile.copy(widthScale = value)) }
+                    SliderRow(
+                        label = "카메라 홀 위치",
+                        value = profile.cameraGapOffsetDp.toFloat(),
+                        range = -CAMERA_GAP_OFFSET_LIMIT_DP.toFloat()..CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
+                        valueText = when {
+                            profile.cameraGapOffsetDp == 0 -> "가운데"
+                            profile.cameraGapOffsetDp > 0 -> "오른쪽 +${profile.cameraGapOffsetDp} dp"
+                            else -> "왼쪽 ${profile.cameraGapOffsetDp} dp"
+                        },
+                    ) { value ->
+                        onProfileChange(
+                            editingMain,
+                            profile.copy(cameraGapOffsetDp = value.roundToInt()),
+                        )
+                    }
+                    Text(
+                        text = "크기는 알약 전체(높이·글자)를, 가로 길이는 가로 폭만 늘이는 배율입니다" +
+                            " (0.70×~1.80×). 카메라 홀 위치는 알약 안 30dp 빈 자리를 좌우로 옮기는 값으로," +
+                            " 홀은 실제 카메라 위에 그대로 두고 알약 몸통이 그만큼 움직입니다(±40dp).",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MiniButton("기본값으로 되돌리기", false) { onResetProfile(editingMain) }
+                    }
+                }
             }
         }
 
@@ -964,6 +1017,37 @@ private fun PermissionRow(
     }
 }
 
+/**
+ * 지금 디스플레이가 몇 도로 돌아가 있는지 (0/90/180/270).
+ *
+ * 설정 화면은 세로로 고정돼 있어도 `Display` 의 회전값은 실제로 돌아간 각도를 알려 주므로,
+ * "지금 폰은 270°" 처럼 보여 주고 각도 칩을 고르는 데 도움을 줍니다 (v1.5.2).
+ * 회전하면 구성(configuration)이 바뀌므로 그때마다 다시 읽습니다.
+ */
+@Composable
+private fun rememberDisplayRotationDegrees(): Int {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    return remember(
+        configuration.orientation,
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+    ) { currentDisplayRotationDegrees(context) }
+}
+
+@Suppress("DEPRECATION")
+private fun currentDisplayRotationDegrees(context: Context): Int {
+    val rotation = runCatching {
+        (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
+    }.getOrNull() ?: Surface.ROTATION_0
+    return when (rotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_270 -> 270
+        Surface.ROTATION_180 -> 180
+        else -> 0
+    }
+}
+
 @Composable
 private fun SliderRow(
     label: String,
@@ -978,6 +1062,68 @@ private fun SliderRow(
             Text(valueText, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = range)
+    }
+}
+
+/**
+ * 메인 화면의 한 회전 각도(90° / 270°) 위치 보정 슬라이더 세 개 (v1.5.2).
+ *
+ * 사용자 피드백("왼쪽으로 회전시 카메라홀 위치가 잘 맞는데 오른쪽으로 회전시 카메라 홀이랑 알약이랑
+ * 위치가 잘 안 맞네")에 맞춰, 세로 기둥을 **세로 위치**·**가장자리 여백**·**홀 자리**로 따로 맞춥니다.
+ * 슬라이더를 움직이면 `IslandPrefs` 가 바로 알려 주어(`observeSettings()`) 오버레이가 그 자리에서
+ * 움직입니다 — 폰을 그 각도로 돌린 채 보면서 맞출 수 있습니다.
+ */
+@Composable
+private fun RotationProfileEditor(
+    label: String,
+    profile: RotationProfile,
+    onChange: (RotationProfile) -> Unit,
+    onReset: () -> Unit,
+) {
+    Text(label, color = TextMuted, fontSize = 11.sp)
+    SliderRow(
+        label = "세로 위치 (Y)",
+        value = profile.yOffsetDp.toFloat(),
+        range = -MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat()..MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat(),
+        valueText = when {
+            profile.yOffsetDp == 0 -> "자동 맞춤 (0 dp)"
+            profile.yOffsetDp > 0 -> "아래 +${profile.yOffsetDp} dp"
+            else -> "위 ${profile.yOffsetDp} dp"
+        },
+    ) { value -> onChange(profile.copy(yOffsetDp = value.roundToInt())) }
+    SliderRow(
+        label = "가장자리 여백 (좌우)",
+        value = profile.edgeOffsetDp.toFloat(),
+        range = -MAIN_ROTATION_EDGE_LIMIT_DP.toFloat()..MAIN_ROTATION_EDGE_LIMIT_DP.toFloat(),
+        valueText = when {
+            profile.edgeOffsetDp == 0 -> "화면 끝에 붙임"
+            profile.edgeOffsetDp > 0 -> "안쪽 ${profile.edgeOffsetDp} dp"
+            else -> "바깥쪽 ${profile.edgeOffsetDp} dp"
+        },
+    ) { value -> onChange(profile.copy(edgeOffsetDp = value.roundToInt())) }
+    SliderRow(
+        label = "카메라 홀 자리",
+        value = profile.gapOffsetDp.toFloat(),
+        range = -CAMERA_GAP_OFFSET_LIMIT_DP.toFloat()..CAMERA_GAP_OFFSET_LIMIT_DP.toFloat(),
+        valueText = when {
+            profile.gapOffsetDp == 0 -> "기둥 가운데"
+            profile.gapOffsetDp > 0 -> "아래 +${profile.gapOffsetDp} dp"
+            else -> "위 ${profile.gapOffsetDp} dp"
+        },
+    ) { value -> onChange(profile.copy(gapOffsetDp = value.roundToInt())) }
+    Text(
+        text = "세로 위치는 기둥 전체를 위/아래로, 가장자리 여백은 기둥을 화면 변에서 안쪽(+)·바깥쪽(−)으로",
+        color = TextMuted,
+        fontSize = 11.sp,
+    )
+    Text(
+        text = "옮깁니다. 카메라 홀 자리는 홀을 기둥 안에서 위/아래로 옮기는 값이라, 홀이 그 자리에 남고 " +
+            "기둥 몸통이 그만큼 움직입니다 — 홀이 카메라에 조금 못 미칠 때 이 슬라이더로 맞추세요(±40dp).",
+        color = TextMuted,
+        fontSize = 11.sp,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MiniButton("이 각도 기본값으로", false, onClick = onReset)
     }
 }
 
