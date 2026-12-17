@@ -84,6 +84,17 @@ data class WindowPlacement(
 
 object CutoutPlacement {
 
+    /**
+     * 디스플레이 회전 값 (v1.5.1). `android.view.Surface.ROTATION_*` 와 같은 정수입니다.
+     *
+     * 이 파일은 안드로이드 클래스를 쓰지 않고 JVM 단위 테스트로 규칙을 고정하므로, 회전도
+     * 안드로이드 상수 대신 같은 값을 여기서 정의해 받습니다.
+     */
+    const val ROTATION_0 = 0
+    const val ROTATION_90 = 1
+    const val ROTATION_180 = 2
+    const val ROTATION_270 = 3
+
     /** 컷아웃이 화면 변에 '닿았다'고 보는 거리(dp). 상태바 인셋·반올림 오차를 흡수합니다. */
     const val EDGE_TOLERANCE_DP = 6f
 
@@ -115,26 +126,44 @@ object CutoutPlacement {
     }
 
     /**
-     * 실제로 알약을 놓을 기준 변을 정합니다 (v1.5.0).
+     * 실제로 알약을 놓을 기준 변을 정합니다 (v1.5.0, v1.5.1 에서 회전 따라가기 추가).
      *
      * - 컷아웃이 잡혔으면(`side != NONE`) 언제나 그 변을 따릅니다.
      * - 펼친 메인 화면을 가로로 돌렸는데 컷아웃이 없으면(UDC) 설정의 폴백을 씁니다.
+     *   [MainLandscapeFallback.FOLLOW_ROTATION] 은 [rotation] 을 따라 실제 카메라 쪽으로 갑니다
+     *   ([sideForRotation]).
      *   [MainLandscapeFallback.TOP] 은 `NONE` — 기존처럼 위쪽 가운데 가로 알약을 유지합니다.
      * - 그 외(세로 모드·커버 화면의 컷아웃 없음)는 `NONE` 그대로입니다.
+     *
+     * @param rotation 지금 디스플레이의 회전(`Surface.ROTATION_*`, 이 객체의 `ROTATION_*` 상수).
      */
     fun effectiveSide(
         side: CutoutSide,
         landscape: Boolean,
         isMainScreen: Boolean,
-        mainFallback: MainLandscapeFallback = MainLandscapeFallback.LEFT,
+        mainFallback: MainLandscapeFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+        rotation: Int = ROTATION_0,
     ): CutoutSide {
         if (side != CutoutSide.NONE) return side
         if (!landscape || !isMainScreen) return CutoutSide.NONE
         return when (mainFallback) {
+            MainLandscapeFallback.FOLLOW_ROTATION -> sideForRotation(rotation)
             MainLandscapeFallback.LEFT -> CutoutSide.LEFT
             MainLandscapeFallback.RIGHT -> CutoutSide.RIGHT
             MainLandscapeFallback.TOP -> CutoutSide.NONE
         }
+    }
+
+    /**
+     * 디스플레이 회전으로 UDC 카메라가 놓이는 화면 변 (v1.5.1).
+     *
+     * 세로 정방향의 위쪽이 `ROTATION_90` 이면 화면 왼쪽으로, `ROTATION_270` 이면 오른쪽으로 감깁니다.
+     * 가로 비율인데 회전이 0/180 으로 오는 드문 경우는 왼쪽으로 폴백합니다(어느 쪽이든 카메라가
+     * 사라지는 것보다 한쪽에 붙는 편이 낫습니다).
+     */
+    fun sideForRotation(rotation: Int): CutoutSide = when (rotation) {
+        ROTATION_270 -> CutoutSide.RIGHT
+        else -> CutoutSide.LEFT
     }
 
     /**
@@ -152,10 +181,11 @@ object CutoutPlacement {
         landscape: Boolean,
         enabled: Boolean = true,
         isMainScreen: Boolean = false,
-        mainFallback: MainLandscapeFallback = MainLandscapeFallback.LEFT,
+        mainFallback: MainLandscapeFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+        rotation: Int = ROTATION_0,
     ): PillOrientation {
         if (!enabled || !landscape) return PillOrientation.HORIZONTAL
-        val effective = effectiveSide(side, landscape, isMainScreen, mainFallback)
+        val effective = effectiveSide(side, landscape, isMainScreen, mainFallback, rotation)
         return if (effective == CutoutSide.LEFT || effective == CutoutSide.RIGHT) {
             PillOrientation.VERTICAL
         } else {
@@ -164,10 +194,33 @@ object CutoutPlacement {
     }
 
     /**
-     * 컷아웃이 없는 메인 화면 가로모드에서 세로 기둥을 세로 가운데에 놓기 위한 기준 중심(px).
-     * 컷아웃 사각형이 없으므로 화면 높이의 절반을 기준으로 삼습니다.
+     * 컷아웃이 없는 메인 화면 가로모드에서 세로 기둥을 놓을 기준 중심(px).
+     *
+     * 세로 정방향의 가운데가 기준입니다. 세로에서 UDC 카메라에 맞춘 `offsetX` 를 넘기면,
+     * 회전에 따라 그 좌우 위치를 높이로 바꿔 줍니다 (v1.5.1).
+     *
+     * - `ROTATION_90`: 세로의 오른쪽(양수)이 화면 **위**로 감 → `h/2 - offsetX`
+     * - `ROTATION_270`: 세로의 오른쪽(양수)이 화면 **아래**로 감 → `h/2 + offsetX`
+     * - 그 외(0/180): 회전축이 달라지지 않으므로 가운데
+     *
+     * @param portraitOffsetXPx 세로 모드에서 쓰는 알약 X 보정(px, 오른쪽이 +)
+     * @param rotation 지금 디스플레이 회전(`Surface.ROTATION_*`)
+     * @param adjustPx 사용자가 설정한 상하 미세 조정(px, 아래가 +)
      */
-    fun fallbackCenterYPx(displayHeightPx: Int): Int = displayHeightPx / 2
+    fun fallbackCenterYPx(
+        displayHeightPx: Int,
+        portraitOffsetXPx: Int = 0,
+        rotation: Int = ROTATION_0,
+        adjustPx: Int = 0,
+    ): Int {
+        val half = displayHeightPx / 2
+        val turned = when (rotation) {
+            ROTATION_90 -> -portraitOffsetXPx
+            ROTATION_270 -> portraitOffsetXPx
+            else -> 0
+        }
+        return half + turned + adjustPx
+    }
 
     /**
      * 창 위치([WindowPlacement])와 창 크기(px)로 화면 좌표계의 실제 사각형을 구합니다.

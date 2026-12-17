@@ -362,6 +362,7 @@ class MainActivity : ComponentActivity() {
                     onRainbowMusicChange = { IslandPrefs.setRainbowMusic(it) },
                     onAutoHideFullscreenChange = { IslandPrefs.setAutoHideFullscreen(it) },
                     onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
+                    onMainLandscapeYOffsetChange = { IslandPrefs.setMainLandscapeYOffsetDp(it) },
                     onExcludedPackagesChange = { IslandPrefs.setExcludedPackages(it) },
                     onEditProfile = {
                         editingMain = it

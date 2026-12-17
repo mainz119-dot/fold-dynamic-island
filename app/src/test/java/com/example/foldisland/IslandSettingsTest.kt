@@ -153,9 +153,9 @@ class IslandSettingsTest {
     }
 
     @Test
-    fun `메인 화면 가로 UDC 폴백 기본값은 왼쪽 세로이고 하나만 바뀐다`() {
-        assertEquals(MainLandscapeFallback.LEFT, DEFAULT_MAIN_LANDSCAPE_FALLBACK)
-        assertEquals(MainLandscapeFallback.LEFT, IslandSettings().mainLandscapeFallback)
+    fun `메인 화면 가로 UDC 폴백 기본값은 회전 따라 자동이고 하나만 바뀐다`() {
+        assertEquals(MainLandscapeFallback.FOLLOW_ROTATION, DEFAULT_MAIN_LANDSCAPE_FALLBACK)
+        assertEquals(MainLandscapeFallback.FOLLOW_ROTATION, IslandSettings().mainLandscapeFallback)
 
         val right = IslandSettings().copy(mainLandscapeFallback = MainLandscapeFallback.RIGHT)
         assertEquals(MainLandscapeFallback.RIGHT, right.mainLandscapeFallback)
@@ -164,6 +164,18 @@ class IslandSettingsTest {
 
         val top = IslandSettings().copy(mainLandscapeFallback = MainLandscapeFallback.TOP)
         assertEquals(MainLandscapeFallback.TOP, top.mainLandscapeFallback)
-        assertEquals(MainLandscapeFallback.LEFT, IslandSettings().mainLandscapeFallback)
+
+        val left = IslandSettings().copy(mainLandscapeFallback = MainLandscapeFallback.LEFT)
+        assertEquals(MainLandscapeFallback.LEFT, left.mainLandscapeFallback)
+        assertEquals(MainLandscapeFallback.FOLLOW_ROTATION, IslandSettings().mainLandscapeFallback)
+    }
+
+    @Test
+    fun `가로모드 UDC 상하 미세 조정은 기본 0 이고 범위를 벗어나면 자른다`() {
+        assertEquals(0, IslandSettings().mainLandscapeYOffsetDp)
+        assertEquals(-200, clampMainLandscapeYOffsetDp(-999))
+        assertEquals(200, clampMainLandscapeYOffsetDp(999))
+        assertEquals(-37, clampMainLandscapeYOffsetDp(-37))
+        assertEquals(0, MAIN_LANDSCAPE_Y_LIMIT_DP - 200)
     }
 }

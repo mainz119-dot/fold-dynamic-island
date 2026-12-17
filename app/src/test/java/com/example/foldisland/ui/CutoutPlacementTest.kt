@@ -155,7 +155,12 @@ class CutoutPlacementTest {
     }
 
     @Test
-    fun `메인 화면 가로 UDC 폴백 기본값은 왼쪽 세로 기둥이다`() {
+    fun `메인 화면 가로 UDC 폴백 기본값은 회전 따라 자동이다`() {
+        // 회전을 주지 않으면(ROTATION_0) 왼쪽으로 폴백해 이전 기본값과 같은 결과가 됩니다.
+        assertEquals(
+            MainLandscapeFallback.FOLLOW_ROTATION,
+            com.example.foldisland.DEFAULT_MAIN_LANDSCAPE_FALLBACK,
+        )
         assertEquals(CutoutSide.LEFT, CutoutPlacement.effectiveSide(CutoutSide.NONE, true, true))
         assertEquals(
             PillOrientation.VERTICAL,
@@ -164,6 +169,126 @@ class CutoutPlacementTest {
                 landscape = true,
                 enabled = true,
                 isMainScreen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `회전 따라 자동은 90도에 왼쪽 270도에 오른쪽으로 간다`() {
+        val left = CutoutPlacement.effectiveSide(
+            CutoutSide.NONE,
+            landscape = true,
+            isMainScreen = true,
+            mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+            rotation = CutoutPlacement.ROTATION_90,
+        )
+        assertEquals(CutoutSide.LEFT, left)
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+                mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+                rotation = CutoutPlacement.ROTATION_90,
+            ),
+        )
+
+        val right = CutoutPlacement.effectiveSide(
+            CutoutSide.NONE,
+            landscape = true,
+            isMainScreen = true,
+            mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+            rotation = CutoutPlacement.ROTATION_270,
+        )
+        assertEquals(CutoutSide.RIGHT, right)
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+                mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+                rotation = CutoutPlacement.ROTATION_270,
+            ),
+        )
+    }
+
+    @Test
+    fun `회전 따라 자동에서 회전이 0도나 180도로 오면 왼쪽으로 폴백한다`() {
+        assertEquals(
+            CutoutSide.LEFT,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE,
+                true,
+                true,
+                MainLandscapeFallback.FOLLOW_ROTATION,
+                CutoutPlacement.ROTATION_0,
+            ),
+        )
+        assertEquals(
+            CutoutSide.LEFT,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE,
+                true,
+                true,
+                MainLandscapeFallback.FOLLOW_ROTATION,
+                CutoutPlacement.ROTATION_180,
+            ),
+        )
+        assertEquals(CutoutSide.LEFT, CutoutPlacement.sideForRotation(CutoutPlacement.ROTATION_0))
+        assertEquals(CutoutSide.LEFT, CutoutPlacement.sideForRotation(CutoutPlacement.ROTATION_90))
+        assertEquals(CutoutSide.LEFT, CutoutPlacement.sideForRotation(CutoutPlacement.ROTATION_180))
+        assertEquals(CutoutSide.RIGHT, CutoutPlacement.sideForRotation(CutoutPlacement.ROTATION_270))
+    }
+
+    @Test
+    fun `고정 폴백을 고르면 회전이 바뀌어도 그 자리를 지킨다`() {
+        assertEquals(
+            CutoutSide.LEFT,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE, true, true, MainLandscapeFallback.LEFT, CutoutPlacement.ROTATION_270,
+            ),
+        )
+        assertEquals(
+            CutoutSide.RIGHT,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE, true, true, MainLandscapeFallback.RIGHT, CutoutPlacement.ROTATION_90,
+            ),
+        )
+        assertEquals(
+            CutoutSide.NONE,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE, true, true, MainLandscapeFallback.TOP, CutoutPlacement.ROTATION_270,
+            ),
+        )
+    }
+
+    @Test
+    fun `회전 따라 자동은 세로 모드와 커버 화면에서는 여전히 폴백을 쓰지 않는다`() {
+        assertEquals(
+            CutoutSide.NONE,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE, landscape = false, isMainScreen = true,
+                mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+                rotation = CutoutPlacement.ROTATION_90,
+            ),
+        )
+        assertEquals(
+            CutoutSide.NONE,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.NONE, landscape = true, isMainScreen = false,
+                mainFallback = MainLandscapeFallback.FOLLOW_ROTATION,
+                rotation = CutoutPlacement.ROTATION_270,
+            ),
+        )
+        // 실제 컷아웃이 잡히면 회전·설정보다 그 변이 우선입니다.
+        assertEquals(
+            CutoutSide.TOP,
+            CutoutPlacement.effectiveSide(
+                CutoutSide.TOP, true, true, MainLandscapeFallback.FOLLOW_ROTATION, CutoutPlacement.ROTATION_270,
             ),
         )
     }
@@ -258,6 +383,97 @@ class CutoutPlacementTest {
         // 기둥 30dp 홀 중심이 화면 세로 가운데(900)에 옵니다.
         assertEquals(900, placement.yPx + 300)
         assertTrue(CutoutPlacement.isWindowInsideDisplay(placement, 100, 600, mainLand))
+    }
+
+    @Test
+    fun `UDC 세로 기둥 기준 높이는 세로에서 맞춘 X 를 회전에 따라 위아래로 옮긴다`() {
+        val height = 1800
+        val offsetX = 200 // 메인 화면 기본 X +74dp × density 2.7 ≒ 200px
+
+        // ROTATION_90 — 세로의 오른쪽이 화면 위로 감
+        assertEquals(
+            900 - offsetX,
+            CutoutPlacement.fallbackCenterYPx(
+                height, portraitOffsetXPx = offsetX, rotation = CutoutPlacement.ROTATION_90,
+            ),
+        )
+        // ROTATION_270 — 세로의 오른쪽이 화면 아래로 감
+        assertEquals(
+            900 + offsetX,
+            CutoutPlacement.fallbackCenterYPx(
+                height, portraitOffsetXPx = offsetX, rotation = CutoutPlacement.ROTATION_270,
+            ),
+        )
+        // 0/180 도는 좌우가 높이로 바뀌지 않아 가운데
+        assertEquals(900, CutoutPlacement.fallbackCenterYPx(height, 200, CutoutPlacement.ROTATION_0))
+        assertEquals(900, CutoutPlacement.fallbackCenterYPx(height, 200, CutoutPlacement.ROTATION_180))
+        // 세로 X 가 0 이면(왼쪽에 맞춘 경우) 어느 회전이나 가운데 그대로
+        assertEquals(
+            900,
+            CutoutPlacement.fallbackCenterYPx(height, 0, CutoutPlacement.ROTATION_270),
+        )
+    }
+
+    @Test
+    fun `가로모드 UDC 상하 미세 조정은 자동 변환 위에 더해진다`() {
+        val height = 1800
+        val offsetX = 200
+        assertEquals(
+            900 - offsetX + 54,
+            CutoutPlacement.fallbackCenterYPx(
+                height, offsetX, CutoutPlacement.ROTATION_90, adjustPx = 54,
+            ),
+        )
+        // 같은 양수 조정은 270도에서도 화면 아래로 갑니다.
+        assertEquals(
+            900 + offsetX + 54,
+            CutoutPlacement.fallbackCenterYPx(
+                height, offsetX, CutoutPlacement.ROTATION_270, adjustPx = 54,
+            ),
+        )
+        assertEquals(
+            900 - 54,
+            CutoutPlacement.fallbackCenterYPx(
+                height, 0, CutoutPlacement.ROTATION_90, adjustPx = -54,
+            ),
+        )
+    }
+
+    @Test
+    fun `90도와 270도는 세로 X 를 기준으로 정확히 대칭이다`() {
+        val height = 1800
+        val offsetX = 200
+        val at90 = CutoutPlacement.fallbackCenterYPx(height, offsetX, CutoutPlacement.ROTATION_90)
+        val at270 = CutoutPlacement.fallbackCenterYPx(height, offsetX, CutoutPlacement.ROTATION_270)
+        assertEquals(height, at90 + at270)
+    }
+
+    @Test
+    fun `UDC 세로 기둥이 위아래로 밀려도 화면 밖으로 나가지 않는다`() {
+        val mainLand = DisplayBounds(2160, 1800)
+        // 기본 X +74dp(density 2.7 ≒ 200px) + 미세 조정 최대치(±200dp ≒ ±540px)
+        listOf(
+            CutoutPlacement.fallbackCenterYPx(
+                mainLand.heightPx, 200, CutoutPlacement.ROTATION_90, adjustPx = -540,
+            ),
+            CutoutPlacement.fallbackCenterYPx(
+                mainLand.heightPx, 200, CutoutPlacement.ROTATION_270, adjustPx = 540,
+            ),
+        ).forEach { centerY ->
+            listOf(CutoutSide.LEFT, CutoutSide.RIGHT).forEach { side ->
+                val placement = CutoutPlacement.verticalPlacement(
+                    side = side,
+                    cutoutCenterYPx = centerY,
+                    gapCenterYPx = 300f,
+                    windowHeightPx = 600,
+                    displayHeightPx = mainLand.heightPx,
+                    marginPx = 8,
+                )
+                assertTrue(
+                    CutoutPlacement.isWindowInsideDisplay(placement, 100, 600, mainLand),
+                )
+            }
+        }
     }
 
     @Test

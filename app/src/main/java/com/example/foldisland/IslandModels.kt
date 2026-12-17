@@ -31,12 +31,14 @@ enum class PillOrientation { HORIZONTAL, VERTICAL }
  * 펼친 메인 화면을 가로로 돌렸을 때, 시스템이 컷아웃 좌표를 주지 않는 UDC(언더디스플레이 카메라)
  * 화면에서 아일랜드를 놓을 폴백 위치 (v1.5.0).
  *
- * - [LEFT] / [RIGHT]: 화면 왼쪽·오른쪽 옆면에 붙는 세로 기둥
+ * - [FOLLOW_ROTATION]: 지금 디스플레이 회전(`Display.rotation`)을 따라 실제 UDC 카메라 쪽으로 갑니다
+ *   (v1.5.1, 기본값). 90° → 왼쪽, 270° → 오른쪽.
+ * - [LEFT] / [RIGHT]: 회전과 상관없이 화면 왼쪽·오른쪽 옆면에 붙는 세로 기둥
  * - [TOP]: 지금까지처럼 화면 위쪽 가운데의 가로 알약 유지
  *
  * 실제 컷아웃 사각형이 잡히면 이 설정과 상관없이 그 변을 따릅니다.
  */
-enum class MainLandscapeFallback { LEFT, RIGHT, TOP }
+enum class MainLandscapeFallback { FOLLOW_ROTATION, LEFT, RIGHT, TOP }
 
 /** 내버게이션·배달·호출 알림의 종류. 왼쪽 아이콘(🧭/🛵/🚕)을 고를 때 씁니다. */
 enum class LiveKind { NAVIGATION, DELIVERY, RIDE, TRANSPORT }

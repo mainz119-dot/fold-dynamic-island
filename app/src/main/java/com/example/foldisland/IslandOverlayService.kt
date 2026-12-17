@@ -16,6 +16,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -23,7 +24,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -272,6 +275,15 @@ class IslandOverlayService : Service() {
     private var displayBounds = DisplayBounds(0, 0)
     /** 화면이 가로로 돌아가 있는지. */
     private var landscape = false
+    /**
+     * 지금 디스플레이 회전(`Surface.ROTATION_*`) (v1.5.1).
+     *
+     * UDC 메인 화면은 컷아웃 좌표가 없어서, 설정이 `회전 따라 자동` 이면 이 값으로 알약을 놓을
+     * 옆면을 고릅니다. 180° 뒤집기(`ROTATION_90`↔`ROTATION_270`)는 `onConfigurationChanged` 가
+     * 오지 않을 수 있어 [displayListener] 가 즉시 [refreshCutout] 을 부릅니다.
+     */
+    private var displayRotation = Surface.ROTATION_0
+    private var displayManager: DisplayManager? = null
     /** 지금 알약을 가로로 그릴지, 옆면 90° 회전 알약으로 그릴지. */
     private var pillOrientation = PillOrientation.HORIZONTAL
     /** 옆면 컷아웃 깊이(px) — 확장 카드를 화면 안쪽으로 들이는 거리. */
@@ -285,6 +297,31 @@ class IslandOverlayService : Service() {
     private var bluetoothMonitor: BluetoothMonitor? = null
     private var bluetoothDevice: BluetoothDeviceInfo? = null
     private var bluetoothPopupUntil = 0L
+
+    // ------------------------------------------ 디스플레이 회전 감시 (v1.5.1)
+    /**
+     * 화면 회전 값이 바뀌면 바로 컷아웃 배치를 다시 계산합니다.
+     *
+     * 가로 상태에서 폰을 180° 뒤집으면(`ROTATION_90` ↔ `ROTATION_270`) 화면 비율(configuration)이
+     * 그대로라 `onConfigurationChanged` 가 오지 않습니다. 그때도 UDC 카메라 쪽을 따라가도록
+     * `onDisplayChanged` 에서 회전 값이 달라졌을 때만 일합니다(2초 tick 보다 훨씬 빠름).
+     */
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            val rotation = readDisplayRotation()
+            if (rotation == displayRotation) return
+            displayRotation = rotation
+            // 이전 방향에서 인셋 리스너가 알려 준 사각형은 지금 방향에 맞지 않습니다.
+            insetCutoutRects = emptyList()
+            refreshCutout()
+            applyWindowPosition(animated = false)
+        }
+    }
 
     // --------------------------------------------------- 앱 서랍 / 전자 앨범
     /** 꾹 눌러 펼친 앱 서랍이 열려 있는지. */
@@ -398,6 +435,8 @@ class IslandOverlayService : Service() {
         SnippetStore.init(this)
         AppDrawer.ensureDefaults(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        displayRotation = readDisplayRotation()
+        registerDisplayListener()
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
         IslandAccessibilityService.addForegroundListener(foregroundListener)
         IslandAccessibilityService.addSystemWindowListener(systemWindowListener)
@@ -528,6 +567,7 @@ class IslandOverlayService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterComponentCallbacks(this) }
+        unregisterDisplayListener()
         runCatching { unregisterReceiver(batteryReceiver) }
         runCatching {
             val view = composeView
@@ -1001,8 +1041,14 @@ class IslandOverlayService : Service() {
                 } else {
                     0
                 }
-                // 컷아웃이 잡히면 그 중심을, UDC 폴백이면 화면 세로 가운데를 기준으로 삼습니다 (v1.5.0).
-                val centerY = rect?.centerY ?: CutoutPlacement.fallbackCenterYPx(bounds.heightPx)
+                // 컷아웃이 잡히면 그 중심을, UDC 폴백이면 세로에서 맞춘 X 보정을 회전에 따라
+                // 높이로 바꾼 자리(＋사용자의 상하 미세 조정)를 기준으로 삼습니다 (v1.5.0 → v1.5.1).
+                val centerY = rect?.centerY ?: CutoutPlacement.fallbackCenterYPx(
+                    displayHeightPx = bounds.heightPx,
+                    portraitOffsetXPx = dpToPx(profile.offsetX),
+                    rotation = displayRotation,
+                    adjustPx = dpToPx(IslandPrefs.settings.mainLandscapeYOffsetDp),
+                )
                 val placement = CutoutPlacement.verticalPlacement(
                     side = cutoutEffectiveSide,
                     cutoutCenterYPx = centerY,
@@ -1814,6 +1860,40 @@ class IslandOverlayService : Service() {
     // ------------------------------------------------- 카메라 컷아웃 추적 (v1.3.4)
 
     /**
+     * 디스플레이 회전을 읽습니다 (v1.5.1).
+     *
+     * API 30+ 에서 `Context.getDisplay()` 는 서비스 같은 비시각 컨텍스트에서 null 이 될 수 있어,
+     * `DisplayManager` 의 기본 디스플레이를 씁니다. 실패하면 `ROTATION_0` 으로 안전하게 폴백합니다.
+     */
+    private fun readDisplayRotation(): Int {
+        val manager = displayManager ?: run {
+            val found = runCatching {
+                getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            }.getOrNull()
+            displayManager = found
+            found
+        }
+        val rotation = runCatching {
+            manager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+        }.getOrNull()
+        return rotation ?: Surface.ROTATION_0
+    }
+
+    /** 회전 감시를 등록합니다. 콜백은 mainHandler 로 받아 UI·창 조정과 같은 스레드에서 돕니다. */
+    private fun registerDisplayListener() {
+        runCatching {
+            val manager = displayManager ?: (
+                getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                )?.also { displayManager = it }
+            manager?.registerDisplayListener(displayListener, mainHandler)
+        }.onFailure { Log.w(TAG, "디스플레이 리스너 등록 실패", it) }
+    }
+
+    private fun unregisterDisplayListener() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+    }
+
+    /**
      * 실제 카메라 컷아웃 위치를 읽어 어느 변에 있는지 판정하고, 그에 맞춰 창을 다시 놓습니다.
      *
      * API 30+(갤럭시 Z 폴드)에서는 `WindowManager.currentWindowMetrics.windowInsets.displayCutout`
@@ -1857,14 +1937,25 @@ class IslandOverlayService : Service() {
             display = bounds,
             tolerancePx = (CutoutPlacement.EDGE_TOLERANCE_DP * density).roundToInt(),
         )
+        // 회전 값도 여기서 함께 읽어 둡니다 — 설정이 `회전 따라 자동` 이면 회전에 따라
+        // UDC 카메라가 놓인 옆면(90° → 왼쪽, 270° → 오른쪽)으로 기둥이 따라갑니다 (v1.5.1).
+        val previousRotation = displayRotation
+        val rotation = readDisplayRotation()
         val fallback = IslandPrefs.settings.mainLandscapeFallback
-        val effective = CutoutPlacement.effectiveSide(info.side, nowLandscape, isMainScreen, fallback)
+        val effective = CutoutPlacement.effectiveSide(
+            info.side,
+            nowLandscape,
+            isMainScreen,
+            fallback,
+            rotation,
+        )
         val orientation = CutoutPlacement.orientationFor(
             side = info.side,
             landscape = nowLandscape,
             enabled = IslandPrefs.settings.landscapeIsland,
             isMainScreen = isMainScreen,
             mainFallback = fallback,
+            rotation = rotation,
         )
         val depthPx = info.rect?.let { CutoutPlacement.depthPx(info.side, it, bounds) } ?: 0
         val previousOrientation = pillOrientation
@@ -1874,7 +1965,8 @@ class IslandOverlayService : Service() {
             effective != cutoutEffectiveSide ||
             bounds != displayBounds ||
             nowLandscape != landscape ||
-            orientation != pillOrientation
+            orientation != pillOrientation ||
+            rotation != previousRotation
 
         cutoutSide = info.side
         cutoutEffectiveSide = effective
@@ -1883,6 +1975,7 @@ class IslandOverlayService : Service() {
         landscape = nowLandscape
         cutoutDepthPx = depthPx
         pillOrientation = orientation
+        displayRotation = rotation
 
         // Compose 가 세로 기둥/가로 알약 중 무엇을 그릴지 바로 알도록 상태를 내려 줍니다.
         // cutoutSide 에는 폴백까지 반영한 기준 변을 넣어 오른쪽 세로 기둥일 때 오른쪽 정렬이 되게 합니다.

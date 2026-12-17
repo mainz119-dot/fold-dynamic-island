@@ -24,7 +24,9 @@
   **정방향 세로쓰기 기둥**(Idle 34dp / Compact 36dp)이 붙습니다. 글자는 회전하지 않고 **한 글자씩
   위에서 아래로** 내려써서 조선시대 상소문처럼 읽힙니다(`신한투자` → 신·한·투·자).
   시각은 `11` 위 / `08` 아래 두 줄, 아래쪽에 날씨 `7°`·배터리 `61%`(충전 중이면 ⚡)가 쌓입니다.
-  **펼친 메인 화면**에서는 가로로 돌려도 세로 기둥으로 바꾸지 않고 가로 알약 그대로이며,
+  **펼친 메인 화면**도 v1.5.0 부터 가로모드에서 세로 기둥을 씁니다. 메인 화면은 UDC 라 컷아웃이 없어서
+  **v1.5.1 부터는 기본값 `회전 따라 자동`** 이 폰을 돌린 방향의 실제 UDC 쪽으로 기둥을 옮기고,
+  세로에서 맞춘 X 를 그 높이로 자동 변환합니다(설정에서 고정 왼쪽/오른쪽/위쪽으로 바꿀 수 있음).
   설정의 **가로모드 아일랜드** 스위치로 끌 수 있습니다(기본 ON).
   (v1.3.5: 가로 알약을 90° 돌린 32dp — 글자가 누워 읽기 어렵다는 피드백으로 되돌렸습니다.
   v1.3.4: 글자를 정방향으로 쌓은 58~68dp 기둥 — 카메라 홀이 옆면으로 가는 경우 홀 위치를 따라갑니다.)
@@ -291,6 +293,39 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.1 변경
+
+### UDC 회전 방향 자동 추적
+- **증상**: 메인 화면을 가로로 돌려도 v1.5.0 의 고정 폴백(`LEFT`/`RIGHT`)만 써서, 폰을 반대 방향으로
+  돌리면 알약이 실제 UDC 카메라 쪽을 따라가지 못했습니다.
+- `MainLandscapeFallback` 에 **`FOLLOW_ROTATION`**(기본값)을 추가하고 `LEFT`/`RIGHT`/`TOP` 은 그대로 둡니다.
+- `CutoutPlacement.effectiveSide(..., rotation)` — 지금 디스플레이의 `Surface.ROTATION_*` 을 받아
+  `ROTATION_90` → 왼쪽, `ROTATION_270` → 오른쪽, 그 외(`ROTATION_0`/`180`) → 왼쪽으로 폴백합니다.
+  실제 컷아웃 사각형이 잡히면 예전처럼 그 변이 우선입니다.
+- `IslandOverlayService` 에 `DisplayManager.DisplayListener` 를 등록·해제합니다. 가로 상태에서 폰을
+  180° 뒤집으면(`ROTATION_90`↔`ROTATION_270`) 화면 비율이 그대로라 `onConfigurationChanged` 가 오지
+  않는데, `onDisplayChanged` 에서 회전 값이 달라지면 즉시 `refreshCutout()` + 창 재배치를 합니다
+  (2초 tick 은 8초 주기라 즉시성 보완용).
+- 설정: `메인 화면 가로모드 위치 (UDC)` 맨 앞에 **`🔄 회전 따라 자동(기본)`** 추가.
+
+### 세로에서 맞춘 위치를 가로 높이로 자동 변환 (+ 상하 미세 조정)
+- 갤럭시 Z 폴드 메인 화면 UDC 는 세로 정방향에서 화면 가운데가 아니라 오른쪽(기본 X +74dp)에 있어,
+  사용자가 `offsetX` 로 맞춰 둡니다. 가로모드 UDC 세로 기둥의 기준 높이를 이제
+  `CutoutPlacement.fallbackCenterYPx(height, portraitOffsetXPx, rotation, adjustPx)` 로 계산합니다.
+  - `ROTATION_90`: 세로의 오른쪽(+)이 화면 **위**로 감 → `h/2 − offsetX`
+  - `ROTATION_270`: 세로의 오른쪽(+)이 화면 **아래**로 감 → `h/2 + offsetX`
+- 설정 `가로모드 UDC 상하 조정` 슬라이더(−200~+200dp, 기본 0 = 자동 맞춤)로 그 위에 더할 수 있습니다.
+  양수가 화면 아래, 음수가 위입니다(90°/270° 공통). 창이 화면 밖으로 넘치지 않게 기존 `verticalPlacement()`
+  가둠이 그대로 적용됩니다.
+
+### 검증
+- 단위 테스트 **216개 통과** (기존 207 + 신규 9: `CutoutPlacementTest` +7, `IslandSettingsTest` +2).
+  회전 90°/270° 방향, 0/180° 폴백, 90°·270° 대칭성, 자동 변환 + 미세 조정 합산, 범위 클램프,
+  최대 이동에서도 화면 안에 들어오는지를 고정했습니다.
+- `lintDebug` **0 errors**(10 warnings), `assembleDebug` 성공, `apksigner verify` 통과.
+- `downloads/fold-dynamic-island-v1.5.1.apk` (versionCode 28) — v1.5.0 과 같은 debug 서명 키
+  (SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`), 덮어쓰기 설치 가능.
 
 ## v1.5.0 변경
 

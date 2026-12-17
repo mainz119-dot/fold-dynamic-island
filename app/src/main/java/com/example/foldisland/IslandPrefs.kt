@@ -42,11 +42,13 @@ const val DEFAULT_RAINBOW_MUSIC = true
 const val DEFAULT_AUTO_HIDE_FULLSCREEN = true
 
 /**
- * 메인 화면 가로모드(UDC, 컷아웃 없음) 폴백 위치 기본값 (v1.5.0).
+ * 메인 화면 가로모드(UDC, 컷아웃 없음) 폴백 위치 기본값 (v1.5.0 → v1.5.1).
  *
- * 기존 커버 화면의 옆면 세로 기둥과 이어지는 왼쪽 세로 기둥으로 시작합니다.
+ * v1.5.1 부터는 **회전 따라 자동**이 기본입니다 — 폰을 어느 쪽으로 돌리든 실제 UDC 카메라가
+ * 놓인 옆면(90° → 왼쪽, 270° → 오른쪽)으로 기둥이 따라갑니다. 고정 위치를 원하는 사용자는
+ * `왼쪽 세로`/`오른쪽 세로`/`위쪽 가로` 중 하나를 고를 수 있습니다.
  */
-val DEFAULT_MAIN_LANDSCAPE_FALLBACK = MainLandscapeFallback.LEFT
+val DEFAULT_MAIN_LANDSCAPE_FALLBACK = MainLandscapeFallback.FOLLOW_ROTATION
 
 /**
  * 가로 길이 배율(`widthScale`)의 허용 범위 (v1.3.7).
@@ -64,6 +66,17 @@ const val DEFAULT_MAIN_WIDTH_SCALE = 1.25f
 
 /** `카메라 홀 위치` 보정의 허용 범위(±dp, v1.3.7). */
 const val CAMERA_GAP_OFFSET_LIMIT_DP = 40
+
+/**
+ * `가로모드 UDC 위치 미세 조정` 의 허용 범위(±dp, v1.5.1).
+ *
+ * 양수가 화면 **아래**, 음수가 화면 **위** 입니다. 세로 모드의 `offsetX` 자동 변환 위에 더해집니다.
+ */
+const val MAIN_LANDSCAPE_Y_LIMIT_DP = 200
+
+/** `가로모드 UDC 위치 미세 조정` 을 ±200dp 로 자릅니다 (v1.5.1). */
+fun clampMainLandscapeYOffsetDp(value: Int): Int =
+    value.coerceIn(-MAIN_LANDSCAPE_Y_LIMIT_DP, MAIN_LANDSCAPE_Y_LIMIT_DP)
 
 /** 저장된 값이 범위를 벗어나도 알약이 깨지지 않게 0.7~1.8 로 자릅니다 (v1.3.7). */
 fun clampWidthScale(value: Float): Float =
@@ -138,6 +151,14 @@ data class IslandSettings(
     val excludedPackages: List<String> = emptyList(),
     /** 메인 화면 가로모드에서 컷아웃이 없을 때(UDC) 놓을 폴백 위치 (v1.5.0). */
     val mainLandscapeFallback: MainLandscapeFallback = DEFAULT_MAIN_LANDSCAPE_FALLBACK,
+    /**
+     * 메인 화면 가로모드(UDC) 세로 기둥의 상하 미세 조정 (v1.5.1, −200~+200dp).
+     *
+     * 기본 0 입니다. 세로 모드에서 UDC 카메라에 맞춰 둔 `offsetX` 가 회전에 따라 높이로
+     * 자동 변환된 뒤([com.example.foldisland.ui.CutoutPlacement.fallbackCenterYPx]) 이 값을
+     * 더합니다. 양수가 화면 아래, 음수가 위입니다.
+     */
+    val mainLandscapeYOffsetDp: Int = 0,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -165,6 +186,7 @@ object IslandPrefs {
     private const val KEY_AUTO_HIDE_FULLSCREEN = "auto_hide_fullscreen"
     private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
     private const val KEY_MAIN_LANDSCAPE_FALLBACK = "main_landscape_fallback"
+    private const val KEY_MAIN_LANDSCAPE_Y = "main_landscape_y_offset"
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
@@ -246,6 +268,11 @@ object IslandPrefs {
         commit { it.putString(KEY_MAIN_LANDSCAPE_FALLBACK, fallback.name) }
     }
 
+    /** 메인 화면 가로모드(UDC) 세로 기둥의 상하 미세 조정을 저장합니다 (v1.5.1, ±200dp). */
+    fun setMainLandscapeYOffsetDp(offsetDp: Int) {
+        commit { it.putInt(KEY_MAIN_LANDSCAPE_Y, clampMainLandscapeYOffsetDp(offsetDp)) }
+    }
+
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
     fun setDrawerPackages(packages: List<String>) {
         commit {
@@ -307,6 +334,7 @@ object IslandPrefs {
                     .orEmpty(),
             )
         }.getOrDefault(DEFAULT_MAIN_LANDSCAPE_FALLBACK),
+        mainLandscapeYOffsetDp = clampMainLandscapeYOffsetDp(p.getInt(KEY_MAIN_LANDSCAPE_Y, 0)),
         cover = ScreenProfile(
             offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
             offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),

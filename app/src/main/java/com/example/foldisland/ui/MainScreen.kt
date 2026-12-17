@@ -63,6 +63,7 @@ import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
 import com.example.foldisland.IslandUiState
+import com.example.foldisland.MAIN_LANDSCAPE_Y_LIMIT_DP
 import com.example.foldisland.MainLandscapeFallback
 import com.example.foldisland.QuickMemo
 import com.example.foldisland.ScreenProfile
@@ -115,6 +116,7 @@ fun MainScreen(
     onRainbowMusicChange: (Boolean) -> Unit,
     onAutoHideFullscreenChange: (Boolean) -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
+    onMainLandscapeYOffsetChange: (Int) -> Unit,
     onExcludedPackagesChange: (List<String>) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
@@ -319,10 +321,19 @@ fun MainScreen(
                 )
                 Text(
                     "펼친 메인 화면은 내부 카메라가 UDC라 컷아웃 좌표가 없을 수 있습니다. " +
-                        "컷아웃이 잡히면 그 변을 따르고, 없을 때만 아래 위치에 세로 기둥(또는 위쪽 가로 알약)을 놓습니다",
+                        "컷아웃이 잡히면 그 변을 따르고, 없을 때만 아래 위치에 세로 기둥(또는 위쪽 가로 알약)을 놓습니다. " +
+                        "회전 따라 자동이면 폰을 90° 돌릴 때 왼쪽, 180° 뒤집어 돌릴 때 오른쪽으로 카메라를 찾아갑니다",
                     color = TextMuted,
                     fontSize = 11.sp,
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProfileTab(
+                        "🔄 회전 따라 자동(기본)",
+                        settings.mainLandscapeFallback == MainLandscapeFallback.FOLLOW_ROTATION,
+                        Modifier.weight(1f),
+                    ) { onMainLandscapeFallbackChange(MainLandscapeFallback.FOLLOW_ROTATION) }
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProfileTab(
@@ -341,6 +352,23 @@ fun MainScreen(
                         Modifier.weight(1f),
                     ) { onMainLandscapeFallbackChange(MainLandscapeFallback.TOP) }
                 }
+                // v1.5.1 — 세로에서 맞춘 X 를 높이로 자동 변환한 위에 더하는 상하 미세 조정
+                SliderRow(
+                    label = "가로모드 UDC 상하 조정",
+                    value = settings.mainLandscapeYOffsetDp.toFloat(),
+                    range = -MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat()..MAIN_LANDSCAPE_Y_LIMIT_DP.toFloat(),
+                    valueText = when {
+                        settings.mainLandscapeYOffsetDp == 0 -> "자동 맞춤 (0 dp)"
+                        settings.mainLandscapeYOffsetDp > 0 -> "아래 +${settings.mainLandscapeYOffsetDp} dp"
+                        else -> "위 ${settings.mainLandscapeYOffsetDp} dp"
+                    },
+                ) { value -> onMainLandscapeYOffsetChange(value.roundToInt()) }
+                Text(
+                    "세로 모드에서 카메라에 맞춰 둔 가로 위치(X)가 가로 90°에서는 위로, 270°에서는 " +
+                        "아래로 자동 변환됩니다. 그 위에 이 값을 더합니다 — 양수가 화면 아래, 음수가 위입니다(−200~+200dp)",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
             }
             // ------------------------------------------------ v1.5.0 전체화면 자동 숨김
             Row(verticalAlignment = Alignment.CenterVertically) {
