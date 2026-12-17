@@ -3,10 +3,13 @@ package com.example.foldisland.ui
 import android.content.Context
 import android.view.Surface
 import android.view.WindowManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,9 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -605,12 +612,16 @@ fun MainScreen(
                         value = profile.scale,
                         range = 0.75f..1.25f,
                         valueText = "%.2f×".format(profile.scale),
+                        chipSteps = StepAdjust.FINE_STEPS,
+                        quantize = 0.01f,
                     ) { value -> onProfileChange(editingMain, profile.copy(scale = value)) }
                     SliderRow(
                         label = "가로 길이 (Width)",
                         value = profile.widthScale,
                         range = WIDTH_SCALE_MIN..WIDTH_SCALE_MAX,
                         valueText = "%.2f×".format(profile.widthScale),
+                        chipSteps = StepAdjust.FINE_STEPS,
+                        quantize = 0.01f,
                     ) { value -> onProfileChange(editingMain, profile.copy(widthScale = value)) }
                     SliderRow(
                         label = "카메라 홀 위치",
@@ -1099,17 +1110,24 @@ private fun SliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     valueText: String,
+    /**
+     * 슬라이더 아래 `-5 / -1 / +1 / +5` 미세 조절 칩의 크기 (v1.5.4).
+     *
+     * 슬라이더가 손가락을 못 받거나 1dp 단위로 맞추기 어려운 자리에서도 버튼으로 확실하게
+     * 조절할 수 있게 합니다.
+     */
+    chipSteps: List<Float> = DEFAULT_CHIP_STEPS,
+    /** 저장 단위 — 정수 값은 1f, 배율은 0.01f. 칩과 드래그 모두 이 단위로 반올림합니다. */
+    quantize: Float = 1f,
     onValueChange: (Float) -> Unit,
 ) {
     // v1.5.3: 손가락을 따라가는 **소수 그대로의 초안(draft)** 을 따로 둡니다.
     //
     // 이전에는 Slider 에 정수로 반올림된 값(예: profile.yOffsetDp.toFloat())을 바로 넣고
-    // onValueChange 에서 roundToInt() 로 저장했습니다. Material3 Slider 는 onValueChange 를 넘기면
-    // 자기 값을 부모가 되돌려 주는 값으로 맞추므로(MutableFloatState value 는 부모 value 로만 갱신),
-    // 0.3f → roundToInt()==0 처럼 정수가 그대로면 상태가 바뀌지 않아 Compose 가 엄지를 다음
-    // 프레임에 원래 자리로 끌어당겼습니다 — 좁은 범위(−40..+40)에서는 드래그해도 막대가 통째로
-    // 꿈쩍하지 않았습니다. 이제 드래그 중에는 draft 로 부드럽게 움직이고, 저장값은 정수가 바뀔 때마다
-    // (또는 그대로의 float 슬라이더는 매 프레임) onValueChange 로 넘깁니다.
+    // onValueChange 에서 roundToInt() 로 저장했습니다. Material3 Slider 는 매 재구성마다 value 를
+    // 자기 상태로 되돌리므로, 0.3f → roundToInt()==0 처럼 정수가 그대로면 상태가 바뀌지 않아
+    // 드래그해도 막대가 꿈쩍하지 않았습니다. v1.5.4 부터는 **직접 그린 트랙**([DragSlider])이
+    // 소수 그대로를 들고 있고, 저장은 칩·드래그 모두 [quantize] 단위로만 합니다.
     var dragging by remember { mutableStateOf(false) }
     var draft by remember { mutableFloatStateOf(value) }
     // 끌고 있지 않을 때 바깥 값(각도 칩 전환·기본값 복원 등)이 바뀌면 표시를 그 값으로 맞춥니다.
@@ -1121,15 +1139,153 @@ private fun SliderRow(
             Text(label, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(valueText, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(
+        DragSlider(
             value = draft,
+            range = range,
+            onDragStart = { dragging = true },
+            onDragEnd = { dragging = false },
             onValueChange = { raw ->
-                dragging = true
                 draft = raw
-                onValueChange(raw)
+                // 같은 정수로 저장되는 미세한 움직임은 설정 저장(SharedPreferences 재기록 + 오버레이
+                // 재배치)을 일으키지 않습니다 — 드래그 중 버벅임을 줄입니다.
+                val next = quantized(raw, range, quantize)
+                if (next != quantized(value, range, quantize)) onValueChange(next)
             },
-            onValueChangeFinished = { dragging = false },
-            valueRange = range,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            chipSteps.forEach { step ->
+                StepChip(
+                    label = stepLabel(step),
+                    onClick = {
+                        val next = quantized(value + step, range, quantize)
+                        draft = next
+                        onValueChange(next)
+                    },
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = if (quantize >= 1f) "1dp 단위" else "0.01 단위",
+                color = TextMuted,
+                fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+        }
+    }
+}
+
+/** `-5 / -1 / +1 / +5` — 위치·크기 보정의 기본 미세 조절 폭. */
+private val DEFAULT_CHIP_STEPS = StepAdjust.DEFAULT_STEPS
+
+/** 미세 조절 칩의 표시 글자 — 소수 배율이면 `-0.05` 처럼 두 자리로 보여 줍니다. */
+private fun stepLabel(step: Float): String = StepAdjust.label(step)
+
+/** [range] 안으로 가두고 [quantize] 단위로 반올림합니다 (v1.5.4). */
+private fun quantized(value: Float, range: ClosedFloatingPointRange<Float>, quantize: Float): Float =
+    StepAdjust.quantize(value, range, quantize)
+
+/**
+ * 설정 화면의 **자체 구현 슬라이더 트랙** (v1.5.4).
+ *
+ * Material3 `Slider` 가 실기기에서 세로 스크롤에 터치를 빼앗겨 엄지가 꿈쩍하지 않던 문제를 피하려고
+ * 직접 그립니다. `pointerInput` 으로 **누르는 즉시** 그 자리 값을 잡고 모든 이동 이벤트를 소비하므로,
+ * 바깥 `verticalScroll` 이 먼저 가로챌 틈이 없습니다(손을 떼지 않고 밀면 바로 따라옵니다).
+ * 누르기만 해도 그 위치로 값이 옮겨 가, 트랙을 정확히 잡지 않아도 맞출 수 있습니다.
+ */
+@Composable
+private fun DragSlider(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onValueChange: (Float) -> Unit,
+) {
+    val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            // 키를 소수 두 개로 고정합니다 — 드래그 중 설정이 바뀌어 다시 그려도 제스처가 끊기지 않습니다.
+            .pointerInput(range.start, range.endInclusive, span) {
+                val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                val valueAt: (Float) -> Float = { x ->
+                    range.start + (x / widthPx).coerceIn(0f, 1f) * span
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 누르는 즉시 값이 넘어가야 바깥 스크롤이 먼저 가로채지 않습니다.
+                    down.consume()
+                    onDragStart()
+                    onValueChange(valueAt(down.position.x))
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.changedToUpIgnoreConsumed()) {
+                            change.consume()
+                            break
+                        }
+                        if (change.positionChanged()) {
+                            onValueChange(valueAt(change.position.x))
+                            change.consume()
+                        }
+                    }
+                    onDragEnd()
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cy = size.height / 2f
+            val track = 8.dp.toPx()
+            val radius = CornerRadius(track / 2f, track / 2f)
+            // 바탕 트랙
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.12f),
+                topLeft = Offset(0f, cy - track / 2f),
+                size = androidx.compose.ui.geometry.Size(size.width, track),
+                cornerRadius = radius,
+            )
+            // 지금 값까지 채워진 부분
+            drawRoundRect(
+                color = Accent.copy(alpha = 0.85f),
+                topLeft = Offset(0f, cy - track / 2f),
+                size = androidx.compose.ui.geometry.Size((size.width * fraction).coerceAtLeast(track), track),
+                cornerRadius = radius,
+            )
+            // 엄지 — 터치 영역은 40dp, 보이는 원은 18dp 로 그립니다.
+            val thumbR = 9.dp.toPx()
+            val thumbX = (size.width * fraction).coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
+            drawCircle(color = Color.White, radius = thumbR, center = Offset(thumbX, cy))
+            drawCircle(
+                color = Accent,
+                radius = thumbR / 2.4f,
+                center = Offset(thumbX, cy),
+            )
+        }
+    }
+}
+
+/** 슬라이더 옆 `-5 / -1 / +1 / +5` 미세 조절 칩 — 작고 깔끔하게 (v1.5.4). */
+@Composable
+private fun StepChip(label: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onClick() }
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = TextMain,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -1188,6 +1344,11 @@ private fun RotationProfileEditor(
     Text(
         text = "옮깁니다. 카메라 홀 자리는 홀을 기둥 안에서 위/아래로 옮기는 값이라, 홀이 그 자리에 남고 " +
             "기둥 몸통이 그만큼 움직입니다 — 홀이 카메라에 조금 못 미칠 때 이 슬라이더로 맞추세요(±40dp).",
+        color = TextMuted,
+        fontSize = 11.sp,
+    )
+    Text(
+        text = "슬라이더를 끌거나 트랙을 눌러도 되고, 더 정확하게 맞출 때는 아래 −1/+1 버튼으로 1dp씩 옮기세요",
         color = TextMuted,
         fontSize = 11.sp,
     )

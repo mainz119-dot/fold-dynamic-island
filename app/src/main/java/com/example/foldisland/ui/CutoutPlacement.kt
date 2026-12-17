@@ -82,6 +82,17 @@ data class WindowPlacement(
     val yPx: Int,
 )
 
+/**
+ * 세로 기둥이 30dp 홀 **위**와 **아래**로 쓸 수 있는 높이(px) (v1.5.4).
+ *
+ * 홀 중심을 실제 카메라 홀에 고정한 채로 위·아래 글자를 담을 칸을 나눕니다. 기둥이 화면 경계에
+ * 닿으면 예전처럼 창을 통째로 밀어 올리는 대신, 이 칸 안에 들어가도록 글자 줄 수를 줄입니다.
+ */
+data class VerticalRoom(val abovePx: Int, val belowPx: Int) {
+    /** 위·아래 중 더 좁은 쪽(px) — 두 칸이 모두 들어가는지 볼 때 씁니다. */
+    val tightestPx: Int get() = minOf(abovePx, belowPx)
+}
+
 object CutoutPlacement {
 
     /**
@@ -223,6 +234,37 @@ object CutoutPlacement {
     }
 
     /**
+     * 세로 기둥이 30dp 홀 위·아래로 쓸 수 있는 높이(px) (v1.5.4).
+     *
+     * 화면 위쪽 끝에서 홀 위까지, 홀 아래에서 화면 아래쪽 끝까지를 [marginPx] 만큼 떼어 냅니다.
+     * [holeCenterYPx] 는 사용자 보정(세로 위치·홀 자리)까지 반영한 **목표 홀 중심**입니다.
+     * 화면이 아주 낮아 칸이 0 이 되더라도 음수를 주지 않습니다 — 부르는 쪽이 최소 줄 수로 그립니다.
+     */
+    fun verticalRoom(
+        holeCenterYPx: Int,
+        displayHeightPx: Int,
+        gapHeightPx: Float,
+        marginPx: Int = 0,
+    ): VerticalRoom {
+        if (displayHeightPx <= 0) return VerticalRoom(0, 0)
+        val half = (gapHeightPx / 2f).roundToInt()
+        val margin = marginPx.coerceAtLeast(0)
+        return VerticalRoom(
+            abovePx = (holeCenterYPx - half - margin).coerceAtLeast(0),
+            belowPx = (displayHeightPx - holeCenterYPx - half - margin).coerceAtLeast(0),
+        )
+    }
+
+    /**
+     * 놓인 창([placement])에서 30dp 홀 중심이 실제로 앉는 **화면 Y**(px).
+     *
+     * [gapCenterYPx] 는 Compose 가 잰 창 안 홀 중심입니다. 이 값이 [verticalHoleCenterYPx] 가 고른
+     * 목표와 같으면 홀이 실제 카메라 홀 위에 있습니다 — v1.5.4 단위 테스트가 이 등식을 확인합니다.
+     */
+    fun holeScreenYPx(placement: WindowPlacement, gapCenterYPx: Float): Int =
+        placement.yPx + gapCenterYPx.roundToInt()
+
+    /**
      * 세로 기둥의 30dp 홀 중심이 놓여야 할 화면 Y(px) (v1.5.3).
      *
      * 기준 높이(컷아웃 중심 또는 UDC 폴백)에 사용자가 맞춘 `세로 위치(Y)`([yOffsetPx])와
@@ -311,6 +353,10 @@ object CutoutPlacement {
      * - 세로 위치: 30dp 홀 중심이 [cutoutCenterYPx] 에 오도록 놓고, 화면 밖으로 나가지 않게 가둡니다.
      *   [reserveBelowPx] 는 알약 아래에 함께 뜨는 앱 서랍처럼 창에 같이 들어 있지만 [windowHeightPx]
      *   에는 안 들어가는 부분의 높이입니다 — 그만큼 위로 올려 화면 아래로 넘치지 않게 합니다.
+     * - [pinHole] 이 true 면 **화면 경계로 창을 밀지 않습니다**(v1.5.4). 접힌 세로 기둥이 알림·음악으로
+     *   길어져 화면 아래에 닿아도 30dp 홀은 실제 카메라 홀 자리에 그대로 남습니다. 길어지는 몫은
+     *   부르는 쪽이 위·아래 칸([verticalRoom])에 맞춰 글자 줄 수를 줄여 감당합니다. 펼친 카드·서랍처럼
+     *   기둥보다 큰 몸통은 예전처럼 화면 안에 가둡니다(false).
      */
     fun verticalPlacement(
         side: CutoutSide,
@@ -321,13 +367,20 @@ object CutoutPlacement {
         inwardInsetPx: Int = 0,
         marginPx: Int = 0,
         reserveBelowPx: Int = 0,
+        pinHole: Boolean = false,
     ): WindowPlacement {
         val margin = marginPx.coerceAtLeast(0)
         val y = (cutoutCenterYPx - gapCenterYPx).roundToInt()
+        val anchor = if (side == CutoutSide.RIGHT) HorizontalAnchor.END else HorizontalAnchor.START
+        if (pinHole) {
+            // v1.5.4: 홀 자리를 지키는 것이 우선입니다. 내용은 verticalRoom 안에 맞춰 그리므로
+            // 여기서 창을 위로 밀면 오히려 홀이 실제 카메라에서 벗어납니다.
+            return WindowPlacement(anchorX = anchor, xPx = inwardInsetPx, yPx = y)
+        }
         val maxY = (displayHeightPx - windowHeightPx - margin - reserveBelowPx.coerceAtLeast(0))
             .coerceAtLeast(margin)
         return WindowPlacement(
-            anchorX = if (side == CutoutSide.RIGHT) HorizontalAnchor.END else HorizontalAnchor.START,
+            anchorX = anchor,
             xPx = inwardInsetPx,
             yPx = y.coerceIn(margin, maxY),
         )

@@ -56,6 +56,7 @@ import com.example.foldisland.ui.IslandMetrics
 import com.example.foldisland.ui.IslandView
 import com.example.foldisland.ui.MiniBubble
 import com.example.foldisland.ui.RainbowBorder
+import com.example.foldisland.ui.VerticalPill
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1025,6 +1026,41 @@ class IslandOverlayService : Service() {
         IslandPrefs.settings.showHoleGuide || IslandPrefs.guidePreview.value
 
     /**
+     * 세로 기둥이 30dp 홀 **위·아래**로 쓸 수 있는 높이(dp) (v1.5.4).
+     *
+     * 목표 홀 중심([CutoutPlacement.verticalHoleCenterYPx] — 컷아웃 중심 + 세로 위치 + 홀 자리)을
+     * 기준으로 화면 위·아래 칸을 나누고 화면 가장자리 여유를 뺝니다. Compose 는 이 칸에 맞춰 앱
+     * 이름·제목·보낸 사람 줄 수를 줄이므로, 알림이 와도 창이 화면 아래에 부딪혀 홀이 위로 밀리는
+     * 일이 없습니다. 세로 기둥을 쓰지 않을 때는 0 입니다(Compose 가 화면 높이로 반으로 나눔).
+     */
+    private fun verticalRoomsDp(): Pair<Float, Float> {
+        if (pillOrientation != PillOrientation.VERTICAL || !cutoutAligned()) return 0f to 0f
+        val bounds = displayBounds
+        if (bounds.heightPx <= 0) return 0f to 0f
+        val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        val profile = IslandPrefs.profileFor(isMainScreen)
+        val rotationProfile = activeRotationProfile()
+        // targetLayout 과 **같은 식**으로 목표 홀 중심을 구해야 칸과 실제 놓인 자리가 맞습니다.
+        val baseCenterY = cutoutRect?.centerY ?: CutoutPlacement.fallbackCenterYPx(
+            displayHeightPx = bounds.heightPx,
+            portraitOffsetXPx = dpToPx(profile.offsetX),
+            rotation = displayRotation,
+        )
+        val centerY = CutoutPlacement.verticalHoleCenterYPx(
+            baseCenterYPx = baseCenterY,
+            yOffsetPx = dpToPx(rotationProfile.yOffsetDp),
+            gapOffsetPx = dpToPx(rotationProfile.gapOffsetDp),
+        )
+        val room = CutoutPlacement.verticalRoom(
+            holeCenterYPx = centerY,
+            displayHeightPx = bounds.heightPx,
+            gapHeightPx = VerticalPill.gapHeightDp(profile.scale) * density,
+            marginPx = dpToPx(CutoutPlacement.SCREEN_MARGIN_DP),
+        )
+        return room.abovePx / density to room.belowPx / density
+    }
+
+    /**
      * 지금 기준 변에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 또는 메인 화면 UDC 폴백).
      * 폴백 TOP 은 `cutoutEffectiveSide == NONE` 이라 여기 걸리지 않고 기존 보정값을 그대로 씁니다.
      */
@@ -1111,6 +1147,10 @@ class IslandOverlayService : Service() {
                     marginPx = marginPx,
                     // 앱 서랍은 알약 아래에 따로 펼쳐지므로 그 높이만큼 위를 비워 둡니다.
                     reserveBelowPx = if (drawerOpen) dpToPx(DRAWER_RESERVE_DP) else 0,
+                    // v1.5.4: 접힌 세로 기둥은 화면 경계로 홀을 밀지 않습니다. 알림·음악으로 길어지면
+                    // Compose 가 위·아래 칸에 맞춰 글자를 줄이므로, 창은 목표 홀 중심에 그대로 둡니다.
+                    // 펼친 카드·서랍처럼 기둥보다 큰 몸통만 예전처럼 화면 안에 가둡니다.
+                    pinHole = !expanded && !drawerOpen,
                 )
                 return WindowTarget(gravityOf(placement.anchorX), placement.xPx, placement.yPx)
             }
@@ -2194,12 +2234,16 @@ class IslandOverlayService : Service() {
             enabled = settings.miniBubble,
         )
         val secondary = secondaryIndex?.let { IslandRepository.items.getOrNull(it) }
+        // v1.5.4: 세로 기둥이 글자를 담을 위·아래 칸 — 실제 카메라 홀 위치를 기준으로 잽니다.
+        val (roomAboveDp, roomBelowDp) = verticalRoomsDp()
         uiState.update {
             it.copy(
                 data = data,
                 itemCount = count,
                 activeIndex = index,
                 secondary = secondary,
+                holeRoomAboveDp = roomAboveDp,
+                holeRoomBelowDp = roomBelowDp,
             )
         }
     }

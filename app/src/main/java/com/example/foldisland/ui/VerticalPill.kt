@@ -28,7 +28,9 @@ import kotlin.math.floor
  *
  * 앱 이름·알림 제목처럼 긴 글자는 `신\n한\n투\n자` 처럼 1글자씩 쌓고, 정해진 글자 수를 넘으면 마지막
  * 줄을 세로 말줄임 `⋮` 로 바꿉니다([toVerticalLines]). 화면이 낮으면(멀티윈도우) 세로 글자 줄 수를
- * 줄여 기둥이 화면을 넘지 않게 합니다([maxTextCharsForHeight]).
+ * 줄여 기둥이 화면을 넘지 않게 합니다([maxTextCharsForHeight]). v1.5.4 부터는 화면 높이를 반으로
+ * 나누는 대신 **실제 카메라 홀이 있는 자리**를 기준으로 위·아래 칸을 나누고([verticalFit]), 홀은
+ * 화면에서 움직이지 않은 채 글자만 그 칸에 맞춰 줄어듭니다 — 알림이 와도 홀이 밀리지 않습니다.
  *
  * 폭·글자 변환·줄 수는 화면 없이 검증할 수 있도록 모두 순수 함수로 두었습니다(`VerticalPillTest`).
  * 실제로 그린 높이와 홀 중심은 Compose 가 잰 값을 `IslandMetrics` 로 돌려줍니다.
@@ -242,6 +244,108 @@ object VerticalPill {
         val room = innerHeightDp(screenHeightDp) - fixedHeightDp
         val fits = floor(room / lineHeightDp).toInt()
         return fits.coerceIn(1, cap)
+    }
+
+    // ---------------------------------------------------- 위·아래 칸에 맞춘 글자 (v1.5.4)
+
+    /** Compact 기둥 위쪽에서 글자 **외에** 드는 높이(dp) — 위 여백 + 앱 아이콘 + 간격 + 아래 여백. */
+    const val TOP_CHROME_DP = 32f
+
+    /** Compact 기둥 아래쪽에서 글자 **외에** 드는 높이(dp) — 여백 + 배터리(⚡ 포함) + 간격. */
+    const val BOTTOM_CHROME_DP = 44f
+
+    /** 페이지 점 줄(간격 + 점) 높이(dp). 카드가 2개 이상일 때만 붙습니다. */
+    const val PAGE_DOTS_DP = 9f
+
+    /**
+     * 세로 기둥 위·아래 칸에 담을 글자 수와 그때의 높이(dp) (v1.5.4).
+     *
+     * [topChars] 는 위쪽 앱 이름, [primaryChars] 는 아래쪽 제목, [secondaryChars] 는 보낸 사람·가수
+     * 줄입니다. [secondaryChars] 가 0 이면 보조 줄을 **그리지 않습니다** — 자리가 없을 때 예전처럼
+     * 화면 밖으로 넘치거나 홀이 밀리는 대신 조용히 줄입니다.
+     */
+    data class VerticalFit(
+        val topChars: Int,
+        val primaryChars: Int,
+        val secondaryChars: Int,
+        val topHeightDp: Float,
+        val bottomHeightDp: Float,
+    ) {
+        val showsSecondary: Boolean get() = secondaryChars > 0
+    }
+
+    /**
+     * 실제 홀 위치를 모를 때(설정 미리보기) 화면 높이를 위·아래 같은 칸으로 나눕니다.
+     *
+     * 홀을 화면 가운데에 두는 것이 기본이라 v1.3.6 의 [maxTextCharsForHeight] 와 같은 결과가
+     * 나오도록 `(화면 높이 - 여백) / 2 - 홀 반` 을 돌려줍니다.
+     */
+    fun symmetricRoomDp(
+        screenHeightDp: Int,
+        gapHeightDp: Float = GAP_DP,
+        marginDp: Float = SCREEN_MARGIN_DP,
+    ): Float = ((screenHeightDp - marginDp * 2f) / 2f - gapHeightDp / 2f).coerceAtLeast(0f)
+
+    /**
+     * 세로 기둥의 위·아래 칸 높이(dp)에 맞춰 글자 줄 수를 고릅니다 (v1.5.4).
+     *
+     * - 위쪽은 글자 줄만, 아래쪽은 `제목 → 보낸 사람` 순서로 **자리가 닿는 만큼만** 담습니다.
+     * - 자리가 모자라면 보조 줄을 먼저 포기하고, 그래도 모자라면 제목을 `⋮` 로 줄입니다.
+     * - 어떤 경우에도 결과 높이는 넘긴 칸을 넘지 않습니다 — 홀이 실제 카메라 홀에서 밀리지 않는
+     *   이유가 여기에 있습니다(창을 화면 경계로 밀지 않음).
+     *
+     * @param roomAboveDp 홀 위로 쓸 수 있는 높이(dp)
+     * @param roomBelowDp 홀 아래로 쓸 수 있는 높이(dp)
+     * @param fixedAboveDp 위쪽에서 글자 외에 드는 높이(여백·아이콘·홀 보정 스페이서)
+     * @param fixedBelowDp 아래쪽에서 글자 외에 드는 높이(여백·배터리·페이지 점·썸네일)
+     * @param lineHeightDp 제목 한 줄 높이(dp)
+     * @param subLineHeightDp 보조 줄 한 줄 높이(dp)
+     * @param topLimit 위쪽 앱 이름 최대 글자 수
+     * @param primaryLimit 아래쪽 제목 최대 글자 수
+     * @param secondaryLimit 보조 줄 최대 글자 수
+     * @param subGapDp 보조 줄 앞 간격(dp)
+     */
+    fun verticalFit(
+        roomAboveDp: Float,
+        roomBelowDp: Float,
+        fixedAboveDp: Float,
+        fixedBelowDp: Float,
+        lineHeightDp: Float,
+        subLineHeightDp: Float,
+        topLimit: Int = APP_LABEL_MAX_CHARS,
+        primaryLimit: Int = COMPACT_MAX_CHARS,
+        secondaryLimit: Int = SUBTEXT_MAX_CHARS,
+        subGapDp: Float = 2f,
+    ): VerticalFit {
+        val topCap = topLimit.coerceAtLeast(1)
+        val primaryCap = primaryLimit.coerceAtLeast(1)
+        val secondaryCap = secondaryLimit.coerceAtLeast(0)
+        val line = lineHeightDp.coerceAtLeast(0.01f)
+        val subLine = subLineHeightDp.coerceAtLeast(0.01f)
+
+        // 위쪽 — 앱 이름 줄만 쌓습니다. 한 줄도 못 들어가면 0 이고, 부르는 쪽이 이름을 건너뜁니다.
+        val above = (roomAboveDp - fixedAboveDp).coerceAtLeast(0f)
+        val topLines = if (above < line) 0 else floor(above / line).toInt().coerceIn(1, topCap)
+
+        // 아래쪽 — 제목을 먼저 채우고, 남는 자리에 보조 줄을 넣습니다.
+        val below = (roomBelowDp - fixedBelowDp).coerceAtLeast(0f)
+        val primaryLines = if (below < line) 0 else floor(below / line).toInt().coerceIn(1, primaryCap)
+        val left = below - primaryLines * line - subGapDp
+        val secondaryLines = if (secondaryCap <= 0 || left < subLine) {
+            0
+        } else {
+            floor(left / subLine).toInt().coerceIn(1, secondaryCap)
+        }
+
+        val bottomHeight = primaryLines * line +
+            if (secondaryLines > 0) subGapDp + secondaryLines * subLine else 0f
+        return VerticalFit(
+            topChars = topLines,
+            primaryChars = primaryLines,
+            secondaryChars = secondaryLines,
+            topHeightDp = topLines * line,
+            bottomHeightDp = bottomHeight,
+        )
     }
 
     /** `11` 두 글자 시계가 잘리지 않도록 필요한 최소 폭(dp). */

@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -1993,16 +1994,50 @@ private fun VerticalIslandPill(
     ).dp
     // 낮은 화면(멀티윈도우)에서도 기둥이 화면을 넘지 않게 세로 글자 줄 수를 줄입니다.
     // v1.3.8: 기둥 아래 미니 원까지 함께 화면에 들어가도록 그 높이도 빼 둡니다.
-    val maxTextChars = remember(ui.screenHeightDp, scale, idle, mini != null, holeShiftDp) {
-        VerticalPill.maxTextCharsForHeight(
-            screenHeightDp = ui.screenHeightDp,
-            fixedHeightDp = gapDp + VerticalPill.COMPACT_CHROME_DP * scale +
-                kotlin.math.abs(holeShiftDp) +
-                if (mini != null) MiniBubble.verticalExtraHeightDp(scale) else 0f,
+    //
+    // v1.5.4: 화면 높이를 반으로 나누는 대신 **실제 카메라 홀 위·아래 칸**을 씁니다. 홀은 화면에서
+    // 움직이지 않고, 칸에 맞춰 위·아래 글자만 줄어듭니다 — 알림이 와도 홀 자리가 밀리지 않습니다.
+    val chromeAboveDp = VerticalPill.TOP_CHROME_DP * scale +
+        if (holeShiftDp > 0f) kotlin.math.abs(holeShiftDp) else 0f
+    val chromeBelowDp = VerticalPill.BOTTOM_CHROME_DP * scale +
+        // 충전 중이면 ⚡ 한 줄이 배터리 위에 더 붙습니다.
+        if (status?.charging == true || (status == null && data.charging)) {
+            (VerticalPill.BATTERY_BOLT_DP + VerticalPill.BATTERY_BOLT_GAP_DP) * scale
+        } else {
+            0f
+        } +
+        if (data.photoThumb != null) (VerticalPill.THUMB_DP + 3f) * scale else 0f +
+        if (ui.itemCount >= 2) VerticalPill.PAGE_DOTS_DP * scale else 0f +
+        if (holeShiftDp < 0f) kotlin.math.abs(holeShiftDp) else 0f +
+        // 미니 원은 기둥 **아래**에 따로 붙으므로 아래 칸에서 그 높이를 떼어 둡니다.
+        if (mini != null) MiniBubble.verticalExtraHeightDp(scale) else 0f
+    val roomAboveDp = if (ui.holeRoomAboveDp > 0f) {
+        ui.holeRoomAboveDp
+    } else {
+        VerticalPill.symmetricRoomDp(ui.screenHeightDp, gapDp)
+    }
+    val roomBelowDp = if (ui.holeRoomBelowDp > 0f) {
+        ui.holeRoomBelowDp
+    } else {
+        VerticalPill.symmetricRoomDp(ui.screenHeightDp, gapDp)
+    }
+    val fit = remember(
+        roomAboveDp, roomBelowDp, chromeAboveDp, chromeBelowDp, idle, scale, holeShiftDp,
+    ) {
+        VerticalPill.verticalFit(
+            roomAboveDp = roomAboveDp,
+            roomBelowDp = roomBelowDp,
+            fixedAboveDp = chromeAboveDp,
+            fixedBelowDp = chromeBelowDp,
             lineHeightDp = VerticalPill.TEXT_LINE_DP * scale,
-            limit = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS,
+            subLineHeightDp = VerticalPill.SUB_LINE_DP * scale,
+            topLimit = VerticalPill.APP_LABEL_MAX_CHARS,
+            primaryLimit = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS,
+            secondaryLimit = VerticalPill.SUBTEXT_MAX_CHARS,
         )
     }
+    // 예전 이름 — 시계·날씨처럼 글자 수와 무관한 곳은 그대로 6/8 글자 한도를 씁니다.
+    val maxTextChars = if (idle) VerticalPill.IDLE_MAX_CHARS else VerticalPill.COMPACT_MAX_CHARS
 
     // 그려진 기둥의 크기와 30dp 홀 중심(창 왼쪽 위 기준 px).
     var pillSize by remember { mutableStateOf(Size.Zero) }
@@ -2074,7 +2109,15 @@ private fun VerticalIslandPill(
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VerticalPillTop(data, status, scale, maxTextChars)
+        VerticalPillTop(
+            data = data,
+            status = status,
+            scale = scale,
+            // v1.5.4: 위칸에 들어가는 만큼만 앱 이름을 쌓습니다(0 이면 이름을 건너뜁니다).
+            maxTextChars = if (idle) maxTextChars else fit.topChars,
+            // 마지막 안전장치 — 글자 높이가 계산과 조금 달라도 위칸을 넘어가지 않게 막습니다.
+            maxHeightDp = roomAboveDp,
+        )
         // v1.5.2: 홀 자리 보정 — 양수면 홀 위를 그만큼 비워 홀이 아래로 내려갑니다.
         if (holeShift > 0.dp) Spacer(Modifier.height(holeShift))
         // 카메라 홀 자리 — 중심을 컷아웃 중심에 맞춥니다. v1.5.3 부터 가이드 원을 켜면
@@ -2105,7 +2148,18 @@ private fun VerticalIslandPill(
         }
         // 음수 보정은 홀 아래를 비워 홀이 위로 올라간 것처럼 보입니다(몸통은 아래로 길어짐).
         if (holeShift < 0.dp) Spacer(Modifier.height(-holeShift))
-        VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)
+        VerticalPillBottom(
+            data = data,
+            status = status,
+            itemCount = ui.itemCount,
+            activeIndex = ui.activeIndex,
+            scale = scale,
+            // v1.5.4: 아래칸에 맞춘 제목·보조 줄 글자 수 — 자리가 없으면 보조 줄을 그리지 않습니다.
+            maxTextChars = if (idle) maxTextChars else fit.primaryChars,
+            maxSecondaryChars = if (idle) 0 else fit.secondaryChars,
+            maxHeightDp = roomBelowDp,
+            onOpenAlbum = onOpenAlbum,
+        )
     }
         // v1.4.0: 같은 무지개 테두리 빛 — 세로 기둥의 곡률(폭의 절반)을 그대로 따릅니다.
         RainbowPillRim(
@@ -2169,10 +2223,17 @@ private fun VerticalPillTop(
     status: SystemStatus?,
     scale: Float,
     maxTextChars: Int,
+    /**
+     * 위쪽에 담을 수 있는 글자 높이(dp, v1.5.4). 이 값을 넘으면 잘라서라도 홀을 지킵니다 —
+     * 글자 수 계산(_[VerticalPill.verticalFit])이 이미 맞춰 두므로 보통은 그대로 들어갑니다.
+     */
+    maxHeightDp: Float = Float.MAX_VALUE,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeightDp.coerceAtLeast(1f).dp)
+            .clipToBounds()
             .padding(
                 top = VerticalPill.EDGE_PADDING_DP.dp * scale,
                 bottom = 5.dp * scale,
@@ -2237,7 +2298,8 @@ private fun VerticalPillTop(
             LeadingArt(data, size = 16.dp * scale)
             Spacer(Modifier.height(3.dp * scale))
             val label = verticalModeLabel(data)
-            if (label.isNotEmpty()) {
+            // v1.5.4: 위칸에 한 줄도 못 넣으면 이름을 건너뜁니다(글자가 홀을 침범하지 않게).
+            if (label.isNotEmpty() && maxTextChars > 0) {
                 VerticalLines(
                     lines = VerticalPill.toVerticalLines(
                         text = label,
@@ -2262,11 +2324,22 @@ private fun VerticalPillBottom(
     activeIndex: Int,
     scale: Float,
     maxTextChars: Int,
+    /**
+     * 보조 줄(보낸 사람·가수) 글자 수 — 0 이면 그리지 않습니다 (v1.5.4).
+     * 아래칸이 좁은 가로모드에서 제목을 지키고 홀을 고정하는 핵심입니다.
+     */
+    maxSecondaryChars: Int = VerticalPill.SUBTEXT_MAX_CHARS,
+    /**
+     * 아래쪽에 담을 수 있는 글자 높이(dp, v1.5.4). 이 값을 넘치면 잘라서라도 홀이 밀리지 않게 합니다.
+     */
+    maxHeightDp: Float = Float.MAX_VALUE,
     onOpenAlbum: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeightDp.coerceAtLeast(1f).dp)
+            .clipToBounds()
             .padding(
                 top = 5.dp * scale,
                 bottom = VerticalPill.EDGE_PADDING_DP.dp * scale,
@@ -2304,7 +2377,7 @@ private fun VerticalPillBottom(
             } else {
                 verticalPrimaryText(data)
             }
-            if (title.isNotEmpty()) {
+            if (title.isNotEmpty() && maxTextChars > 0) {
                 val titleLines = if (title.contains(':')) {
                     VerticalPill.clockLines(title)
                 } else {
@@ -2319,12 +2392,13 @@ private fun VerticalPillBottom(
                 )
             }
             val secondary = verticalSecondaryText(data)
-            if (secondary.isNotEmpty()) {
+            // v1.5.4: 아래칸이 모자라면 보조 줄을 먼저 포기합니다 — 제목·배터리·홀이 먼저입니다.
+            if (secondary.isNotEmpty() && maxSecondaryChars > 0) {
                 Spacer(Modifier.height(2.dp * scale))
                 VerticalLines(
                     lines = VerticalPill.toVerticalLines(
                         text = secondary,
-                        maxChars = minOf(maxTextChars, VerticalPill.SUBTEXT_MAX_CHARS),
+                        maxChars = minOf(maxSecondaryChars, VerticalPill.SUBTEXT_MAX_CHARS),
                     ),
                     fontSize = (VerticalPill.SUB_FONT_SP * scale).sp,
                     lineHeight = (VerticalPill.SUB_LINE_DP * scale).sp,
