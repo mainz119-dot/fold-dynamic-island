@@ -307,6 +307,46 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
 
+## v1.5.6 변경
+
+### 앱 서랍·확장 카드를 닫으면 아일랜드가 사라지던 문제
+- **증상**: "다이나믹 아일랜드 앱서랍 실행 후 닫으면 아일랜드 자체가 사라짐".
+- **원인 1 — 닫는 순간의 높이 불일치**: `closeDrawer()` 는 `drawerOpen = false` 로 바꾸자마자(그리고
+  `setExpanded(false)` 도 곧바로) 창 위치를 다시 잡는데, 그때 `islandMetrics.heightDp` 는 아직 **방금
+  전에 열려 있던 서랍의 높이(≈380dp)** 입니다. v1.5.5 는 홀 정렬을 위해 접힌 알약에서
+  `세로 위치 + 18dp − 높이/2` 로 창을 올렸으므로, 380dp 가 들어오면 `18 − 190 ≈ −172dp` — **화면 위
+  바깥**으로 계산되어 알약이 통째로 사라졌습니다.
+- **원인 2 — 취소되지 않는 애니메이터**: `applyWindowPosition(animated = true)` 가 켠 260ms
+  `ValueAnimator` 를 다음 배치가 `cancel()` 하지 않아, 애니메이터가 끝날 때까지 `params.y` 를 음수
+  좌표로 계속 덮어썼습니다.
+- **원인 3 — 세로 모드에서 자리 회복 경로가 없음**: `onIslandMetrics()` 는 `windowShiftDp` 가 바뀌지
+  않으면 아무 분기도 타지 않아, 접힌 알약 높이가 다시 들어와도 창을 다시 놓지 않았습니다(가로
+  컷아웃 정렬에서만 재배치).
+- **수정 1 — 접힌 알약 높이일 때만 홀 보정**: `CutoutPlacement.pillTopYPx()` 를 더했습니다
+  (`isCollapsedPillHeight()` = 60dp × 배율 이하). 서랍·확장 카드 본문과 **닫히는 과도기 높이**에는
+  사용자가 고른 `세로 위치(Y)` 를 그대로 씁니다. 접힌 알약에서 두 값의 차이는 2dp(32dp 알약)뿐이고,
+  보정이 창을 `세로 위치` **위로** 올리지 않도록 하한도 두었습니다.
+- **수정 2 — 애니메이터 취소**: `positionAnimator` 필드를 두고 `applyWindowPosition` 진입 즉시(early
+  return 보다 앞) `cancel()` + `null`. `onDestroy()` 에서도 취소합니다.
+- **수정 3 — 세로 모드 재배치**: `onIslandMetrics()` 에서 `!expanded && !drawerOpen` 이고 접힌 알약
+  높이가 들어오면 세로 모드에서도 `applyWindowPosition(animated = false)` 를 부릅니다(값이 같으면 창을
+  다시 붙이지 않음).
+- **수정 4 — 전체화면 신호 동기화**: `closeDrawer()`·`setExpanded(false)` 가 상태를 바꾼 뒤
+  `updateFullscreenSignal()` → `refreshVisibility()` 를 부르도록 해, 서랍·카드가 열려 있던 동안의 낡은
+  신호로 닫는 순간 창이 숨지 않게 했습니다.
+- **수정 5 — 가로 회전 세로 기둥도 함께 방어**: `pinHole` 을 접힌 기둥 높이일 때만 켜서, 서랍이
+  닫히는 과도기에 창 위쪽이 몸통 높이의 절반만큼 화면 밖으로 나가지 않게 했습니다(화면 안으로 가둠).
+- 단위 테스트 `CollapsedPillCloseTest`(12개) — 서랍 380dp 가 남은 순간 창이 음수로 튀지 않는지,
+  v1.5.5 식이라면 실제로 음수가 나오는지(회귀 방지), 접힌 알약 32dp/36dp 가 들어오면 정상 y 로
+  앉는지, 닫히는 동안 어느 높이에서도 화면 안에 머무는지, 배율 0.7×~1.35× 와 확장 카드·세로 기둥까지
+  검증합니다.
+
+### 검증
+- 단위 테스트 **278개** 전부 통과(`CollapsedPillCloseTest` 12개 추가), `lintDebug` 오류 0,
+  `assembleDebug` 성공.
+- `versionCode = 33`, `versionName = "1.5.6"`, v1.5.5 와 같은 debug 키로 서명(SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`) — 덮어쓰기 설치 가능.
+
 ## v1.5.5 변경
 
 ### 1) 가로모드(90°/270°) 위치 보정이 저장되지 않던 핵심 버그

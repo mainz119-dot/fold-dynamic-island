@@ -126,10 +126,63 @@ object CutoutPlacement {
      * (v1.5.5).
      *
      * 32dp(평소)·36dp(알림·음악) 알약이 서로 다른 높이여도 홀은 같은 화면 Y 에 머뭍니다. 펼친 카드처럼
-     * 높이가 크게 바뀌는 몸통에는 쓰지 않고, 접힌 알약에만 씁니다.
+     * 높이가 크게 바뀌는 몸통에는 쓰지 않고, 접힌 알약에만 씁니다([pillTopYPx] 가 그 판단을 맡습니다).
      */
     fun horizontalPillTopYPx(offsetYPx: Int, heightPx: Int, anchorPx: Int): Int =
         offsetYPx + anchorPx - heightPx / 2
+
+    /**
+     * 접힌 알약 높이의 상한(dp, 배율 전) (v1.5.6).
+     *
+     * 평소 알약(32dp)·알림·음악 알약(36dp)은 여기에 들고, 앱 서랍(≈380dp)과 확장 카드는 크게 넘습니다.
+     * 앱 서랍·확장 카드를 닫는 순간 Compose 는 아직 **닫히기 전 몸통 높이**를 알려 주므로, 높이만 보고
+     * [horizontalPillTopYPx] 를 적용하면 창 위쪽이 `세로 위치 + 18dp − 몸통높이/2` 로 계산되어
+     * 화면 위 바깥(예: −170dp)으로 날아갑니다 — v1.5.5 의 "서랍을 닫으면 아일랜드가 사라짐" 원인입니다.
+     */
+    const val COLLAPSED_PILL_MAX_HEIGHT_DP = 60f
+
+    /**
+     * 잰 높이(dp)가 **접힌 알약** 범위인지 (v1.5.6).
+     *
+     * 서랍·확장 카드 본문이나, 그것이 닫히는 동안의 과도기 높이는 false 입니다. 알약이 아니라
+     * 아직 아무것도 못 잰 때(0 이하)도 false — 부르는 쪽이 안전한 기본값을 씁니다.
+     */
+    fun isCollapsedPillHeight(heightDp: Float, scale: Float = 1f): Boolean {
+        if (heightDp <= 0f) return false
+        val safeScale = if (scale > 0f) scale else 1f
+        return heightDp <= COLLAPSED_PILL_MAX_HEIGHT_DP * safeScale
+    }
+
+    /**
+     * 세로 모드(또는 컷아웃 없음) 가로 알약 창의 위쪽 y(px) (v1.5.6).
+     *
+     * 접힌 알약일 때만 30dp 홀 중심을 `세로 위치 + 기준` 에 맞추고([horizontalPillTopYPx]),
+     * 앱 서랍·확장 카드와 **그것이 닫히는 과도기**에는 사용자가 고른 `세로 위치(Y)`([baseYPx])를
+     * 그대로 씁니다. 접힌 알약에서 두 값의 차이는 2dp 뿐이라(32dp: +2dp, 36dp: 0) 닫히는 동안
+     * 화면 밖으로 튀지 않고 제자리에 머뭅니다.
+     *
+     * @param baseYPx 사용자가 고른 세로 위치(px, 아래가 +)
+     * @param heightPx 지금 창이 잡을 높이(px)
+     * @param heightDp Compose 가 잰 몸통 높이(dp). 0 이면 접힌 알약으로 보지 않습니다.
+     * @param anchorPx 30dp 홀 중심이 놓일 기준 거리(px) — [HORIZONTAL_HOLE_ANCHOR_DP] × 배율
+     */
+    fun pillTopYPx(
+        baseYPx: Int,
+        heightPx: Int,
+        heightDp: Float,
+        anchorPx: Int,
+        scale: Float = 1f,
+        expanded: Boolean = false,
+        drawerOpen: Boolean = false,
+    ): Int {
+        if (expanded || drawerOpen) return baseYPx
+        if (heightPx <= 0) return baseYPx
+        if (!isCollapsedPillHeight(heightDp, scale)) return baseYPx
+        // 홀 보정은 창을 사용자가 고른 `세로 위치(Y)` **위로는 올리지 않습니다** — 높이가 절반보다
+        // 커지면(닫히는 과도기) 보정값이 음수가 되어 알약이 화면 위로 올라가기 때문입니다.
+        // 접힌 알약(30·32·36dp)은 언제나 보정값이 0 이상이라 이 하한에 걸리지 않습니다.
+        return horizontalPillTopYPx(baseYPx, heightPx, anchorPx).coerceAtLeast(baseYPx)
+    }
 
     /**
      * 컷아웃 사각형 목록에서 전면 카메라 홀을 골라 어느 변에 있는지 판정합니다.
@@ -372,7 +425,8 @@ object CutoutPlacement {
      * - [pinHole] 이 true 면 **화면 경계로 창을 밀지 않습니다**(v1.5.4). 접힌 세로 기둥이 알림·음악으로
      *   길어져 화면 아래에 닿아도 30dp 홀은 실제 카메라 홀 자리에 그대로 남습니다. 길어지는 몫은
      *   부르는 쪽이 위·아래 칸([verticalRoom])에 맞춰 글자 줄 수를 줄여 감당합니다. 펼친 카드·서랍처럼
-     *   기둥보다 큰 몸통은 예전처럼 화면 안에 가둡니다(false).
+     *   기둥보다 큰 몸통은 예전처럼 화면 안에 가둡니다(false) — v1.5.6 부터는 서랍·카드가 **닫히는
+     *   과도기**에도 같은 이유로 false 가 됩니다(부르는 쪽이 접힌 기둥 높이일 때만 true 를 넘깁니다).
      */
     fun verticalPlacement(
         side: CutoutSide,

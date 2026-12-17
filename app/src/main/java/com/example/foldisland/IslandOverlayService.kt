@@ -1,5 +1,7 @@
 package com.example.foldisland
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
@@ -261,6 +263,14 @@ class IslandOverlayService : Service() {
     private var islandMetrics = IslandMetrics(0f, 0f, 0f, 0f)
     /** 창 크기를 다시 계산시키는 예약(축소 애니메이션이 끝난 뒤). */
     private var windowSettleJob: Job? = null
+    /**
+     * 위치 이동 애니메이터 (v1.5.6).
+     *
+     * 서랍·확장 카드를 닫을 때 시작한 260ms 애니메이터를 취소하지 않으면, 그 뒤에 창 위치를 다시
+     * 계산해도 애니메이터가 끝날 때까지 `params.y` 를 예전 목표(화면 밖 음수)로 덮어씁니다.
+     * `applyWindowPosition` 은 들어오는 즉시 이 애니메이터를 멈춥니다.
+     */
+    private var positionAnimator: ValueAnimator? = null
 
     // ------------------------------------------ 카메라 컷아웃 추적 (v1.3.4)
     /** 지금 카메라 홀이 놓인 화면 변. */
@@ -571,6 +581,8 @@ class IslandOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        positionAnimator?.cancel()
+        positionAnimator = null
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterComponentCallbacks(this) }
         unregisterDisplayListener()
@@ -965,6 +977,16 @@ class IslandOverlayService : Service() {
         if (cutoutAligned() && placementChanged) {
             // 컷아웃에 맞추는 동안에는 홀 중심·기둥 높이가 바뀔 때마다 즉시 맞춥니다(애니메이션 없이).
             applyWindowPosition(animated = false)
+        } else if (placementChanged && !expanded && !drawerOpen &&
+            CutoutPlacement.isCollapsedPillHeight(
+                metrics.heightDp,
+                IslandPrefs.profileFor(isMainScreen).scale,
+            )
+        ) {
+            // v1.5.6: 서랍·확장 카드가 닫혀 **접힌 알약 높이**가 들어온 순간에는 세로 모드에서도
+            // 자리를 다시 잡습니다. 전에는 `windowShiftDp` 가 그대로라 아래 분기도 타지 않아,
+            // 닫을 때 계산한 자리가 그대로 남았습니다. 값이 같으면 창을 다시 붙이지 않습니다.
+            applyWindowPosition(animated = false)
         } else if (shiftChanged && !expanded) {
             applyWindowPosition(animated = true)
         }
@@ -1102,6 +1124,8 @@ class IslandOverlayService : Service() {
         } else {
             view.height
         }
+        // 지금 몸통 높이(dp) — 접힌 알약(32/36dp)인지 서랍·카드(≈380dp)인지 가르는 기준 (v1.5.6).
+        val measuredHeightDp = if (metrics.heightDp > 0f) metrics.heightDp else heightPx / density
         val gapX = metrics.gapCenterXDp * density
         val gapY = metrics.gapCenterYDp * density
         // v1.5.2: 메인 화면은 회전 각도(90°/270°)마다 사용자가 따로 맞춘 값으로 미세 조정합니다.
@@ -1150,7 +1174,10 @@ class IslandOverlayService : Service() {
                     // v1.5.4: 접힌 세로 기둥은 화면 경계로 홀을 밀지 않습니다. 알림·음악으로 길어지면
                     // Compose 가 위·아래 칸에 맞춰 글자를 줄이므로, 창은 목표 홀 중심에 그대로 둡니다.
                     // 펼친 카드·서랍처럼 기둥보다 큰 몸통만 예전처럼 화면 안에 가둡니다.
-                    pinHole = !expanded && !drawerOpen,
+                    // v1.5.6: 닫히는 과도기 높이도 '큰 몸통'으로 봅니다 — 그때 홀을 고정하면 창 위쪽이
+                    // 몸통 높이의 절반만큼 화면 밖으로 나갑니다(pinHole=false 면 화면 안으로 가둠).
+                    pinHole = !expanded && !drawerOpen &&
+                        CutoutPlacement.isCollapsedPillHeight(measuredHeightDp, profile.scale),
                 )
                 return WindowTarget(gravityOf(placement.anchorX), placement.xPx, placement.yPx)
             }
@@ -1174,20 +1201,29 @@ class IslandOverlayService : Service() {
         val x = if (!expanded) dpToPx(profile.offsetX) + dpToPx(gapShiftDp) else targetXFor(view, profile.offsetX)
         // v1.5.5: 접힌 알약은 높이(32dp/36dp)와 상관없이 **30dp 홀 중심**을 같은 화면 Y 에 둡니다.
         // (v1.5.4 까지는 창 위쪽을 `세로 위치(Y)` 에 맞춰, 알림이 오면 홀이 2dp 씩 내려갔습니다.)
+        // v1.5.6: 그 보정은 **접힌 알약 높이일 때만** 씁니다. 서랍·확장 카드를 닫는 순간에는 Compose 가
+        // 아직 닫히기 전 몸통 높이(≈380dp)를 알려 주므로, 높이만 보고 보정하면 창 위쪽이 화면 밖
+        // 음수(예: −170dp)로 계산되어 아일랜드가 통째로 사라졌습니다.
         val baseY = dpToPx(profile.offsetY) + dpToPx(rotationProfile.yOffsetDp)
-        val y = if (!expanded && !drawerOpen && heightPx > 0) {
-            CutoutPlacement.horizontalPillTopYPx(
-                offsetYPx = baseY,
-                heightPx = heightPx,
-                anchorPx = dpToPx(CutoutPlacement.HORIZONTAL_HOLE_ANCHOR_DP * profile.scale),
-            )
-        } else {
-            baseY
-        }
+        val y = CutoutPlacement.pillTopYPx(
+            baseYPx = baseY,
+            heightPx = heightPx,
+            heightDp = measuredHeightDp,
+            anchorPx = dpToPx(CutoutPlacement.HORIZONTAL_HOLE_ANCHOR_DP * profile.scale),
+            scale = profile.scale,
+            expanded = expanded,
+            drawerOpen = drawerOpen,
+        )
         return WindowTarget(Gravity.TOP or Gravity.CENTER_HORIZONTAL, x, y)
     }
 
     private fun applyWindowPosition(animated: Boolean) {
+        // v1.5.6: 앞서 시작한 위치 애니메이터를 먼저 멈춥니다(early return 보다 앞).
+        // 세로 모드에서 서랍을 닫으면 `applyWindowPosition(animated = true)` 가 화면 밖 좌표를 향해
+        // 애니메이터를 켜고, 뒤이어 메트릭이 접힌 알약 높이로 들어와도 그 애니메이터가 끝날 때까지
+        // y 를 계속 음수로 덮어써 아일랜드가 사라졌습니다.
+        positionAnimator?.cancel()
+        positionAnimator = null
         val view = composeView ?: return
         val params = layoutParams ?: return
         // 가로 알약 ↔ 세로 기둥으로 모양이 바뀐 직후에는 새 크기를 아직 못 받았을 수 있습니다.
@@ -1233,6 +1269,13 @@ class IslandOverlayService : Service() {
             params.y = (startY + (targetY - startY) * fraction).roundToInt()
             runCatching { activeWindowManager.updateViewLayout(view, params) }
         }
+        // 끝난 애니메이터는 참조를 놓아 다음 취소가 엉뚱한 객체를 잡지 않게 합니다.
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (positionAnimator === animation) positionAnimator = null
+            }
+        })
+        positionAnimator = animator
         animator.start()
     }
 
@@ -1410,6 +1453,9 @@ class IslandOverlayService : Service() {
         expanded = value
         uiState.update { it.copy(expanded = value) }
         applyWindowPosition(animated = true)
+        // v1.5.6: 카드를 닫은 직후에는 카드가 열려 있던 동안의 낡은 전체화면 신호를 다시 읽고,
+        // 접힌 알약으로 돌아온 창을 화면에 다시 붙입니다(서랍 닫기와 같은 처리).
+        if (!value) updateFullscreenSignal()
         refreshVisibility()
     }
 
@@ -1459,6 +1505,8 @@ class IslandOverlayService : Service() {
             visibilityGraceUntil,
             System.currentTimeMillis() + OverlayAutoHide.SYSTEM_GRACE_MS,
         )
+        // v1.5.6: 서랍이 열려 있던 동안의 낡은 전체화면 신호를 다시 읽어, 닫는 순간 창이 숨지 않게 합니다.
+        updateFullscreenSignal()
         refreshVisibility()
     }
 
