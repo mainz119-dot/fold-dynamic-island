@@ -113,6 +113,25 @@ object CutoutPlacement {
     const val EXPANDED_INSET_DP = 6f
 
     /**
+     * 가로 알약에서 30dp 홀 중심이 놓여야 하는 세로 기준(dp, 배율 전) (v1.5.5).
+     *
+     * 알림·음악 알약(36dp)의 절반입니다. 평소 알약(32dp)은 높이가 달라서, 창을 `세로 위치(Y)` 에
+     * 그대로 두면 홀 중심이 2dp 씩 어긋났습니다 — 실기기 제보 "알림 없을 때가 안 맞아, 알림이 길게
+     * 오면 어느 정도 맞고"의 세로 성분입니다.
+     */
+    const val HORIZONTAL_HOLE_ANCHOR_DP = 18f
+
+    /**
+     * 가로 알약 창의 위쪽 y(px) — **30dp 홀 중심**이 `세로 위치 + 기준` 에 오도록 높이의 절반만큼 올립니다
+     * (v1.5.5).
+     *
+     * 32dp(평소)·36dp(알림·음악) 알약이 서로 다른 높이여도 홀은 같은 화면 Y 에 머뭍니다. 펼친 카드처럼
+     * 높이가 크게 바뀌는 몸통에는 쓰지 않고, 접힌 알약에만 씁니다.
+     */
+    fun horizontalPillTopYPx(offsetYPx: Int, heightPx: Int, anchorPx: Int): Int =
+        offsetYPx + anchorPx - heightPx / 2
+
+    /**
      * 컷아웃 사각형 목록에서 전면 카메라 홀을 골라 어느 변에 있는지 판정합니다.
      *
      * @param rects 화면 좌표계(px) 컷아웃 사각형들 (`DisplayCutout.boundingRects`)

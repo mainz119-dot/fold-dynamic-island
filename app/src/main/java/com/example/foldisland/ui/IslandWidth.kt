@@ -57,6 +57,17 @@ object IslandWidth {
     /** `카메라 홀 위치` 슬라이더가 움직일 수 있는 범위(±dp, v1.3.7). */
     const val GAP_OFFSET_LIMIT_DP = CAMERA_GAP_OFFSET_LIMIT_DP
 
+    /** 가로 알약과 화면 변 사이에 남기는 여유(dp, 한쪽, v1.5.5). */
+    const val HORIZONTAL_SCREEN_MARGIN_DP = 4f
+
+    /**
+     * 가로 길이를 아무리 줄여도 알약이 이만큼은 보이도록 두는 하한(dp, v1.5.5).
+     *
+     * 화면 끝으로 X 를 크게 옮겨 둔 경우 폭을 줄이는 것만으로는 홀을 제자리에 둘 수 없으므로,
+     * 그때는 예전처럼 화면 폭까지만 제한하고 홀 자리를 양보합니다.
+     */
+    const val HORIZONTAL_MIN_FIT_DP = 120f
+
     /** 가로 길이 배율을 0.7~1.8 로 자릅니다 (v1.3.7). */
     fun clampWidthScale(widthScale: Float): Float = clampStoredWidthScale(widthScale)
 
@@ -141,11 +152,60 @@ object IslandWidth {
         manualGapDp: Float = 0f,
     ): Float = -gapOffsetDp(leftContentDp, rightContentDp, scale, manualGapDp)
 
-    /** 홀을 맞추려고 옮긴 창이 화면 밖으로 나가지 않도록 제한합니다. */
+    /**
+     * 홀을 맞추려고 옮긴 창이 화면 밖으로 나가지 않도록 제한합니다.
+     *
+     * v1.5.5 부터 `IslandView` 는 이 함수로 **창 이동을 줄이지 않습니다** — 이동을 줄이면 홀이 실제
+     * 카메라에서 함께 밀려 "가로 길이를 바꾸면 가로 위치(홀)도 같이 움직이는" 증상이 났기 때문입니다.
+     * 대신 [maxPillWidthForHoleDp] 로 **알약 폭을 줄여** 창이 화면 안에 들어오게 합니다. 이 함수는
+     * 값 계산 자체를 검증하려고 남겨 둡니다.
+     */
     fun clampGapShiftDp(shiftDp: Float, pillWidthDp: Float, screenWidthDp: Int): Float {
         val room = ((screenWidthDp - pillWidthDp) / 2f).coerceAtLeast(0f)
         return shiftDp.coerceIn(-room, room)
     }
+
+    /**
+     * 알약 안 30dp 홀의 중심을 **화면 제자리**에 두면서 알약이 화면을 넘지 않는 최대 가로 폭(dp) (v1.5.5).
+     *
+     * 창은 `Gravity.CENTER_HORIZONTAL` 이고 창의 x 는 `X 보정 − 홀 어긋남`([windowXDp])입니다.
+     * 알약 왼쪽 끝 = `화면가운데 − 폭/2 + x`, 오른쪽 끝 = `화면가운데 + 폭/2 + x` 이므로 화면 안에
+     * 들어가려면 `폭 ≤ 화면 − 2×여유 − 2×|x|` 입니다. 이 값을 넘으면 창이 화면 밖으로 나가
+     * 시스템이 창을 밀어 넣으면서 **홀까지 함께 밀립니다** — 그래서 폭을 여기서 멈춥니다.
+     *
+     * @param screenWidthDp 지금 화면 폭(dp)
+     * @param windowXDp 창의 x(= `offsetX − 홀 중심 어긋남`)
+     * @param marginDp 화면 변 여유(dp, 한쪽)
+     * @param minimumDp 이보다 좁아져야 한다면 화면 폭 제한만 적용합니다(화면 끝으로 옮긴 극단값 보호)
+     */
+    fun maxPillWidthForHoleDp(
+        screenWidthDp: Int,
+        windowXDp: Float,
+        marginDp: Float = HORIZONTAL_SCREEN_MARGIN_DP,
+        minimumDp: Float = HORIZONTAL_MIN_FIT_DP,
+    ): Float {
+        if (screenWidthDp <= 0) return 0f
+        val screen = screenWidthDp.toFloat()
+        val plain = (screen - 2f * marginDp).coerceAtLeast(1f)
+        val fitted = plain - 2f * abs(if (windowXDp.isNaN()) 0f else windowXDp)
+        return if (fitted >= minimumDp) fitted else plain
+    }
+
+    /**
+     * 지금 배치에서 알약 안 30dp 홀 중심이 실제로 앉는 **화면 X**(dp).
+     *
+     * `가로 위치 X` 를 맞춘 뒤 가로 길이(`widthScale`)를 움직여도 이 값이 **1px 도 변하지 않아야** 합니다
+     * — v1.5.5 의 핵심 약속입니다(`IslandWidthTest` 가 0.7~1.8 전 구간에서 확인).
+     *
+     * @param windowXDp 창의 x(= `offsetX + 창 보정값`)
+     * @param pillHoleCenterDp 알약 안 홀 중심(창 왼쪽 끝 기준 dp) — 보통 `폭/2 − 창 보정값`
+     */
+    fun holeScreenXDp(
+        screenWidthDp: Int,
+        windowXDp: Float,
+        pillWidthDp: Float,
+        pillHoleCenterDp: Float,
+    ): Float = (screenWidthDp - pillWidthDp) / 2f + windowXDp + pillHoleCenterDp
 
     /**
      * Compact(알림·음악·타이머·내비·블루투스) 알약의 가로 폭(dp).

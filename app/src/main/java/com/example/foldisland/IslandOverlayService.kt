@@ -1172,7 +1172,18 @@ class IslandOverlayService : Service() {
         // 세로 모드·컷아웃 없음(또는 위쪽 가로 폴백) — 사용자가 고른 보정값 그대로.
         // 가로로 돌린 메인 화면이면 그 각도에서 맞춘 상하 보정을 더합니다 (v1.5.2).
         val x = if (!expanded) dpToPx(profile.offsetX) + dpToPx(gapShiftDp) else targetXFor(view, profile.offsetX)
-        val y = dpToPx(profile.offsetY) + dpToPx(rotationProfile.yOffsetDp)
+        // v1.5.5: 접힌 알약은 높이(32dp/36dp)와 상관없이 **30dp 홀 중심**을 같은 화면 Y 에 둡니다.
+        // (v1.5.4 까지는 창 위쪽을 `세로 위치(Y)` 에 맞춰, 알림이 오면 홀이 2dp 씩 내려갔습니다.)
+        val baseY = dpToPx(profile.offsetY) + dpToPx(rotationProfile.yOffsetDp)
+        val y = if (!expanded && !drawerOpen && heightPx > 0) {
+            CutoutPlacement.horizontalPillTopYPx(
+                offsetYPx = baseY,
+                heightPx = heightPx,
+                anchorPx = dpToPx(CutoutPlacement.HORIZONTAL_HOLE_ANCHOR_DP * profile.scale),
+            )
+        } else {
+            baseY
+        }
         return WindowTarget(Gravity.TOP or Gravity.CENTER_HORIZONTAL, x, y)
     }
 

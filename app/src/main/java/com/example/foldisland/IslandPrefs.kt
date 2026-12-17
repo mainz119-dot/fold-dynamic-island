@@ -82,7 +82,7 @@ const val CAMERA_GAP_OFFSET_LIMIT_DP = 40
  * 양수가 화면 **아래**, 음수가 화면 **위** 입니다. v1.5.1 에서는 메인 화면 90°·270° 공통 값이었고,
  * v1.5.2 부터는 회전 각도별([RotationProfile])로 따로 저장합니다.
  */
-const val MAIN_LANDSCAPE_Y_LIMIT_DP = 200
+const val MAIN_LANDSCAPE_Y_LIMIT_DP = 240
 
 /** 가로모드 세로 기둥의 상하 위치를 ±200dp 로 자릅니다 (v1.5.1). */
 fun clampMainLandscapeYOffsetDp(value: Int): Int =
@@ -187,14 +187,47 @@ data class RotationProfile(
  *
  * 세로(0°/180°)는 [ScreenProfile] 이 맡으므로 키를 두지 않습니다 — 저장하는 각도는 90°·270° 뿐입니다.
  */
-object MainRotationKeys {
-    /** 보정값을 따로 저장하는 각도인지(90°/270°). */
-    fun isStoredRotation(rotation: Int): Boolean =
-        rotation == CutoutPlacement.ROTATION_90 || rotation == CutoutPlacement.ROTATION_270
+/**
+ * 화면 회전 값을 [CutoutPlacement.ROTATION_*] 상수로 맞춥니다 (v1.5.5).
+ *
+ * v1.5.4 까지 설정 화면(`MainScreen`)은 회전을 **각도 숫자**(`90`·`270`)로 넘겼는데,
+ * 저장소(`MainRotationKeys`·`CoverRotationKeys`)와 오버레이 서비스는 안드로이드 상수
+ * (`Surface.ROTATION_90 == 1`, `Surface.ROTATION_270 == 3`)를 기대했습니다. 그래서 90°·270° 에서
+ * 슬라이더·버튼을 움직여도 `if (!isStoredRotation(90)) return` 에 걸려 **저장이 통째로 무시**됐습니다
+ * (실기기 제보: "가로 모드에서는 전혀 조절이 안돼").
+ *
+ * 이 함수는 두 가지 표기를 모두 받아들여 하나로 맞춥니다 — 어디서 어떤 표기로 불러도 씹히지 않고,
+ * 이미 저장된 값(1·3 키)과도 그대로 호환됩니다.
+ *
+ * - `90` · `ROTATION_90(1)` → `ROTATION_90`
+ * - `270` · `ROTATION_270(3)` → `ROTATION_270`
+ * - `180` · `ROTATION_180(2)` → `ROTATION_180`
+ * - 그 밖(0, 알 수 없는 값) → `ROTATION_0`
+ */
+fun normalizeRotation(rotation: Int): Int = when (rotation) {
+    90 -> CutoutPlacement.ROTATION_90
+    270 -> CutoutPlacement.ROTATION_270
+    180 -> CutoutPlacement.ROTATION_180
+    CutoutPlacement.ROTATION_90 -> CutoutPlacement.ROTATION_90
+    CutoutPlacement.ROTATION_270 -> CutoutPlacement.ROTATION_270
+    CutoutPlacement.ROTATION_180 -> CutoutPlacement.ROTATION_180
+    else -> CutoutPlacement.ROTATION_0
+}
 
-    fun y(rotation: Int): String = "main_rot${rotation}_y"
-    fun edge(rotation: Int): String = "main_rot${rotation}_edge"
-    fun gap(rotation: Int): String = "main_rot${rotation}_gap"
+object MainRotationKeys {
+    /**
+     * 보정값을 따로 저장하는 각도인지(90°/270°).
+     *
+     * v1.5.5 부터는 각도 숫자(`90`·`270`)로 물어봐도 [normalizeRotation] 으로 맞춰 판단합니다.
+     */
+    fun isStoredRotation(rotation: Int): Boolean {
+        val normalized = normalizeRotation(rotation)
+        return normalized == CutoutPlacement.ROTATION_90 || normalized == CutoutPlacement.ROTATION_270
+    }
+
+    fun y(rotation: Int): String = "main_rot${normalizeRotation(rotation)}_y"
+    fun edge(rotation: Int): String = "main_rot${normalizeRotation(rotation)}_edge"
+    fun gap(rotation: Int): String = "main_rot${normalizeRotation(rotation)}_gap"
 }
 
 /**
@@ -205,13 +238,15 @@ object MainRotationKeys {
  * 분리되어 서로 섞이지 않습니다.
  */
 object CoverRotationKeys {
-    /** 보정값을 따로 저장하는 각도인지(90°/270°). */
-    fun isStoredRotation(rotation: Int): Boolean =
-        rotation == CutoutPlacement.ROTATION_90 || rotation == CutoutPlacement.ROTATION_270
+    /** 보정값을 따로 저장하는 각도인지(90°/270°) — 각도 숫자로 물어봐도 됩니다 (v1.5.5). */
+    fun isStoredRotation(rotation: Int): Boolean {
+        val normalized = normalizeRotation(rotation)
+        return normalized == CutoutPlacement.ROTATION_90 || normalized == CutoutPlacement.ROTATION_270
+    }
 
-    fun y(rotation: Int): String = "cover_rot${rotation}_y"
-    fun edge(rotation: Int): String = "cover_rot${rotation}_edge"
-    fun gap(rotation: Int): String = "cover_rot${rotation}_gap"
+    fun y(rotation: Int): String = "cover_rot${normalizeRotation(rotation)}_y"
+    fun edge(rotation: Int): String = "cover_rot${normalizeRotation(rotation)}_edge"
+    fun gap(rotation: Int): String = "cover_rot${normalizeRotation(rotation)}_gap"
 }
 
 data class IslandSettings(
@@ -270,7 +305,7 @@ data class IslandSettings(
      * 90° → [mainRotation90], 270° → [mainRotation270], 그 외(0°/180°) → 보정 없음(세로 프로필이
      * X·Y 를 맡습니다).
      */
-    fun rotationProfileFor(rotation: Int): RotationProfile = when (rotation) {
+    fun rotationProfileFor(rotation: Int): RotationProfile = when (normalizeRotation(rotation)) {
         CutoutPlacement.ROTATION_90 -> mainRotation90
         CutoutPlacement.ROTATION_270 -> mainRotation270
         else -> RotationProfile.DEFAULT
@@ -282,7 +317,7 @@ data class IslandSettings(
      * 90° → [coverRotation90], 270° → [coverRotation270], 그 외(0°/180°) → 보정 없음(세로 프로필이
      * X·Y 를 맡습니다).
      */
-    fun coverRotationProfileFor(rotation: Int): RotationProfile = when (rotation) {
+    fun coverRotationProfileFor(rotation: Int): RotationProfile = when (normalizeRotation(rotation)) {
         CutoutPlacement.ROTATION_90 -> coverRotation90
         CutoutPlacement.ROTATION_270 -> coverRotation270
         else -> RotationProfile.DEFAULT
@@ -348,6 +383,18 @@ object IslandPrefs {
         val p = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         prefs = p
         _flow.value = read(p)
+    }
+
+    /**
+     * 테스트에서 가짜 저장소를 붙입니다 (v1.5.5).
+     *
+     * 실기기 저장은 `SharedPreferences` 라서 JVM 단위 테스트가 `Context` 를 만들 수 없었습니다. 이 틈으로
+     * 메모리 저장소를 넣어, "`setMainRotationProfile(90, …)` 이 정말 저장되고 `rotationProfileFor(1)` 로
+     * 읽히는가" 같은 제보된 버그를 단위 테스트로 직접 검증합니다(`RotationStorageTest`).
+     */
+    internal fun attachStorageForTest(storage: SharedPreferences) {
+        prefs = storage
+        _flow.value = read(storage)
     }
 
     fun profileFor(isMainScreen: Boolean): ScreenProfile =
@@ -416,11 +463,12 @@ object IslandPrefs {
      */
     fun setMainRotationProfile(rotation: Int, profile: RotationProfile) {
         if (!MainRotationKeys.isStoredRotation(rotation)) return
+        val angle = normalizeRotation(rotation)
         val safe = RotationProfile.sanitized(profile)
         commit {
-            it.putInt(MainRotationKeys.y(rotation), safe.yOffsetDp)
-            it.putInt(MainRotationKeys.edge(rotation), safe.edgeOffsetDp)
-            it.putInt(MainRotationKeys.gap(rotation), safe.gapOffsetDp)
+            it.putInt(MainRotationKeys.y(angle), safe.yOffsetDp)
+            it.putInt(MainRotationKeys.edge(angle), safe.edgeOffsetDp)
+            it.putInt(MainRotationKeys.gap(angle), safe.gapOffsetDp)
         }
     }
 
@@ -437,11 +485,12 @@ object IslandPrefs {
      */
     fun setCoverRotationProfile(rotation: Int, profile: RotationProfile) {
         if (!CoverRotationKeys.isStoredRotation(rotation)) return
+        val angle = normalizeRotation(rotation)
         val safe = RotationProfile.sanitized(profile)
         commit {
-            it.putInt(CoverRotationKeys.y(rotation), safe.yOffsetDp)
-            it.putInt(CoverRotationKeys.edge(rotation), safe.edgeOffsetDp)
-            it.putInt(CoverRotationKeys.gap(rotation), safe.gapOffsetDp)
+            it.putInt(CoverRotationKeys.y(angle), safe.yOffsetDp)
+            it.putInt(CoverRotationKeys.edge(angle), safe.edgeOffsetDp)
+            it.putInt(CoverRotationKeys.gap(angle), safe.gapOffsetDp)
         }
     }
 
@@ -560,13 +609,14 @@ object IslandPrefs {
         rotation: Int,
         legacyY: Int,
     ): RotationProfile {
-        val yKey = MainRotationKeys.y(rotation)
+        val angle = normalizeRotation(rotation)
+        val yKey = MainRotationKeys.y(angle)
         val savedY = if (p.contains(yKey)) p.getInt(yKey, 0) else legacyY
         return RotationProfile.sanitized(
             RotationProfile(
                 yOffsetDp = savedY,
-                edgeOffsetDp = p.getInt(MainRotationKeys.edge(rotation), 0),
-                gapOffsetDp = p.getInt(MainRotationKeys.gap(rotation), 0),
+                edgeOffsetDp = p.getInt(MainRotationKeys.edge(angle), 0),
+                gapOffsetDp = p.getInt(MainRotationKeys.gap(angle), 0),
             ),
         )
     }
@@ -575,13 +625,16 @@ object IslandPrefs {
     private fun readCoverRotationProfile(
         p: SharedPreferences,
         rotation: Int,
-    ): RotationProfile = RotationProfile.sanitized(
-        RotationProfile(
-            yOffsetDp = p.getInt(CoverRotationKeys.y(rotation), 0),
-            edgeOffsetDp = p.getInt(CoverRotationKeys.edge(rotation), 0),
-            gapOffsetDp = p.getInt(CoverRotationKeys.gap(rotation), 0),
-        ),
-    )
+    ): RotationProfile {
+        val angle = normalizeRotation(rotation)
+        return RotationProfile.sanitized(
+            RotationProfile(
+                yOffsetDp = p.getInt(CoverRotationKeys.y(angle), 0),
+                edgeOffsetDp = p.getInt(CoverRotationKeys.edge(angle), 0),
+                gapOffsetDp = p.getInt(CoverRotationKeys.gap(angle), 0),
+            ),
+        )
+    }
 
     private fun commit(block: (SharedPreferences.Editor) -> Unit) {
         val p = prefs ?: return

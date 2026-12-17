@@ -174,10 +174,11 @@ class IslandSettingsTest {
     @Test
     fun `가로모드 UDC 상하 미세 조정은 기본 0 이고 범위를 벗어나면 자른다`() {
         assertEquals(0, RotationProfile.DEFAULT.yOffsetDp)
-        assertEquals(-200, clampMainLandscapeYOffsetDp(-999))
-        assertEquals(200, clampMainLandscapeYOffsetDp(999))
+        // v1.5.5: 실기기에서 카메라 홀이 화면 아래쪽에 있는 경우도 닿도록 ±200 → ±240dp 로 넓혔습니다.
+        assertEquals(-240, clampMainLandscapeYOffsetDp(-999))
+        assertEquals(240, clampMainLandscapeYOffsetDp(999))
         assertEquals(-37, clampMainLandscapeYOffsetDp(-37))
-        assertEquals(0, MAIN_LANDSCAPE_Y_LIMIT_DP - 200)
+        assertEquals(0, MAIN_LANDSCAPE_Y_LIMIT_DP - 240)
     }
 
     // ---------------------------------------- v1.5.2 회전 각도별(0°/90°/270°) 위치
