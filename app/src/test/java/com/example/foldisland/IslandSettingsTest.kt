@@ -126,4 +126,44 @@ class IslandSettingsTest {
         assertEquals(1f, ScreenProfile().widthScale, 0.001f)
         assertEquals(0, ScreenProfile().cameraGapOffsetDp)
     }
+
+    // ---------------------------------------- v1.5.0 전체화면·제외 앱·메인 가로모드 UDC 폴백
+
+    @Test
+    fun `전체화면 자동 숨김 토글은 기본으로 켜져 있다`() {
+        assertTrue(DEFAULT_AUTO_HIDE_FULLSCREEN)
+        assertTrue(IslandSettings().autoHideFullscreen)
+        val off = IslandSettings().copy(autoHideFullscreen = false)
+        assertEquals(false, off.autoHideFullscreen)
+        // 다른 토글은 그대로입니다.
+        assertTrue(off.rainbowNotification)
+        assertTrue(off.miniBubble)
+    }
+
+    @Test
+    fun `제외 앱 목록은 기본이 비어 있고 복사해도 섞이지 않는다`() {
+        val settings = IslandSettings()
+        assertTrue(settings.excludedPackages.isEmpty())
+        val picked = settings.copy(excludedPackages = listOf("com.sec.android.app.camera", "com.kakao.talk"))
+        assertEquals(2, picked.excludedPackages.size)
+        assertTrue(picked.excludedPackages.contains("com.kakao.talk"))
+        assertTrue(IslandSettings().excludedPackages.isEmpty())
+        // 다른 설정은 유지됩니다.
+        assertTrue(picked.autoHideFullscreen)
+    }
+
+    @Test
+    fun `메인 화면 가로 UDC 폴백 기본값은 왼쪽 세로이고 하나만 바뀐다`() {
+        assertEquals(MainLandscapeFallback.LEFT, DEFAULT_MAIN_LANDSCAPE_FALLBACK)
+        assertEquals(MainLandscapeFallback.LEFT, IslandSettings().mainLandscapeFallback)
+
+        val right = IslandSettings().copy(mainLandscapeFallback = MainLandscapeFallback.RIGHT)
+        assertEquals(MainLandscapeFallback.RIGHT, right.mainLandscapeFallback)
+        assertTrue(right.landscapeIsland)
+        assertTrue(right.autoHideFullscreen)
+
+        val top = IslandSettings().copy(mainLandscapeFallback = MainLandscapeFallback.TOP)
+        assertEquals(MainLandscapeFallback.TOP, top.mainLandscapeFallback)
+        assertEquals(MainLandscapeFallback.LEFT, IslandSettings().mainLandscapeFallback)
+    }
 }

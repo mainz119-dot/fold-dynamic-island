@@ -175,9 +175,9 @@ fun IslandView(
     val idle = data.mode == IslandMode.IDLE
     val status = data.status
     // v1.3.5: 가로 회전으로 카메라 홀이 화면 옆면(LEFT/RIGHT)에 가면, 가로 알약을 90° 돌려 세운
-    // 32dp 날씬 알약을 그 옆면에 붙입니다. 단 **펼친 메인 화면**과 `가로모드 아일랜드` 토글을 끈 경우는
-    // 서비스가 HORIZONTAL 로 내려 주므로 여기서도 메인 화면은 한 번 더 막아 둡니다.
-    val verticalMode = ui.pillOrientation == PillOrientation.VERTICAL && !ui.isMainScreen
+    // 32dp 날씬 알약을 그 옆면에 붙입니다. v1.5.0 부터는 **펼친 메인 화면 가로모드**(컷아웃 또는 UDC 폴백)도
+    // 서비스가 VERTICAL 로 내려 주므로 여기서 메인 화면을 막지 않습니다.
+    val verticalMode = ui.pillOrientation == PillOrientation.VERTICAL
     // v1.4.1: 앱 서랍도 카드와 **같은 확장 경로**를 타야 하므로, 서랍이 열리면 세로 기둥 대신
     // 가로 카드(몸통)로 펼칩니다.
     val verticalPill = verticalMode && !ui.expanded && !ui.drawerOpen

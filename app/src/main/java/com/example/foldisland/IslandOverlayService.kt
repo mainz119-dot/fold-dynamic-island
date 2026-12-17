@@ -25,6 +25,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
@@ -177,7 +178,50 @@ class IslandOverlayService : Service() {
 
     /** 접근성 서비스가 켜지고 꺼질 때 창을 다시 붙이도록 알림을 받습니다. */
     private val accessibilityListener: () -> Unit = {
-        mainHandler.post { rebindOverlay() }
+        mainHandler.post {
+            rebindOverlay()
+            updateFullscreenSignal()
+            refreshVisibility()
+        }
+    }
+
+    // ------------------------------------------------- 전체화면·제외 앱 자동 숨김 (v1.5.0)
+    /** 접근성 서비스가 추적한 포그라운드 앱 패키지(시스템·자체 앱이면 null). */
+    private var foregroundPackage: String? = null
+    /** 자체 설정 앱이 포그라운드인지. */
+    private var ownAppForeground = false
+    /** 상태바가 숨겨진 전체화면 신호(원신호). */
+    private var fullscreenSignal = false
+    /** 전체화면 신호가 참으로 이어진 시작 시각(ms). 참이 아니면 0. */
+    private var fullscreenSince = 0L
+    /** 시스템 팝업·권한 창을 본 뒤 이 시각까지는 전체화면 숨김을 미룹니다(ms). */
+    private var visibilityGraceUntil = 0L
+    /** 자동 숨김으로 오버레이 창을 WindowManager 에서 내린 상태인지. */
+    private var overlayHidden = false
+
+    private val foregroundListener: (String?, Boolean) -> Unit = { pkg, own ->
+        mainHandler.post {
+            foregroundPackage = pkg
+            ownAppForeground = own
+            refreshVisibility()
+        }
+    }
+
+    private val systemWindowListener: () -> Unit = {
+        mainHandler.post {
+            visibilityGraceUntil = maxOf(
+                visibilityGraceUntil,
+                System.currentTimeMillis() + OverlayAutoHide.SYSTEM_GRACE_MS,
+            )
+            refreshVisibility()
+        }
+    }
+
+    private val fullscreenHintListener: (Boolean) -> Unit = { hidden ->
+        mainHandler.post {
+            updateFullscreenSignal(hiddenHint = hidden)
+            refreshVisibility()
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -217,6 +261,11 @@ class IslandOverlayService : Service() {
     // ------------------------------------------ 카메라 컷아웃 추적 (v1.3.4)
     /** 지금 카메라 홀이 놓인 화면 변. */
     private var cutoutSide: CutoutSide = CutoutSide.NONE
+    /**
+     * 실제로 알약을 놓을 기준 변 (v1.5.0).
+     * 메인 화면 가로모드에서 컷아웃이 없으면(UDC) 설정의 폴백 위치가 들어갑니다.
+     */
+    private var cutoutEffectiveSide: CutoutSide = CutoutSide.NONE
     /** 전면 카메라 컷아웃 사각형(화면 좌표 px). 없으면 null. */
     private var cutoutRect: CutoutRect? = null
     /** 화면 전체 크기(px) — 컷아웃이 어느 변에 있는지 비교하는 기준. */
@@ -290,6 +339,9 @@ class IslandOverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             syncScreenFromMetrics()
+            // 전체화면(상태바 숨김) 신호를 읽고 자동 숨김·복원을 판단합니다 (v1.5.0).
+            updateFullscreenSignal()
+            refreshVisibility()
             // 회전·접힘/펼침 직후 ComponentCallbacks 가 늦게 와도 2초 안에 컷아웃 위치를 따라잡습니다.
             if (tick % 4 == 0) refreshCutout()
             if (timerEndAt > 0L && System.currentTimeMillis() >= timerEndAt) {
@@ -347,6 +399,9 @@ class IslandOverlayService : Service() {
         AppDrawer.ensureDefaults(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
+        IslandAccessibilityService.addForegroundListener(foregroundListener)
+        IslandAccessibilityService.addSystemWindowListener(systemWindowListener)
+        IslandAccessibilityService.addFullscreenHintListener(fullscreenHintListener)
 
         val config = resources.configuration
         val (main, widthDp, heightDp) = computeScreen(config)
@@ -465,6 +520,8 @@ class IslandOverlayService : Service() {
         insetCutoutRects = emptyList()
         refreshCutout()
         applyWindowPosition(animated = false)
+        updateFullscreenSignal()
+        refreshVisibility()
         refreshIsland()
     }
 
@@ -485,6 +542,9 @@ class IslandOverlayService : Service() {
         bluetoothMonitor?.stop()
         runCatching { weatherMonitor.stop() }
         IslandAccessibilityService.removeConnectionListener(accessibilityListener)
+        IslandAccessibilityService.removeForegroundListener(foregroundListener)
+        IslandAccessibilityService.removeSystemWindowListener(systemWindowListener)
+        IslandAccessibilityService.removeFullscreenHintListener(fullscreenHintListener)
         composeView?.let { view -> runCatching { if (view.parent != null) activeWindowManager.removeView(view) } }
         composeView = null
         hostManager = null
@@ -595,6 +655,10 @@ class IslandOverlayService : Service() {
             insets
         }
         mainHandler.post { refreshCutout() }
+        mainHandler.post {
+            updateFullscreenSignal()
+            refreshVisibility()
+        }
     }
 
     private fun buildParams(
@@ -640,24 +704,167 @@ class IslandOverlayService : Service() {
         if (hostManager === desiredHost && params.type == desiredType) return
 
         runCatching { if (view.parent != null) activeWindowManager.removeView(view) }
-        composeView = null
-        layoutParams = null
-        hostManager = null
         // 새 창은 다시 FLAG_NOT_FOCUSABLE 로 붙으므로 키보드 상태도 초기화합니다.
         keyboardFocused = false
         params.type = desiredType
+        hostManager = desiredHost
+
+        // 자동 숨김으로 창을 내린 상태면 다시 붙이지 않고, 필요할 때 [attachOverlayView] 가 붙입니다.
+        if (overlayHidden) {
+            refreshIsland()
+            return
+        }
 
         val added = runCatching { desiredHost.addView(view, params) }.isSuccess
-        if (added) {
-            composeView = view
-            layoutParams = params
-            hostManager = desiredHost
-        } else if (::overlayOwner.isInitialized) {
+        if (!added && ::overlayOwner.isInitialized) {
             // 옛 방식의 권한까지 모두 빠졌다면 창을 버리고, 권한이 있으면 새로 만듭니다.
+            composeView = null
+            layoutParams = null
+            hostManager = null
             overlayOwner.destroy()
             if (canShowOverlay()) showOverlay()
         }
         refreshIsland()
+    }
+
+    // ------------------------------------------------- 전체화면·제외 앱 자동 숨김 (v1.5.0)
+
+    /**
+     * 창 메트릭 인셋으로 상태바가 숨겨졌는지 읽습니다(API 30+).
+     * 상태바가 보이지 않고 위쪽 인셋도 0일 때만 전체화면으로 칩니다. 읽을 수 없는 기기에서는 null.
+     */
+    private fun readStatusBarsHidden(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val candidates = listOfNotNull(hostManager, windowManager).distinct()
+        for (manager in candidates) {
+            val hidden = runCatching {
+                val insets = manager.currentWindowMetrics.windowInsets
+                val bars = WindowInsets.Type.statusBars()
+                !insets.isVisible(bars) && insets.getInsets(bars).top <= 0
+            }.getOrNull()
+            if (hidden != null) return hidden
+        }
+        return null
+    }
+
+    /**
+     * 전체화면 원신호를 갱신합니다. 신호가 참으로 이어지는 동안 시작 시각([fullscreenSince])을
+     * 유지해, [OverlayAutoHide.FULLSCREEN_HIDE_DELAY_MS] 만큼 이어질 때만 숨기도록 합니다.
+     * 해제되면 시작 시각을 지워 즉시 복원합니다.
+     */
+    private fun updateFullscreenSignal(
+        hiddenHint: Boolean? = null,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val hidden = readStatusBarsHidden() ?: hiddenHint ?: false
+        fullscreenSignal = hidden
+        if (!hidden) {
+            fullscreenSince = 0L
+        } else if (fullscreenSince == 0L) {
+            fullscreenSince = now
+        }
+    }
+
+    /** 지금 상태로 오버레이를 숨겨야 하는지 판단해 창을 내리거나 다시 붙입니다. */
+    private fun refreshVisibility(now: Long = System.currentTimeMillis()) {
+        if (!IslandAccessibilityService.isConnected()) {
+            // 접근성 추적이 끊기면 포그라운드 앱을 잊습니다(제외 앱 숨김을 풀고, 전체화면은 인셋으로만 판단).
+            foregroundPackage = null
+            ownAppForeground = false
+        }
+        val settings = IslandPrefs.settings
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = foregroundPackage,
+                ownAppForeground = ownAppForeground,
+                excludedPackages = settings.excludedPackages.toSet(),
+                autoHideFullscreen = settings.autoHideFullscreen,
+                fullscreenSignal = fullscreenSignal,
+                fullscreenSinceMs = fullscreenSince,
+                nowMs = now,
+                graceUntilMs = visibilityGraceUntil,
+                ownUiBusy = drawerOpen || expanded || memoEditing,
+            )
+        )
+        applyOverlayHidden(decision.hide)
+    }
+
+    /**
+     * 자동 숨김 상태를 반영합니다. 숨길 때는 창 자체를 WindowManager 에서 내려
+     * 알약·미니 버블이 터치를 막지 않게 하고, 보여 줄 때는 같은 ComposeView 를 다시 붙입니다.
+     */
+    private fun applyOverlayHidden(hide: Boolean) {
+        if (hide == overlayHidden) return
+        overlayHidden = hide
+        if (hide) {
+            collapseForHide()
+            val view = composeView
+            runCatching { if (view?.parent != null) activeWindowManager.removeView(view) }
+        } else {
+            val view = composeView ?: run {
+                showOverlay()
+                return
+            }
+            if (view.parent == null) attachOverlayView()
+        }
+    }
+
+    /** 숨기기 직전에 열려 있던 서랍·카드·앨범·키보드를 접습니다. */
+    private fun collapseForHide() {
+        if (drawerOpen) {
+            drawerOpen = false
+            if (memoEditing) {
+                memoEditing = false
+                memoEditingId = null
+                memoEditingText = ""
+            }
+            keyboardFocused = false
+            uiState.update {
+                it.copy(
+                    drawerOpen = false,
+                    memoEditing = false,
+                    memoEditingId = null,
+                    memoEditingText = "",
+                )
+            }
+        }
+        if (expanded) {
+            expanded = false
+            uiState.update { it.copy(expanded = false) }
+        }
+        if (albumActive) albumActive = false
+    }
+
+    /** 숨겼던 창을 지금 권한·접근성 상태에 맞는 WindowManager 에 다시 붙입니다. */
+    private fun attachOverlayView() {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        if (view.parent != null) return
+        if (!canShowOverlay()) return
+        val desiredHost = hostWindowManager()
+        val desiredType = overlayType()
+        params.type = desiredType
+        val added = runCatching { desiredHost.addView(view, params) }.isSuccess
+        if (added) {
+            hostManager = desiredHost
+            refreshCutout()
+            applyWindowPosition(animated = false)
+            settleWindowSize()
+            refreshIsland()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Settings.canDrawOverlays(this) &&
+            desiredHost !== windowManager
+        ) {
+            // 접근성 창이 거부되면 '다른 앱 위에 표시' 권한이 있을 때 일반 오버레이로 폴백합니다.
+            params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            if (runCatching { windowManager.addView(view, params) }.isSuccess) {
+                hostManager = windowManager
+                refreshCutout()
+                applyWindowPosition(animated = false)
+                settleWindowSize()
+                refreshIsland()
+            }
+        }
     }
 
     /** 오버레이를 띄울 수 있는지: 접근성 서비스 또는 '다른 앱 위에 표시' 권한 중 하나면 됩니다. */
@@ -741,10 +948,14 @@ class IslandOverlayService : Service() {
         applyWindowPosition(animated = false)
     }
 
-    /** 지금 컷아웃 위치에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 감지). */
+    /**
+     * 지금 기준 변에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 또는 메인 화면 UDC 폴백).
+     * 폴백 TOP 은 `cutoutEffectiveSide == NONE` 이라 여기 걸리지 않고 기존 보정값을 그대로 씁니다.
+     */
     private fun cutoutAligned(): Boolean =
-        landscape && cutoutSide != CutoutSide.NONE && cutoutSide != CutoutSide.BOTTOM &&
-            cutoutRect != null && displayBounds.widthPx > 0 && displayBounds.heightPx > 0
+        landscape && cutoutEffectiveSide != CutoutSide.NONE && cutoutEffectiveSide != CutoutSide.BOTTOM &&
+            displayBounds.widthPx > 0 && displayBounds.heightPx > 0 &&
+            (cutoutRect != null || isMainScreen)
 
     /** 창이 가져야 할 gravity·x·y. */
     private data class WindowTarget(val gravity: Int, val x: Int, val y: Int)
@@ -782,7 +993,7 @@ class IslandOverlayService : Service() {
         val gapX = metrics.gapCenterXDp * density
         val gapY = metrics.gapCenterYDp * density
 
-        if (cutoutAligned() && rect != null && widthPx > 0 && heightPx > 0) {
+        if (cutoutAligned() && widthPx > 0 && heightPx > 0) {
             if (pillOrientation == PillOrientation.VERTICAL) {
                 // 확장 카드·서랍은 컷아웃을 덮지 않도록 그 깊이만큼 안쪽으로 들입니다.
                 val inward = if (expanded || drawerOpen) {
@@ -790,9 +1001,11 @@ class IslandOverlayService : Service() {
                 } else {
                     0
                 }
+                // 컷아웃이 잡히면 그 중심을, UDC 폴백이면 화면 세로 가운데를 기준으로 삼습니다 (v1.5.0).
+                val centerY = rect?.centerY ?: CutoutPlacement.fallbackCenterYPx(bounds.heightPx)
                 val placement = CutoutPlacement.verticalPlacement(
-                    side = cutoutSide,
-                    cutoutCenterYPx = rect.centerY,
+                    side = cutoutEffectiveSide,
+                    cutoutCenterYPx = centerY,
                     gapCenterYPx = gapY,
                     windowHeightPx = heightPx,
                     displayHeightPx = bounds.heightPx,
@@ -803,7 +1016,7 @@ class IslandOverlayService : Service() {
                 )
                 return WindowTarget(gravityOf(placement.anchorX), placement.xPx, placement.yPx)
             }
-            if (cutoutSide == CutoutSide.TOP) {
+            if (cutoutEffectiveSide == CutoutSide.TOP && rect != null) {
                 val placement = CutoutPlacement.topPlacement(
                     cutoutCenterXPx = rect.centerX,
                     cutoutCenterYPx = rect.centerY,
@@ -920,6 +1133,8 @@ class IslandOverlayService : Service() {
                 // 옆면 90° 회전 알약 ↔ 가로 알약을 바로 다시 정합니다 (v1.3.5).
                 refreshCutout()
                 applyWindowPosition(animated = false)
+                updateFullscreenSignal()
+                refreshVisibility()
                 refreshDrawerShortcuts(settings.drawerPackages)
                 refreshIsland()
             }
@@ -1031,6 +1246,7 @@ class IslandOverlayService : Service() {
         expanded = value
         uiState.update { it.copy(expanded = value) }
         applyWindowPosition(animated = true)
+        refreshVisibility()
     }
 
     // ---------------------------------------------------------- 앱 서랍
@@ -1056,6 +1272,7 @@ class IslandOverlayService : Service() {
         }
         // 가로 회전의 세로 기둥은 서랍이 펼쳐지면 컷아웃을 피해 안쪽으로 들어가야 합니다.
         applyWindowPosition(animated = true)
+        refreshVisibility()
     }
 
     /** 패널 위쪽의 앱 서랍 ↔ 상용구·메모 탭을 바꿉니다. 마지막 탭은 저장해 둡니다. */
@@ -1073,6 +1290,12 @@ class IslandOverlayService : Service() {
         if (memoEditing) endMemoEditing() else disableKeyboard()
         uiState.update { it.copy(drawerOpen = false) }
         applyWindowPosition(animated = true)
+        // 서랍을 열고 닫는 순간의 창 전환을 오탐으로 전체화면 숨김이 깜박이지 않게 잠시 미룹니다.
+        visibilityGraceUntil = maxOf(
+            visibilityGraceUntil,
+            System.currentTimeMillis() + OverlayAutoHide.SYSTEM_GRACE_MS,
+        )
+        refreshVisibility()
     }
 
     // --------------------------------------------------- 상용구 · 빠른 메모
@@ -1634,22 +1857,27 @@ class IslandOverlayService : Service() {
             display = bounds,
             tolerancePx = (CutoutPlacement.EDGE_TOLERANCE_DP * density).roundToInt(),
         )
+        val fallback = IslandPrefs.settings.mainLandscapeFallback
+        val effective = CutoutPlacement.effectiveSide(info.side, nowLandscape, isMainScreen, fallback)
         val orientation = CutoutPlacement.orientationFor(
             side = info.side,
             landscape = nowLandscape,
             enabled = IslandPrefs.settings.landscapeIsland,
             isMainScreen = isMainScreen,
+            mainFallback = fallback,
         )
         val depthPx = info.rect?.let { CutoutPlacement.depthPx(info.side, it, bounds) } ?: 0
         val previousOrientation = pillOrientation
 
         val changed = info.side != cutoutSide ||
             info.rect != cutoutRect ||
+            effective != cutoutEffectiveSide ||
             bounds != displayBounds ||
             nowLandscape != landscape ||
             orientation != pillOrientation
 
         cutoutSide = info.side
+        cutoutEffectiveSide = effective
         cutoutRect = info.rect
         displayBounds = bounds
         landscape = nowLandscape
@@ -1657,10 +1885,11 @@ class IslandOverlayService : Service() {
         pillOrientation = orientation
 
         // Compose 가 세로 기둥/가로 알약 중 무엇을 그릴지 바로 알도록 상태를 내려 줍니다.
+        // cutoutSide 에는 폴백까지 반영한 기준 변을 넣어 오른쪽 세로 기둥일 때 오른쪽 정렬이 되게 합니다.
         uiState.update {
             it.copy(
                 pillOrientation = orientation,
-                cutoutSide = info.side,
+                cutoutSide = effective,
                 landscape = nowLandscape,
                 cutoutInsetDp = depthPx / density,
             )

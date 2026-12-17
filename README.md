@@ -53,6 +53,11 @@
   **꺼 두었으면 켜지 않고**, 오버레이 권한이 없을 때도 켜지 않습니다. 부팅 직후 포그라운드 서비스
   시작이 막히는 빌드를 위해 `ForegroundServiceStartNotAllowedException` 을 잡아
   20·40·60초 세 번까지 조용히 재시도합니다(크래시 없음).
+- **메인 화면 가로모드 · 전체화면/제외 앱 자동 숨김 (v1.5.0)**: 펼친 메인 화면을 가로로 돌려도 옆면
+  세로 기둥이 동작합니다. 메인 화면 내부 카메라(UDC)처럼 컷아웃이 없을 때는 설정에서 고른 폴백 위치
+  (**왼쪽 세로 기둥** 기본 · 오른쪽 세로 · 위쪽 가로 알약 유지)에 놓입니다. 게임·영상 전체화면처럼
+  상태바가 숨겨지면 알약·미니 버블을 자동으로 내리고(기본 ON), 설정의 **제외 앱** 목록에 넣은 앱이
+  화면에 있을 때도 숨깁니다. 전체화면 해제·다른 앱 전환 시 즉시 다시 보입니다.
 
 ## 핵심 기능
 
@@ -286,6 +291,41 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.0 변경
+
+### 메인 화면 가로모드 지원 (UDC 폴백 포함)
+- `CutoutPlacement.effectiveSide()` — 컷아웃이 잡히면 그 변을, 펼친 메인 화면 가로모드에서 컷아웃이
+  없으면(UDC) 설정의 `mainLandscapeFallback`(기본 `LEFT`)을 기준 변으로 삼습니다. `TOP` 은
+  `NONE` 으로 두어 기존 상단 가로 알약 배치를 그대로 씁니다.
+- `CutoutPlacement.orientationFor()` — `isMainScreen` 제약을 풀어 메인 화면 가로에서도 옆면 세로 기둥
+  (`VERTICAL`)을 씁니다. `IslandView` 의 `verticalMode` 에서도 메인 화면 차단을 제거했습니다.
+- 폴백 세로 기둥은 컷아웃 사각형이 없으므로 화면 세로 가운데(`fallbackCenterYPx`)를 기준으로 앉고,
+  `verticalPlacement()` 이 확장 카드·앱 서랍 높이까지 화면 안으로 가둡니다. `windowRect()`·
+  `isWindowInsideDisplay()` 로 경계를 단위 테스트로 검증합니다.
+- 설정: `메인 화면 가로모드 위치 (UDC)` — 왼쪽 세로 / 오른쪽 세로 / 위쪽 가로.
+
+### 전체화면(게임·영상) 자동 숨김
+- 설정 `전체화면에서 자동 숨김` 스위치(기본 ON).
+- `IslandAccessibilityService` — `TYPE_WINDOW_STATE_CHANGED` 의 **패키지 이름만** 읽어 포그라운드 앱을
+  추적(`OverlayAutoHide.ForegroundAppTracker`)하고, 창 전환 순간의 상태바 인셋 숨김 여부를 힌트로 보냅니다.
+  시스템 UI·권한 창·키보드처럼 앱이 아닌 창은 추적하지 않고 유예 신호만 보냅니다.
+- `IslandOverlayService` — `WindowManager.currentWindowMetrics.windowInsets` 로 상태바 숨김을 읽어
+  `OverlayAutoHide.decide()` 로 판단합니다. 400ms 이상 이어질 때만 숨기고, 해제되면 즉시 다시 붙입니다.
+  숨길 때는 창을 WindowManager 에서 내려 터치를 막지 않으며, 시스템 팝업 직후 900ms 유예·자체 앱
+  서랍/확장 카드/메모 입력 중에는 숨기지 않는 방어 로직이 있습니다.
+
+### 제외 앱 자동 숨김 목록
+- 설정 `제외 앱 (실행 중 자동 숨김)` — 설치된 앱 목록(이름·패키지명 검색)을 불러와 체크박스로 여러 개
+  선택·저장(`IslandPrefs.excludedPackages`).
+- 제외 목록의 앱이 포그라운드면 즉시 숨기고, 홈·다른 앱으로 전환하면 즉시 복원합니다.
+  자체 앱(`com.example.foldisland`)·시스템 UI 전환은 오작동 방지로 걸러 냅니다.
+
+### 검증
+- 단위 테스트 **207개 통과** (기존 182 + 신규 25: `OverlayAutoHideTest` 15, `CutoutPlacementTest` +7,
+  `IslandSettingsTest` +3). `lintDebug` **0 errors**.
+- `downloads/fold-dynamic-island-v1.5.0.apk` (versionCode 27) — v1.4.2 와 같은 debug 서명 키
+  (SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`), 덮어쓰기 설치 가능.
 
 ## v1.4.2 변경
 

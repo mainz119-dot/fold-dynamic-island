@@ -360,6 +360,9 @@ class MainActivity : ComponentActivity() {
                     onMiniBubbleChange = { IslandPrefs.setMiniBubble(it) },
                     onRainbowNotificationChange = { IslandPrefs.setRainbowNotification(it) },
                     onRainbowMusicChange = { IslandPrefs.setRainbowMusic(it) },
+                    onAutoHideFullscreenChange = { IslandPrefs.setAutoHideFullscreen(it) },
+                    onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
+                    onExcludedPackagesChange = { IslandPrefs.setExcludedPackages(it) },
                     onEditProfile = {
                         editingMain = it
                         previewExpanded = false

@@ -35,6 +35,20 @@ const val DEFAULT_RAINBOW_NOTIFICATION = true
 const val DEFAULT_RAINBOW_MUSIC = true
 
 /**
+ * `전체화면에서 자동 숨김` 토글의 기본값 — 켜 둡니다 (v1.5.0).
+ *
+ * 켜 두면 상태바가 숨겨진 게임·영상 전체화면일 때 알약과 미니 버블을 잠시 내립니다.
+ */
+const val DEFAULT_AUTO_HIDE_FULLSCREEN = true
+
+/**
+ * 메인 화면 가로모드(UDC, 컷아웃 없음) 폴백 위치 기본값 (v1.5.0).
+ *
+ * 기존 커버 화면의 옆면 세로 기둥과 이어지는 왼쪽 세로 기둥으로 시작합니다.
+ */
+val DEFAULT_MAIN_LANDSCAPE_FALLBACK = MainLandscapeFallback.LEFT
+
+/**
  * 가로 길이 배율(`widthScale`)의 허용 범위 (v1.3.7).
  *
  * 알약의 **가로 폭에만** 곱해집니다 — 높이(32/36dp)·글자·아이콘 크기는 `scale` 만 따릅니다.
@@ -118,6 +132,12 @@ data class IslandSettings(
     val rainbowNotification: Boolean = DEFAULT_RAINBOW_NOTIFICATION,
     /** 음악이 재생되는 동안 무지개 테두리 빛을 계속 돌립니다 (v1.4.0, 기본 ON). */
     val rainbowMusic: Boolean = DEFAULT_RAINBOW_MUSIC,
+    /** 상태바가 숨겨진 전체화면(게임·영상)일 때 알약·미니 버블을 자동으로 숨깁니다 (v1.5.0, 기본 ON). */
+    val autoHideFullscreen: Boolean = DEFAULT_AUTO_HIDE_FULLSCREEN,
+    /** 실행 중이면 아일랜드를 숨길 앱 패키지 목록 (v1.5.0). */
+    val excludedPackages: List<String> = emptyList(),
+    /** 메인 화면 가로모드에서 컷아웃이 없을 때(UDC) 놓을 폴백 위치 (v1.5.0). */
+    val mainLandscapeFallback: MainLandscapeFallback = DEFAULT_MAIN_LANDSCAPE_FALLBACK,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -142,6 +162,9 @@ object IslandPrefs {
     private const val KEY_MINI_BUBBLE = "mini_bubble"
     private const val KEY_RAINBOW_NOTIFICATION = "rainbow_notification"
     private const val KEY_RAINBOW_MUSIC = "rainbow_music"
+    private const val KEY_AUTO_HIDE_FULLSCREEN = "auto_hide_fullscreen"
+    private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
+    private const val KEY_MAIN_LANDSCAPE_FALLBACK = "main_landscape_fallback"
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
@@ -200,6 +223,29 @@ object IslandPrefs {
         commit { it.putBoolean(KEY_RAINBOW_MUSIC, enabled) }
     }
 
+    /** 전체화면(게임·영상)일 때 알약·미니 버블을 자동으로 숨길지 저장합니다 (v1.5.0). */
+    fun setAutoHideFullscreen(enabled: Boolean) {
+        commit { it.putBoolean(KEY_AUTO_HIDE_FULLSCREEN, enabled) }
+    }
+
+    /** 제외 앱(실행 중 자동 숨김) 패키지 목록을 저장합니다 (v1.5.0). */
+    fun setExcludedPackages(packages: List<String>) {
+        commit {
+            it.putString(
+                KEY_EXCLUDED_PACKAGES,
+                packages.map { pkg -> pkg.trim() }
+                    .filter { pkg -> pkg.isNotBlank() }
+                    .distinct()
+                    .joinToString("\n"),
+            )
+        }
+    }
+
+    /** 메인 화면 가로모드(UDC) 폴백 위치를 저장합니다 (v1.5.0). */
+    fun setMainLandscapeFallback(fallback: MainLandscapeFallback) {
+        commit { it.putString(KEY_MAIN_LANDSCAPE_FALLBACK, fallback.name) }
+    }
+
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
     fun setDrawerPackages(packages: List<String>) {
         commit {
@@ -248,6 +294,19 @@ object IslandPrefs {
         miniBubble = p.getBoolean(KEY_MINI_BUBBLE, DEFAULT_MINI_BUBBLE),
         rainbowNotification = p.getBoolean(KEY_RAINBOW_NOTIFICATION, DEFAULT_RAINBOW_NOTIFICATION),
         rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
+        autoHideFullscreen = p.getBoolean(KEY_AUTO_HIDE_FULLSCREEN, DEFAULT_AUTO_HIDE_FULLSCREEN),
+        excludedPackages = p.getString(KEY_EXCLUDED_PACKAGES, "")
+            .orEmpty()
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct(),
+        mainLandscapeFallback = runCatching {
+            MainLandscapeFallback.valueOf(
+                p.getString(KEY_MAIN_LANDSCAPE_FALLBACK, DEFAULT_MAIN_LANDSCAPE_FALLBACK.name)
+                    .orEmpty(),
+            )
+        }.getOrDefault(DEFAULT_MAIN_LANDSCAPE_FALLBACK),
         cover = ScreenProfile(
             offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
             offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),

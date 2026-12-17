@@ -1,6 +1,7 @@
 package com.example.foldisland.ui
 
 import com.example.foldisland.CutoutSide
+import com.example.foldisland.MainLandscapeFallback
 import com.example.foldisland.PillOrientation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -119,11 +120,12 @@ class CutoutPlacementTest {
         )
     }
 
+    // ------------------------------------------------ v1.5.0 메인 화면 가로모드 · UDC 폴백
+
     @Test
-    fun `펼친 메인 화면은 가로로 돌려도 세로 알약으로 바뀌지 않는다`() {
-        // 카메라 홀이 옆면으로 가는 커버 화면과 같은 조건이라도, 메인 화면이면 항상 가로 알약입니다.
+    fun `펼친 메인 화면 가로에서 컷아웃이 잡히면 그 변을 따라 세로 알약이다`() {
         assertEquals(
-            PillOrientation.HORIZONTAL,
+            PillOrientation.VERTICAL,
             CutoutPlacement.orientationFor(
                 CutoutSide.LEFT,
                 landscape = true,
@@ -132,7 +134,7 @@ class CutoutPlacementTest {
             ),
         )
         assertEquals(
-            PillOrientation.HORIZONTAL,
+            PillOrientation.VERTICAL,
             CutoutPlacement.orientationFor(
                 CutoutSide.RIGHT,
                 landscape = true,
@@ -140,7 +142,7 @@ class CutoutPlacementTest {
                 isMainScreen = true,
             ),
         )
-        // 커버 화면(!isMainScreen)에서는 그대로 세로 알약입니다.
+        // 커버 화면에서도 그대로 세로 알약입니다.
         assertEquals(
             PillOrientation.VERTICAL,
             CutoutPlacement.orientationFor(
@@ -150,6 +152,185 @@ class CutoutPlacementTest {
                 isMainScreen = false,
             ),
         )
+    }
+
+    @Test
+    fun `메인 화면 가로 UDC 폴백 기본값은 왼쪽 세로 기둥이다`() {
+        assertEquals(CutoutSide.LEFT, CutoutPlacement.effectiveSide(CutoutSide.NONE, true, true))
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `메인 화면 가로 UDC 폴백을 오른쪽 세로·위쪽 가로로 고를 수 있다`() {
+        assertEquals(
+            CutoutSide.RIGHT,
+            CutoutPlacement.effectiveSide(CutoutSide.NONE, true, true, MainLandscapeFallback.RIGHT),
+        )
+        assertEquals(
+            PillOrientation.VERTICAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+                mainFallback = MainLandscapeFallback.RIGHT,
+            ),
+        )
+        // 위쪽 가로 알약 유지 — effectiveSide 는 NONE 이라 기존 상단 보정값 배치를 그대로 씁니다.
+        assertEquals(
+            CutoutSide.NONE,
+            CutoutPlacement.effectiveSide(CutoutSide.NONE, true, true, MainLandscapeFallback.TOP),
+        )
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = true,
+                mainFallback = MainLandscapeFallback.TOP,
+            ),
+        )
+    }
+
+    @Test
+    fun `메인 화면 가로에서도 토글을 끄면 가로 알약이고 실제 컷아웃이 폴백보다 우선한다`() {
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = false,
+                isMainScreen = true,
+            ),
+        )
+        // 컷아웃이 있으면 폴백 설정과 상관없이 그 변을 따릅니다.
+        assertEquals(
+            CutoutSide.TOP,
+            CutoutPlacement.effectiveSide(CutoutSide.TOP, true, true, MainLandscapeFallback.LEFT),
+        )
+        assertEquals(
+            CutoutSide.LEFT,
+            CutoutPlacement.effectiveSide(CutoutSide.LEFT, true, true, MainLandscapeFallback.RIGHT),
+        )
+    }
+
+    @Test
+    fun `커버 화면과 세로 모드는 UDC 폴백을 쓰지 않는다`() {
+        assertEquals(CutoutSide.NONE, CutoutPlacement.effectiveSide(CutoutSide.NONE, true, false))
+        assertEquals(CutoutSide.NONE, CutoutPlacement.effectiveSide(CutoutSide.NONE, false, true))
+        assertEquals(
+            PillOrientation.HORIZONTAL,
+            CutoutPlacement.orientationFor(
+                CutoutSide.NONE,
+                landscape = true,
+                enabled = true,
+                isMainScreen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `UDC 폴백 세로 기둥은 화면 세로 가운데에 놓이고 화면 안에 들어온다`() {
+        // 갤럭시 Z 폴드 메인 화면 가로 근사: 2160x1800 px
+        val mainLand = DisplayBounds(2160, 1800)
+        val centerY = CutoutPlacement.fallbackCenterYPx(mainLand.heightPx)
+        assertEquals(900, centerY)
+
+        val placement = CutoutPlacement.verticalPlacement(
+            side = CutoutSide.LEFT,
+            cutoutCenterYPx = centerY,
+            gapCenterYPx = 300f,
+            windowHeightPx = 600,
+            displayHeightPx = mainLand.heightPx,
+            marginPx = 8,
+        )
+        assertEquals(HorizontalAnchor.START, placement.anchorX)
+        assertEquals(0, placement.xPx)
+        // 기둥 30dp 홀 중심이 화면 세로 가운데(900)에 옵니다.
+        assertEquals(900, placement.yPx + 300)
+        assertTrue(CutoutPlacement.isWindowInsideDisplay(placement, 100, 600, mainLand))
+    }
+
+    @Test
+    fun `메인 화면 가로 확장 카드와 앱 서랍은 좌우 어느 쪽이든 화면 밖으로 나가지 않는다`() {
+        val mainLand = DisplayBounds(2160, 1800)
+        val margin = 8
+        val gapCenterY = 320f
+        val expandedWidth = 1015 // 376dp × density 2.7
+        val expandedHeight = 700
+        val drawerWidth = 780
+        val drawerHeight = 1400
+        val reserveBelow = 626 // 232dp × 2.7
+
+        listOf(CutoutSide.LEFT, CutoutSide.RIGHT).forEach { side ->
+            val expanded = CutoutPlacement.verticalPlacement(
+                side = side,
+                cutoutCenterYPx = CutoutPlacement.fallbackCenterYPx(mainLand.heightPx),
+                gapCenterYPx = gapCenterY,
+                windowHeightPx = expandedHeight,
+                displayHeightPx = mainLand.heightPx,
+                inwardInsetPx = 16,
+                marginPx = margin,
+            )
+            assertTrue(
+                "확장 카드($side)가 화면 밖으로 나감",
+                CutoutPlacement.isWindowInsideDisplay(
+                    expanded,
+                    expandedWidth,
+                    expandedHeight,
+                    mainLand,
+                ),
+            )
+            val drawer = CutoutPlacement.verticalPlacement(
+                side = side,
+                cutoutCenterYPx = CutoutPlacement.fallbackCenterYPx(mainLand.heightPx),
+                gapCenterYPx = gapCenterY,
+                windowHeightPx = drawerHeight,
+                displayHeightPx = mainLand.heightPx,
+                inwardInsetPx = 16,
+                marginPx = margin,
+                reserveBelowPx = reserveBelow,
+            )
+            assertTrue(
+                "앱 서랍($side)이 화면 밖으로 나감",
+                CutoutPlacement.isWindowInsideDisplay(drawer, drawerWidth, drawerHeight, mainLand),
+            )
+        }
+    }
+
+    @Test
+    fun `windowRect 는 START·END·CENTER 기준점을 화면 좌표로 옮긴다`() {
+        val display = DisplayBounds(2000, 1000)
+        val start = CutoutPlacement.windowRect(
+            WindowPlacement(HorizontalAnchor.START, 16, 20),
+            400,
+            200,
+            display,
+        )
+        assertEquals(CutoutRect(16, 20, 416, 220), start)
+        val end = CutoutPlacement.windowRect(
+            WindowPlacement(HorizontalAnchor.END, 16, 20),
+            400,
+            200,
+            display,
+        )
+        assertEquals(CutoutRect(1584, 20, 1984, 220), end)
+        val center = CutoutPlacement.windowRect(
+            WindowPlacement(HorizontalAnchor.CENTER, 10, 20),
+            400,
+            200,
+            display,
+        )
+        assertEquals(CutoutRect(810, 20, 1210, 220), center)
     }
 
     @Test

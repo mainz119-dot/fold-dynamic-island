@@ -1,6 +1,7 @@
 package com.example.foldisland.ui
 
 import com.example.foldisland.CutoutSide
+import com.example.foldisland.MainLandscapeFallback
 import com.example.foldisland.PillOrientation
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -114,29 +115,94 @@ object CutoutPlacement {
     }
 
     /**
+     * 실제로 알약을 놓을 기준 변을 정합니다 (v1.5.0).
+     *
+     * - 컷아웃이 잡혔으면(`side != NONE`) 언제나 그 변을 따릅니다.
+     * - 펼친 메인 화면을 가로로 돌렸는데 컷아웃이 없으면(UDC) 설정의 폴백을 씁니다.
+     *   [MainLandscapeFallback.TOP] 은 `NONE` — 기존처럼 위쪽 가운데 가로 알약을 유지합니다.
+     * - 그 외(세로 모드·커버 화면의 컷아웃 없음)는 `NONE` 그대로입니다.
+     */
+    fun effectiveSide(
+        side: CutoutSide,
+        landscape: Boolean,
+        isMainScreen: Boolean,
+        mainFallback: MainLandscapeFallback = MainLandscapeFallback.LEFT,
+    ): CutoutSide {
+        if (side != CutoutSide.NONE) return side
+        if (!landscape || !isMainScreen) return CutoutSide.NONE
+        return when (mainFallback) {
+            MainLandscapeFallback.LEFT -> CutoutSide.LEFT
+            MainLandscapeFallback.RIGHT -> CutoutSide.RIGHT
+            MainLandscapeFallback.TOP -> CutoutSide.NONE
+        }
+    }
+
+    /**
      * 가로 회전에서만 옆면 세로 알약을 씁니다. 세로에서는 항상 가로 알약입니다.
      *
-     * v1.3.5 부터는 다음 **두 가지를 더** 봅니다.
+     * v1.3.5 부터는 설정 토글을, v1.5.0 부터는 펼친 메인 화면 가로모드도 옆면 세로 기둥을 씁니다.
      *
      * @param enabled 설정의 `가로모드 아일랜드` 토글. 끄면 가로로 돌려도 상단 가로 알약 그대로입니다.
-     * @param isMainScreen 펼친 메인 화면인지. 메인 화면은 카메라 홀이 없고(UDC) 화면이 넓어, 가로로 돌려도
-     *   세로 알약으로 바꾸지 않고 기존 가로 알약을 유지합니다.
+     * @param isMainScreen 펼친 메인 화면인지. 메인 화면은 카메라 컷아웃이 없는 UDC 가 많아,
+     *   컷아웃이 없을 때는 [mainFallback] 으로 고른 자리(왼쪽/오른쪽 세로 기둥 또는 위쪽 가로 알약)를 씁니다.
+     *   컷아웃이 잡히면 그 변을 따릅니다.
      */
     fun orientationFor(
         side: CutoutSide,
         landscape: Boolean,
         enabled: Boolean = true,
         isMainScreen: Boolean = false,
-    ): PillOrientation =
-        if (enabled &&
-            !isMainScreen &&
-            landscape &&
-            (side == CutoutSide.LEFT || side == CutoutSide.RIGHT)
-        ) {
+        mainFallback: MainLandscapeFallback = MainLandscapeFallback.LEFT,
+    ): PillOrientation {
+        if (!enabled || !landscape) return PillOrientation.HORIZONTAL
+        val effective = effectiveSide(side, landscape, isMainScreen, mainFallback)
+        return if (effective == CutoutSide.LEFT || effective == CutoutSide.RIGHT) {
             PillOrientation.VERTICAL
         } else {
             PillOrientation.HORIZONTAL
         }
+    }
+
+    /**
+     * 컷아웃이 없는 메인 화면 가로모드에서 세로 기둥을 세로 가운데에 놓기 위한 기준 중심(px).
+     * 컷아웃 사각형이 없으므로 화면 높이의 절반을 기준으로 삼습니다.
+     */
+    fun fallbackCenterYPx(displayHeightPx: Int): Int = displayHeightPx / 2
+
+    /**
+     * 창 위치([WindowPlacement])와 창 크기(px)로 화면 좌표계의 실제 사각형을 구합니다.
+     * 확장 카드·앱 서랍·세로 기둥이 화면 밖으로 삐져나오지 않는지 검증하는 데 씁니다.
+     *
+     * - START: 왼쪽 변에서 [WindowPlacement.xPx] 만큼 안쪽.
+     * - END: 오른쪽 변에서 [WindowPlacement.xPx] 만큼 안쪽.
+     * - CENTER: 화면 가운데에서 [WindowPlacement.xPx] 만큼 오른쪽.
+     */
+    fun windowRect(
+        placement: WindowPlacement,
+        windowWidthPx: Int,
+        windowHeightPx: Int,
+        display: DisplayBounds,
+    ): CutoutRect {
+        val left = when (placement.anchorX) {
+            HorizontalAnchor.START -> placement.xPx
+            HorizontalAnchor.END -> display.widthPx - placement.xPx - windowWidthPx
+            HorizontalAnchor.CENTER -> (display.widthPx - windowWidthPx) / 2 + placement.xPx
+        }
+        val top = placement.yPx
+        return CutoutRect(left, top, left + windowWidthPx, top + windowHeightPx)
+    }
+
+    /** 창이 화면(0,0)~(display.width, display.height) 안에 꼭 들어가는지. */
+    fun isWindowInsideDisplay(
+        placement: WindowPlacement,
+        windowWidthPx: Int,
+        windowHeightPx: Int,
+        display: DisplayBounds,
+    ): Boolean {
+        if (windowWidthPx <= 0 || windowHeightPx <= 0) return false
+        val r = windowRect(placement, windowWidthPx, windowHeightPx, display)
+        return r.left >= 0 && r.top >= 0 && r.right <= display.widthPx && r.bottom <= display.heightPx
+    }
 
     /** 옆면 컷아웃이 화면 가장자리에서 안쪽으로 파고든 깊이(px). 확장 카드를 들이는 거리입니다. */
     fun depthPx(side: CutoutSide, rect: CutoutRect, display: DisplayBounds): Int = when (side) {

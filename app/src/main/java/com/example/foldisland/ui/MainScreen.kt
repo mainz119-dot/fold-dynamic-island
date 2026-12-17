@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -62,6 +63,7 @@ import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
 import com.example.foldisland.IslandUiState
+import com.example.foldisland.MainLandscapeFallback
 import com.example.foldisland.QuickMemo
 import com.example.foldisland.ScreenProfile
 import com.example.foldisland.Snippet
@@ -111,6 +113,9 @@ fun MainScreen(
     onMiniBubbleChange: (Boolean) -> Unit,
     onRainbowNotificationChange: (Boolean) -> Unit,
     onRainbowMusicChange: (Boolean) -> Unit,
+    onAutoHideFullscreenChange: (Boolean) -> Unit,
+    onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
+    onExcludedPackagesChange: (List<String>) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
     onResetProfile: (Boolean) -> Unit,
@@ -144,6 +149,7 @@ fun MainScreen(
 ) {
     val profile = if (editingMain) settings.main else settings.cover
     var pickerOpen by remember { mutableStateOf(false) }
+    var excludedDialogOpen by remember { mutableStateOf(false) }
     var snippetDraft by remember { mutableStateOf<SnippetDraft?>(null) }
     var memoDraft by remember { mutableStateOf<String?>(null) }
 
@@ -292,8 +298,8 @@ fun MainScreen(
                 Column(Modifier.weight(1f)) {
                     Text("가로모드 아일랜드", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "커버 화면을 가로로 돌렸을 때, 가로 알약을 90° 돌린 32dp 날씬 알약을 옆면에 붙입니다. " +
-                            "끄면 가로로 돌려도 기존 가로 알약 그대로이고, 펼친 메인 화면은 항상 가로 알약입니다",
+                        "가로로 돌렸을 때 카메라 홀(또는 메인 화면의 선택한 옆면)에 정방향 세로 기둥을 붙입니다. " +
+                            "v1.5.0 부터 커버·펼친 메인 화면 모두 적용되고, 끄면 가로로 돌려도 기존 가로 알약 그대로입니다",
                         color = TextMuted,
                         fontSize = 11.sp,
                     )
@@ -302,6 +308,81 @@ fun MainScreen(
                     checked = settings.landscapeIsland,
                     onCheckedChange = onLandscapeIslandChange,
                 )
+            }
+            // ------------------------------------------------ v1.5.0 메인 화면 가로모드(UDC) 폴백
+            Column {
+                Text(
+                    "메인 화면 가로모드 위치 (UDC)",
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "펼친 메인 화면은 내부 카메라가 UDC라 컷아웃 좌표가 없을 수 있습니다. " +
+                        "컷아웃이 잡히면 그 변을 따르고, 없을 때만 아래 위치에 세로 기둥(또는 위쪽 가로 알약)을 놓습니다",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProfileTab(
+                        "⬅ 왼쪽 세로",
+                        settings.mainLandscapeFallback == MainLandscapeFallback.LEFT,
+                        Modifier.weight(1f),
+                    ) { onMainLandscapeFallbackChange(MainLandscapeFallback.LEFT) }
+                    ProfileTab(
+                        "➡ 오른쪽 세로",
+                        settings.mainLandscapeFallback == MainLandscapeFallback.RIGHT,
+                        Modifier.weight(1f),
+                    ) { onMainLandscapeFallbackChange(MainLandscapeFallback.RIGHT) }
+                    ProfileTab(
+                        "⬆ 위쪽 가로",
+                        settings.mainLandscapeFallback == MainLandscapeFallback.TOP,
+                        Modifier.weight(1f),
+                    ) { onMainLandscapeFallbackChange(MainLandscapeFallback.TOP) }
+                }
+            }
+            // ------------------------------------------------ v1.5.0 전체화면 자동 숨김
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("전체화면에서 자동 숨김", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "게임·영상 전체화면처럼 상태바가 숨겨지면 알약과 미니 버블을 자동으로 내립니다. " +
+                            "전체화면을 벗어나면 즉시 다시 보입니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.autoHideFullscreen,
+                    onCheckedChange = onAutoHideFullscreenChange,
+                )
+            }
+            // ------------------------------------------------ v1.5.0 제외 앱 (실행 중 자동 숨김)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "제외 앱 (실행 중 자동 숨김)",
+                        color = TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (settings.excludedPackages.isEmpty())
+                            "고른 앱이 화면에 있을 때 아일랜드를 숨깁니다. 홈·다른 앱으로 가면 즉시 다시 보입니다"
+                        else
+                            "${settings.excludedPackages.size}개 앱에서 자동으로 숨깁니다 · 홈·다른 앱으로 가면 즉시 다시 보입니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                MiniButton(
+                    label = if (settings.excludedPackages.isEmpty()) "고르기" else "편집",
+                    primary = true,
+                ) {
+                    excludedDialogOpen = true
+                    onLoadInstalledApps()
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -646,6 +727,19 @@ fun MainScreen(
             fontSize = 11.sp,
             lineHeight = 17.sp,
             modifier = Modifier.padding(bottom = 16.dp),
+        )
+    }
+
+    if (excludedDialogOpen) {
+        ExcludedAppsDialog(
+            apps = installedApps,
+            loading = appsLoading,
+            initialSelected = settings.excludedPackages.toSet(),
+            onDismiss = { excludedDialogOpen = false },
+            onSave = { picked ->
+                onExcludedPackagesChange(picked.toList())
+                excludedDialogOpen = false
+            },
         )
     }
 
@@ -1118,6 +1212,122 @@ private fun AppPickerDialog(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * 제외 앱(실행 중 자동 숨김)을 여러 개 고르는 다이얼로그 (v1.5.0).
+ *
+ * 설치된 런처 앱 목록을 이름·패키지명으로 검색하고 체크박스로 선택한 뒤 `저장`을 누릅니다.
+ */
+@Composable
+private fun ExcludedAppsDialog(
+    apps: List<IslandAppShortcut>,
+    loading: Boolean,
+    initialSelected: Set<String>,
+    onDismiss: () -> Unit,
+    onSave: (Set<String>) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(initialSelected) }
+    val filtered = remember(apps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            apps
+        } else {
+            apps.filter {
+                it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PanelBg,
+        confirmButton = {
+            TextButton(onClick = { onSave(picked) }) {
+                Text("저장 (${picked.size})", color = Accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소", color = TextMuted) }
+        },
+        title = {
+            Text("제외 앱 (실행 중 자동 숨김)", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column {
+                Text(
+                    "고른 앱이 화면에 있을 때 아일랜드를 숨깁니다. 여러 개를 고를 수 있고, 홈·다른 앱으로 가면 즉시 다시 보입니다",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("앱 이름·패키지명 검색", fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                when {
+                    loading -> Text("설치된 앱을 불러오는 중…", color = TextMuted, fontSize = 12.sp)
+                    filtered.isEmpty() -> Text("찾는 앱이 없습니다.", color = TextMuted, fontSize = 12.sp)
+                    else -> LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(filtered, key = { it.packageName }) { app ->
+                            val checked = app.packageName in picked
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        picked = if (checked) {
+                                            picked - app.packageName
+                                        } else {
+                                            picked + app.packageName
+                                        }
+                                    }
+                                    .padding(vertical = 3.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { now ->
+                                        picked = if (now) {
+                                            picked + app.packageName
+                                        } else {
+                                            picked - app.packageName
+                                        }
+                                    },
+                                )
+                                ShortcutIcon(app, size = 28.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = app.label,
+                                        color = TextMain,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = app.packageName,
+                                        color = TextMuted,
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
