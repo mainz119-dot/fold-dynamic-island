@@ -460,6 +460,7 @@ class IslandOverlayService : Service() {
             widthScale = profile.widthScale,
             cameraGapOffsetDp = profile.cameraGapOffsetDp,
             rotationGapOffsetDp = rotationGapOffsetDp(),
+            showHoleGuide = holeGuideVisible(),
             drawerTab = drawerTab,
             snippets = SnippetStore.snippets.value,
             memos = SnippetStore.memos.value,
@@ -472,6 +473,7 @@ class IslandOverlayService : Service() {
         startAsForeground()
         showOverlay()
         observeSettings()
+        observeGuidePreview()
         observeBridge()
         observeAlbum()
         observeSnippets()
@@ -554,6 +556,7 @@ class IslandOverlayService : Service() {
                 widthScale = profile.widthScale,
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
                 rotationGapOffsetDp = rotationGapOffsetDp(),
+                showHoleGuide = holeGuideVisible(),
             )
         }
         // 화면을 돌리면 카메라 홀이 옆면으로 갈 수 있습니다 — 컷아웃을 다시 읽고 그 자리에 맞춥니다.
@@ -991,27 +994,35 @@ class IslandOverlayService : Service() {
     }
 
     /**
-     * 지금 화면·회전에서 쓸 **회전 각도별 위치 보정값** (v1.5.2).
+     * 지금 화면·회전에서 쓸 **회전 각도별 위치 보정값** (v1.5.2 → v1.5.3).
      *
-     * 펼친 메인 화면만 90°/270° 값을 쓰고, 커버 화면은 실제 컷아웃을 그대로 따르므로 늘 보정 없음
-     * ([RotationProfile.DEFAULT]) 입니다 — 커버 화면의 카메라 홀은 컷아웃 사각형이 정확히 알려 줍니다.
+     * 펼친 메인 화면은 `mainRotation90/270`, 커버 화면은 `coverRotation90/270` 의 90°/270° 값을
+     * 씁니다(v1.5.3). 커버 화면 가로모드에서도 실제 컷아웃 중심에 사용자가 맞춘 보정을 더해
+     * "살짝 안 맞는" 카메라 홀을 맞출 수 있습니다. 세로(0°/180°)는 보정 없음([RotationProfile.DEFAULT])
+     * 이고 세로 프로필([ScreenProfile])이 맡습니다.
      */
-    private fun activeRotationProfile(): RotationProfile =
-        if (isMainScreen) {
-            IslandPrefs.settings.rotationProfileFor(displayRotation)
+    private fun activeRotationProfile(): RotationProfile {
+        val settings = IslandPrefs.settings
+        return if (isMainScreen) {
+            settings.rotationProfileFor(displayRotation)
         } else {
-            RotationProfile.DEFAULT
+            settings.coverRotationProfileFor(displayRotation)
         }
+    }
 
     /**
-     * 그 회전 각도의 **`홀 자리` 보정값** (v1.5.2).
+     * 그 회전 각도의 **`홀 자리` 보정값** (v1.5.2 → v1.5.3 커버 포함).
      *
-     * 펼친 메인 화면을 가로로 돌렸을 때만 값이 있습니다. `IslandView` 는 이 값을 세로 기둥의
+     * 가로모드(커버·메인 모두)에서만 값이 있습니다. `IslandView` 는 이 값을 세로 기둥의
      * 홀 자리(기둥 안에서 홀을 위/아래로)와 가로 알약의 홀 위치에 더합니다 — 세로(0°)에서 맞춘
      * `cameraGapOffsetDp` 와는 별개로 저장되므로, 가로에서만 따로 미세 조정할 수 있습니다.
      */
     private fun rotationGapOffsetDp(): Int =
-        if (isMainScreen && landscape) activeRotationProfile().gapOffsetDp else 0
+        if (landscape) activeRotationProfile().gapOffsetDp else 0
+
+    /** 카메라 홀 가이드 원을 지금 보여 줄지 — 설정 토글 또는 설정 화면 포그라운드 (v1.5.3). */
+    private fun holeGuideVisible(): Boolean =
+        IslandPrefs.settings.showHoleGuide || IslandPrefs.guidePreview.value
 
     /**
      * 지금 기준 변에 맞춰 창을 직접 놓는 중인지(가로 회전 + 컷아웃 또는 메인 화면 UDC 폴백).
@@ -1081,7 +1092,15 @@ class IslandOverlayService : Service() {
                     portraitOffsetXPx = dpToPx(profile.offsetX),
                     rotation = displayRotation,
                 )
-                val centerY = baseCenterY + dpToPx(rotationProfile.yOffsetDp)
+                // v1.5.3: 세로 위치(Y)와 카메라 홀 자리를 **목표 홀 중심**에 함께 더합니다. v1.5.2 는
+                // 홀 자리를 기둥 안 빈 자리(holeShift)로만 넣어, 측정된 홀 중심(gapCenterYPx)으로 창을
+                // 반대로 당기면 홀의 실제 화면 좌표가 그대로 남았습니다(상쇄). 이제 홀 자리를 더하면
+                // 홀(과 하얀 가이드 원)이 화면에서 바로 위/아래로 움직입니다.
+                val centerY = CutoutPlacement.verticalHoleCenterYPx(
+                    baseCenterYPx = baseCenterY,
+                    yOffsetPx = dpToPx(rotationProfile.yOffsetDp),
+                    gapOffsetPx = dpToPx(rotationProfile.gapOffsetDp),
+                )
                 val placement = CutoutPlacement.verticalPlacement(
                     side = cutoutEffectiveSide,
                     cutoutCenterYPx = centerY,
@@ -1205,6 +1224,7 @@ class IslandOverlayService : Service() {
                         widthScale = profile.widthScale,
                         cameraGapOffsetDp = profile.cameraGapOffsetDp,
                         rotationGapOffsetDp = rotationGapOffsetDp(),
+                        showHoleGuide = holeGuideVisible(),
                         // v1.4.0 무지개 테두리 설정 — 바꾸면 그 자리에서 빛이 꺼지거나 켜집니다.
                         rainbowNotification = settings.rainbowNotification,
                         rainbowMusic = settings.rainbowMusic,
@@ -1219,6 +1239,17 @@ class IslandOverlayService : Service() {
                 refreshVisibility()
                 refreshDrawerShortcuts(settings.drawerPackages)
                 refreshIsland()
+            }
+        }
+    }
+
+    /** 설정 화면이 앞에 있는지(임시 가이드 원 표시) 바뀌면 바로 다시 그립니다 (v1.5.3). */
+    private fun observeGuidePreview() {
+        scope.launch {
+            IslandPrefs.guidePreview.collect { active ->
+                uiState.update {
+                    it.copy(showHoleGuide = IslandPrefs.settings.showHoleGuide || active)
+                }
             }
         }
     }
@@ -1888,6 +1919,7 @@ class IslandOverlayService : Service() {
                 widthScale = profile.widthScale,
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
                 rotationGapOffsetDp = rotationGapOffsetDp(),
+                showHoleGuide = holeGuideVisible(),
             )
         }
         refreshCutout()
@@ -2024,6 +2056,7 @@ class IslandOverlayService : Service() {
                 cutoutInsetDp = depthPx / density,
                 // v1.5.2: 90° ↔ 270° 로 넘어가면 그 각도에서 맞춘 홀 자리로 바로 바꿉니다.
                 rotationGapOffsetDp = rotationGapOffsetDp(),
+                showHoleGuide = holeGuideVisible(),
             )
         }
         if (changed) {

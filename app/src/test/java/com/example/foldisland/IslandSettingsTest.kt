@@ -277,4 +277,84 @@ class IslandSettingsTest {
         assertTrue(!MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_0))
         assertTrue(!MainRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_180))
     }
+
+    // ---------------------------------------- v1.5.3 커버 화면 가로보정 + 가이드 원
+
+    @Test
+    fun `커버 화면 90도와 270도 보정은 서로 섞이지 않고 메인 화면과도 따로다`() {
+        val settings = IslandSettings()
+        assertEquals(RotationProfile.DEFAULT, settings.coverRotation90)
+        assertEquals(RotationProfile.DEFAULT, settings.coverRotation270)
+
+        val only90 = settings.copy(
+            coverRotation90 = RotationProfile(yOffsetDp = 22, edgeOffsetDp = -6, gapOffsetDp = 9),
+        )
+        assertEquals(22, only90.coverRotation90.yOffsetDp)
+        assertEquals(-6, only90.coverRotation90.edgeOffsetDp)
+        assertEquals(9, only90.coverRotation90.gapOffsetDp)
+        // 커버 270° 와 메인 90°/270° 는 그대로입니다.
+        assertEquals(RotationProfile.DEFAULT, only90.coverRotation270)
+        assertEquals(RotationProfile.DEFAULT, only90.mainRotation90)
+        assertEquals(RotationProfile.DEFAULT, only90.mainRotation270)
+        assertEquals(ScreenProfile.COVER_DEFAULT, only90.cover)
+
+        val only270 = settings.copy(
+            coverRotation270 = RotationProfile(yOffsetDp = -70, edgeOffsetDp = 15, gapOffsetDp = -12),
+        )
+        assertEquals(RotationProfile.DEFAULT, only270.coverRotation90)
+        assertEquals(-70, only270.coverRotation270.yOffsetDp)
+        assertEquals(-12, only270.coverRotation270.gapOffsetDp)
+    }
+
+    @Test
+    fun `커버 화면도 디스플레이 회전으로 그 각도의 프로필을 고른다`() {
+        val settings = IslandSettings().copy(
+            coverRotation90 = RotationProfile(yOffsetDp = 24),
+            coverRotation270 = RotationProfile(yOffsetDp = -44),
+            mainRotation90 = RotationProfile(yOffsetDp = 100),
+        )
+        assertEquals(24, settings.coverRotationProfileFor(CutoutPlacement.ROTATION_90).yOffsetDp)
+        assertEquals(-44, settings.coverRotationProfileFor(CutoutPlacement.ROTATION_270).yOffsetDp)
+        // 세로(0°/180°)는 커버 세로 프로필([ScreenProfile])이 맡으므로 보정 없음입니다.
+        assertEquals(RotationProfile.DEFAULT, settings.coverRotationProfileFor(CutoutPlacement.ROTATION_0))
+        assertEquals(RotationProfile.DEFAULT, settings.coverRotationProfileFor(CutoutPlacement.ROTATION_180))
+        // 메인 화면 값은 커버 화면에 새지 않습니다.
+        assertEquals(100, settings.rotationProfileFor(CutoutPlacement.ROTATION_90).yOffsetDp)
+    }
+
+    @Test
+    fun `커버 화면 각도별 저장 키는 메인 화면과도 각도별로도 다르다`() {
+        assertNotEquals(
+            CoverRotationKeys.y(CutoutPlacement.ROTATION_90),
+            CoverRotationKeys.y(CutoutPlacement.ROTATION_270),
+        )
+        assertNotEquals(
+            CoverRotationKeys.y(CutoutPlacement.ROTATION_90),
+            MainRotationKeys.y(CutoutPlacement.ROTATION_90),
+        )
+        assertNotEquals(
+            CoverRotationKeys.gap(CutoutPlacement.ROTATION_270),
+            MainRotationKeys.gap(CutoutPlacement.ROTATION_270),
+        )
+        assertEquals(3, setOf(
+            CoverRotationKeys.y(CutoutPlacement.ROTATION_90),
+            CoverRotationKeys.edge(CutoutPlacement.ROTATION_90),
+            CoverRotationKeys.gap(CutoutPlacement.ROTATION_90),
+        ).size)
+        assertTrue(CoverRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_90))
+        assertTrue(CoverRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_270))
+        assertTrue(!CoverRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_0))
+        assertTrue(!CoverRotationKeys.isStoredRotation(CutoutPlacement.ROTATION_180))
+    }
+
+    @Test
+    fun `카메라 홀 가이드 원 토글은 기본 OFF 이고 다른 값과 섞이지 않는다`() {
+        assertEquals(false, DEFAULT_SHOW_HOLE_GUIDE)
+        assertEquals(false, IslandSettings().showHoleGuide)
+        val on = IslandSettings().copy(showHoleGuide = true)
+        assertTrue(on.showHoleGuide)
+        // 다른 토글은 그대로입니다.
+        assertEquals(IslandSettings().rainbowNotification, on.rainbowNotification)
+        assertEquals(IslandSettings().coverRotation90, on.coverRotation90)
+    }
 }

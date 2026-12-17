@@ -60,6 +60,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             FoldIslandTheme {
                 val settings by IslandPrefs.flow.collectAsState()
+                // v1.5.3: 설정 화면이 포그라운드에 있는 동안 하얀 카메라 홀 가이드 원을 자동으로 보여 줍니다.
+                val guidePreview by IslandPrefs.guidePreview.collectAsState()
                 val snippets by SnippetStore.snippets.collectAsState()
                 val memos by SnippetStore.memos.collectAsState()
                 val context = LocalContext.current
@@ -69,17 +71,28 @@ class MainActivity : ComponentActivity() {
                 var pendingEnable by remember { mutableStateOf(false) }
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            refreshKey++
-                            if (pendingEnable && canShowIsland(context)) {
-                                pendingEnable = false
-                                IslandPrefs.setEnabled(true)
-                                IslandOverlayService.start(context)
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> {
+                                refreshKey++
+                                // v1.5.3: 위치 보정 중에는 설정 화면 위에 떠 있는 알약에 가이드 원을 자동 표시합니다.
+                                IslandPrefs.setGuidePreview(true)
+                                if (pendingEnable && canShowIsland(context)) {
+                                    pendingEnable = false
+                                    IslandPrefs.setEnabled(true)
+                                    IslandOverlayService.start(context)
+                                }
                             }
+                            Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                                IslandPrefs.setGuidePreview(false)
+                            }
+                            else -> Unit
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        IslandPrefs.setGuidePreview(false)
+                    }
                 }
 
                 val overlayGranted = remember(refreshKey) { Settings.canDrawOverlays(context) }
@@ -107,7 +120,11 @@ class MainActivity : ComponentActivity() {
                     ) == PackageManager.PERMISSION_GRANTED
                 }
                 val bluetoothGranted = remember(refreshKey) { BluetoothMonitor.hasPermission(context) }
-                val currentIsMain = resources.configuration.screenWidthDp >= 600
+                // v1.5.3: 가로 회전을 고려해 **짧은 변**으로 판단합니다(서비스 computeScreen 과 같은 기준).
+                // 이전에는 screenWidthDp >= 600 이라 커버 화면을 가로로 돌리면(폭 ~1008dp) 메인 화면으로
+                // 잘못 잡혀 `지금:` 표시와 커버 가로 프로필 편집이 엉뚱하게 열렸습니다.
+                val currentConfig = resources.configuration
+                val currentIsMain = minOf(currentConfig.screenWidthDp, currentConfig.screenHeightDp) >= 600
 
                 var editingMain by remember { mutableStateOf(currentIsMain) }
                 // 테스트 장면은 여러 개를 동시에 켤 수 있습니다(좌우 스와이프 확인용).
@@ -272,6 +289,7 @@ class MainActivity : ComponentActivity() {
                     rainbowPulseAt = previewRainbowPulseAt,
                     rainbowNotification = settings.rainbowNotification,
                     rainbowMusic = settings.rainbowMusic,
+                    showHoleGuide = settings.showHoleGuide || guidePreview,
                 )
 
                 MainScreen(
@@ -368,6 +386,13 @@ class MainActivity : ComponentActivity() {
                     onResetMainRotationProfile = { rotation ->
                         IslandPrefs.resetMainRotationProfile(rotation)
                     },
+                    onCoverRotationProfileChange = { rotation, updated ->
+                        IslandPrefs.setCoverRotationProfile(rotation, updated)
+                    },
+                    onResetCoverRotationProfile = { rotation ->
+                        IslandPrefs.resetCoverRotationProfile(rotation)
+                    },
+                    onShowHoleGuideChange = { IslandPrefs.setShowHoleGuide(it) },
                     onExcludedPackagesChange = { IslandPrefs.setExcludedPackages(it) },
                     onEditProfile = {
                         editingMain = it

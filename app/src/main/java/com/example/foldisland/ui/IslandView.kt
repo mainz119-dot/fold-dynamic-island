@@ -656,6 +656,23 @@ fun IslandView(
             playing = data.isPlaying,
             allowed = RainbowBorder.collapsed(ui.expanded, ui.drawerOpen),
         )
+
+        // v1.5.3: 카메라 홀 가이드 원 — 접힌 가로 알약 안 30dp 홀 자리 테두리에 하얀 원.
+        // 알약 몸통의 왼쪽 위 기준으로, 측정·정렬에 쓰는 것과 같은 홀 중심(폭/2 − gapShift)에 그립니다.
+        if (ui.showHoleGuide && !ui.expanded && !ui.drawerOpen) {
+            Canvas(Modifier.matchParentSize()) {
+                val strokePx = 2.dp.toPx()
+                val cx = (width.value / 2f - gapShift) * this.density
+                val cy = size.height / 2f
+                val radiusPx = (IslandWidth.CAMERA_GAP_DP * scale / 2f).dp.toPx() - strokePx / 2f
+                drawCircle(
+                    color = Color.White,
+                    radius = radiusPx.coerceAtLeast(0f),
+                    center = Offset(cx, cy),
+                    style = Stroke(width = strokePx),
+                )
+            }
+        }
     }
         // v1.3.8: 2순위 활동은 알약 오른쪽에 6~8dp 떨어져 따로 떠 있습니다.
         if (miniLayout != null && miniLayout.side == MiniBubbleSide.RIGHT) {
@@ -2060,9 +2077,10 @@ private fun VerticalIslandPill(
         VerticalPillTop(data, status, scale, maxTextChars)
         // v1.5.2: 홀 자리 보정 — 양수면 홀 위를 그만큼 비워 홀이 아래로 내려갑니다.
         if (holeShift > 0.dp) Spacer(Modifier.height(holeShift))
-        // 카메라 홀 자리 — 여기에는 아무것도 그리지 않고, 중심을 컷아웃 중심에 맞춥니다.
-        Spacer(
-            Modifier
+        // 카메라 홀 자리 — 중심을 컷아웃 중심에 맞춥니다. v1.5.3 부터 가이드 원을 켜면
+        // 이 30dp 홀 자리 테두리에 하얀 원을 그립니다.
+        Box(
+            modifier = Modifier
                 .fillMaxWidth()
                 .height(gapDp.dp)
                 .onGloballyPositioned { coords ->
@@ -2071,8 +2089,20 @@ private fun VerticalIslandPill(
                         origin.x + coords.size.width / 2f,
                         origin.y + coords.size.height / 2f,
                     )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (ui.showHoleGuide) {
+                Canvas(Modifier.size(gapDp.dp)) {
+                    val strokePx = 2.dp.toPx()
+                    drawCircle(
+                        color = Color.White,
+                        radius = (size.minDimension / 2f - strokePx / 2f).coerceAtLeast(0f),
+                        style = Stroke(width = strokePx),
+                    )
                 }
-        )
+            }
+        }
         // 음수 보정은 홀 아래를 비워 홀이 위로 올라간 것처럼 보입니다(몸통은 아래로 길어짐).
         if (holeShift < 0.dp) Spacer(Modifier.height(-holeShift))
         VerticalPillBottom(data, status, ui.itemCount, ui.activeIndex, scale, maxTextChars, onOpenAlbum)

@@ -757,4 +757,84 @@ class CutoutPlacementTest {
         )
         assertEquals(25, inward.xPx)
     }
+
+    // ---------------------------------------- v1.5.3 홀 자리·커버 가로 보정
+
+    @Test
+    fun `카메라 홀 자리 보정은 홀의 실제 화면 Y 를 위아래로 움직인다`() {
+        // v1.5.2 의 버그: 기둥 안 빈 자리(holeShift)로만 반영되고 window Y 가 측정된 홀 중심으로
+        // 반대로 당겨져 홀의 화면 좌표가 제자리에 머물렀습니다. 이제 양수·음수 모두 움직여야 합니다.
+        val baseCenter = 540
+        val naturalGapCenter = 250f // 기둥 위에서 30dp 홀 중심까지의 거리(px)
+        val windowHeight = 600
+        val displayHeight = 2400
+        val margin = 8
+        for (gapPx in listOf(-60, -25, 0, 25, 60)) {
+            // VerticalIslandPill 은 양수면 홀 위에, 음수면 홀 아래에 빈 자리를 넣습니다.
+            val measuredGap = naturalGapCenter + CutoutPlacement.verticalPillHoleShiftPx(gapPx)
+            val targetCenterY = CutoutPlacement.verticalHoleCenterYPx(
+                baseCenterYPx = baseCenter,
+                yOffsetPx = 0,
+                gapOffsetPx = gapPx,
+            )
+            val placement = CutoutPlacement.verticalPlacement(
+                side = CutoutSide.LEFT,
+                cutoutCenterYPx = targetCenterY,
+                gapCenterYPx = measuredGap,
+                windowHeightPx = windowHeight,
+                displayHeightPx = displayHeight,
+                marginPx = margin,
+            )
+            val holeScreenY = placement.yPx + measuredGap
+            // 홀의 실제 화면 Y = 기준 + 홀 자리 보정 — 상쇄 없이 그대로 움직입니다.
+            assertEquals((baseCenter + gapPx).toFloat(), holeScreenY, 0.01f)
+        }
+    }
+
+    @Test
+    fun `세로 위치와 홀 자리를 함께 움직이면 두 변화가 그대로 더해진다`() {
+        val base = 600
+        val gap = 220f
+        val target = CutoutPlacement.verticalHoleCenterYPx(
+            baseCenterYPx = base,
+            yOffsetPx = 120,
+            gapOffsetPx = -40,
+        )
+        assertEquals(base + 120 - 40, target)
+        val placement = CutoutPlacement.verticalPlacement(
+            side = CutoutSide.RIGHT,
+            cutoutCenterYPx = target,
+            gapCenterYPx = gap,
+            windowHeightPx = 500,
+            displayHeightPx = 2400,
+            marginPx = 8,
+        )
+        assertEquals((base + 120 - 40).toFloat(), placement.yPx + gap, 0.01f)
+    }
+
+    @Test
+    fun `커버 화면 가로 90도와 270도 보정은 실제 컷아웃 중심에 더해진다`() {
+        // 커버 화면 가로: 왼쪽 옆면 컷아웃 (화면 좌표 2400x1080)
+        val rect = CutoutRect(left = 0, top = 400, right = 90, bottom = 520)
+        val info = CutoutPlacement.detect(listOf(rect), landscape, tolerancePx)
+        assertEquals(CutoutSide.LEFT, info.side)
+        val cutoutCenter = info.rect!!.centerY // 460
+        // 사용자가 90° 에서 아래 +30px·홀 자리 +12px, 270° 에서 위 −18px·홀 자리 −8px 로 맞췄을 때
+        val at90 = CutoutPlacement.verticalHoleCenterYPx(cutoutCenter, 30, 12)
+        val at270 = CutoutPlacement.verticalHoleCenterYPx(cutoutCenter, -18, -8)
+        assertEquals(cutoutCenter + 42, at90)
+        assertEquals(cutoutCenter - 26, at270)
+        assertTrue(at90 != at270)
+        // 두 값 모두 실제 홀 화면 Y 로 그대로 나오는지 확인합니다.
+        val gap = 200f
+        val placement = CutoutPlacement.verticalPlacement(
+            side = CutoutSide.LEFT,
+            cutoutCenterYPx = at90,
+            gapCenterYPx = gap + CutoutPlacement.verticalPillHoleShiftPx(12),
+            windowHeightPx = 600,
+            displayHeightPx = landscape.heightPx,
+            marginPx = 8,
+        )
+        assertEquals((cutoutCenter + 42).toFloat(), placement.yPx + gap + 12, 0.01f)
+    }
 }

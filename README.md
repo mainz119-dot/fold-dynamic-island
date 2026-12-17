@@ -65,6 +65,12 @@
 - **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
   따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
   (±40dp)** 슬라이더로 맞추면, 폰을 그 각도로 돌린 채 알약이 그 자리에서 바로 움직입니다.
+- **슬라이더 수정 · 커버 가로 보정 · 카메라 홀 가이드 원 (v1.5.3)**: 슬라이더가 **정수 반올림 고정**
+  때문에 끌어도 막대가 꼼짝하지 않던 문제를 고쳤고(드래그 중에는 소수초안으로 부드럽게), `카메라 홀 자리`
+  보정이 기둥 안 빈 자리와 창 위치에서 서로 상쇄되던 것을 없애 **홀(과 가이드 원)이 화면에서 바로 위/아래로
+  움직입니다**. **커버 화면**에도 `0° 세로 | 90° 왼쪽 | 270° 오른쪽` 각도 칩과 보정 슬라이더를 추가했고,
+  **하얀 카메라 홀 가이드 원**을 접힌 알약·세로 기둥의 30dp 홀 자리 테두리에 그립니다 — 설정 화면이 열려
+  있으면 자동으로 보이고, 설정의 `카메라 홀 가이드 원 표시`(기본 OFF)로 상시 표시합니다.
 
 ## 핵심 기능
 
@@ -99,6 +105,7 @@
 | **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 알약, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()` |
 | **옆면 정방향 세로쓰기 기둥 (v1.3.6)** — 글자를 회전하지 않고 **한 글자씩 위→아래**로 쌓아(상소문식) 폭 34dp(Compact 36dp)를 지킴. 시각은 `11`/`08` 두 줄, 6~8글자를 넘으면 세로 말줄임 `⋮`, 화면 높이에 맞춰 줄 수를 줄임. 30dp 홀은 컷아웃 중심에 맞춤. 메인 화면·토글 OFF 는 가로 알약 유지 | `ui/VerticalPill.kt`, `ui/IslandView.kt`, `IslandPrefs.landscapeIsland`, `ui/MainScreen.kt` |
 | **회전 각도별 위치 (v1.5.2)** — 메인 화면 90°/270° 를 따로 저장(`RotationProfile`: Y ±200dp · 가장자리 여백 ±40dp · 홀 자리 ±40dp). 지금 회전에 맞는 값만 `targetLayout()` 이 적용하고, 0° 는 기존 `ScreenProfile` 그대로. 설정은 `0° 세로`/`90° 왼쪽`/`270° 오른쪽` 칩 + 각도별 초기화 | `IslandPrefs.RotationProfile`, `IslandOverlayService.targetLayout()`, `ui/CutoutPlacement.pillarInsetPx()`, `ui/IslandView.VerticalIslandPill()`, `ui/MainScreen.kt` |
+| **슬라이더 고정 수정 · 커버 가로 보정 · 카메라 홀 가이드 원 (v1.5.3)** — `SliderRow` 에 소수 초안(draft)을 두어 정수 반올림으로 막대가 멈추지 않게 함. 커버 화면 90°/270° 를 `coverRotation90/270`(키 `cover_rot*`)로 따로 저장하고 `activeRotationProfile()` 이 커버·메인 모두 지금 회전 값을 적용. `verticalHoleCenterYPx()` 로 `홀 자리` 를 목표 홀 중심에 더해 상쇄 제거. `showHoleGuide` 토글 + 설정 화면 포그라운드(`IslandPrefs.guidePreview`) 동안 하얀 2dp 가이드 원을 가로 알약·세로 기둥 30dp 홀 자리에 그림 | `IslandPrefs.coverRotation*`, `IslandOverlayService.activeRotationProfile()`, `ui/CutoutPlacement.verticalHoleCenterYPx()`, `ui/IslandView.kt`, `ui/MainScreen.SliderRow()`, `MainActivity.kt` |
 
 ## 사용 방법
 
@@ -299,6 +306,65 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.3 변경
+
+### 슬라이더 막대가 움직이지 않던 문제 (Compose 정수 반올림 고정)
+- **증상**: "돌린다음 카메라 홀 위치 맞추는건 안되는데 조절하는 칸이 생기긴 했는데 움직이질 않아" —
+  설정 `화면별 위치 보정` 의 슬라이더 막대 자체가 손가락으로 끌어도 움직이지 않았습니다.
+- **원인**: Material3(1.3.0) `Slider(value, onValueChange)` 는 `onValueChange` 를 넘기면 자기 값을
+  부모가 돌려 주는 호이스팅 `value` 로만 갱신합니다(`SliderState.dispatchRawDelta` 가 새 값을
+  `state.value` 와 비교해 다를 때만 `onValueChange` 를 부릅시다). 그런데 `SliderRow` 는 `Int→Float`
+  값(예: `profile.yOffsetDp.toFloat()`)을 넣고 `onValueChange` 에서 `roundToInt()` 로 저장해,
+  좁은 범위(−40~+40dp)에서는 드래그 중 0.3f → 0 처럼 정수가 그대로인 구간에서 상태가 바뀌지 않아
+  Compose 가 다음 프레임에 엄지를 원래 자리로 끌어당겼습니다.
+- **수정**: `SliderRow` 에 드래그 중 손가락을 따라가는 **소수 그대로의 `draft`** 를 두고
+  (`remember(dragging, value)` 로 외부 값·각도 전환·기본값 복원 시에만 동기화), 이제 막대는 어떤
+  슬라이더든 부드럽게 움직입니다. `0°` 의 모든 슬라이더도 같은 `SliderRow` 라 함께 개선됩니다.
+- `MainActivity.onMainRotationProfileChange → IslandPrefs.setMainRotationProfile → commit → flow`
+  배선과 `observeSettings()` 의 `uiState`·`applyWindowPosition` 갱신은 정상임을 확인했습니다.
+
+### 커버 화면 가로모드(90°/270°) 위치·카메라 홀 보정 (v1.5.3)
+- `IslandSettings` 에 `coverRotation90`·`coverRotation270` (`RotationProfile`)을 추가하고
+  `IslandPrefs.setCoverRotationProfile()` 로 키 `cover_rot{90,270}_{y,edge,gap}` 에 따로 저장합니다
+  (`CoverRotationKeys`, 메인 화면 키와 분리).
+- `IslandOverlayService.activeRotationProfile()` 이 이제 `!isMainScreen` 에서도 `coverRotationProfileFor(displayRotation)`
+  을 반환하고, `rotationGapOffsetDp()` 도 가로모드이면 커버·메인 모두 적용됩니다. 커버 화면 가로의
+  실제 컷아웃 중심(`cutoutRect.centerY`)에 `세로 위치(Y)`·`카메라 홀 자리` 를, 화면 변에서의 들임
+  거리에 `가장자리 여백` 을 더해 살짝 어긋난 카메라 홀을 맞춥니다.
+- 설정 `화면별 위치 보정` 의 `📱 커버 (접힘)` 에도 `0° 세로 | 90° 왼쪽 | 270° 오른쪽` 칩과
+  같은 세 슬라이더(`RotationProfileEditor`)·`이 각도 기본값으로` 를 띄웁니다.
+- 함께: `MainActivity` 의 현재 메인/커버 판정을 `screenWidthDp >= 600` 에서 **짧은 변 >= 600**으로
+  고쳐 서비스 `computeScreen()` 과 같은 기준으로 맞췄습니다 — 커버 화면을 가로로 돌리면(폭 ~1008dp)
+  설정 헤더가 `메인 화면` 으로 잘못 보이던 문제도 사라집니다.
+
+### `카메라 홀 자리` 가 실제로 홀을 움직이지 않던 상쇄 버그
+- **원인**: `VerticalIslandPill` 의 `holeShiftDp` 로 기둥 안 빈 자리가 움직이면 측정된 `gapCenterYPx`
+  가 그만큼 커지는데, `verticalPlacement(cutoutCenterYPx - gapCenterYPx)` 가 창 Y 를 반대로 당겨
+  홀의 실제 화면 좌표는 제자리에 머물렀습니다(기둥 몸통만 잘린 방향으로 길어짐).
+- **수정**: `CutoutPlacement.verticalHoleCenterYPx(baseCenterYPx, yOffsetPx, gapOffsetPx)` 를 두고
+  세로 기둥의 목표 홀 중심에 `세로 위치(Y)` 와 `카메라 홀 자리` 를 함께 더합니다. `targetLayout()`
+  이 이 값으로 `verticalPlacement()` 를 부릅니다. 양수면 홀 위 빈 자리가 생겨 홀과 아래 내용이
+  내려가고, 음수면 창이 위로 올라가 홀과 위 내용이 올라갑니다 — 양쪽 모두 홀이 화면에서 즉시 움직입니다
+  (`verticalPillHoleShiftPx()` 로 검증). `IslandPrefs` 를 바꾸면 `observeSettings()` 가 `uiState` 와
+  창을 즉시 다시 잡습니다.
+
+### 하얀색 카메라 홀 가이드 원
+- `IslandSettings.showHoleGuide`(기본 OFF) 토글을 설정 `화면별 위치 보정` 에 두고,
+  `IslandPrefs.guidePreview` 는 저장하지 않는 임시 상태로 `MainActivity` 가 ON_RESUME 에 켜고
+  ON_PAUSE·종료에 끕니다 — **설정 화면이 열려 있는 동안에는 자동으로** 가이드 원이 보입니다.
+- 가로 알약: 접힌 알약 몸통 안 `(폭/2 − gapShift, 높이/2)` 30dp 홀 자리에 **`Color.White` 2dp stroke**
+  원(`30dp × scale` 지름). 세로 기둥: 30dp 홀 자리 Box 안 같은 원. 펼친 카드·앱 서랍에서는 숨습니다.
+- 설정 미리보기(`previewUi`)에도 같은 값이 내려가 설정 화면에서 바로 확인됩니다.
+
+### 검증
+- 단위 테스트 **231개 통과** (기존 224 + 신규 7: `IslandSettingsTest` +4, `CutoutPlacementTest` +3).
+  커버 90°/270° 값 갈림·키 분리·회전 프로필 선택, 가이드 원 토글 기본 OFF, `카메라 홀 자리` 양수·음수·
+  0 에서 홀의 실제 화면 Y 가 `기준 + 세로 위치 + 홀 자리` 와 정확히 같은지(상쇄 없음), 커버 90°/270°
+  보정이 컷아웃 중심에 그대로 더해지는지를 고정했습니다.
+- `lintDebug` **0 errors**(10 warnings), `assembleDebug` 성공, `apksigner verify` 통과.
+- `downloads/fold-dynamic-island-v1.5.3.apk` (versionCode 30, 10,530,735 bytes) — v1.5.2 와 같은 debug 서명 키
+  (SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`), 덮어쓰기 설치 가능.
 
 ## v1.5.2 변경
 

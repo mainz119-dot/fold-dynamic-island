@@ -223,6 +223,31 @@ object CutoutPlacement {
     }
 
     /**
+     * 세로 기둥의 30dp 홀 중심이 놓여야 할 화면 Y(px) (v1.5.3).
+     *
+     * 기준 높이(컷아웃 중심 또는 UDC 폴백)에 사용자가 맞춘 `세로 위치(Y)`([yOffsetPx])와
+     * `카메라 홀 자리`([gapOffsetPx])를 더합니다. v1.5.2 까지는 `카메라 홀 자리`가 기둥 안 빈 자리로만
+     * 반영되고 [verticalPlacement] 가 측정된 홀 중심(`gapCenterYPx`)으로 창을 반대로 당겨, 홀의 실제
+     * 화면 좌표가 제자리에 머무는 상쇄가 있었습니다. v1.5.3 부터는 목표 홀 중심 자체에
+     * [gapOffsetPx] 를 더해 홀(과 가이드 원)이 화면에서 바로 위/아래로 움직입니다.
+     */
+    fun verticalHoleCenterYPx(
+        baseCenterYPx: Int,
+        yOffsetPx: Int = 0,
+        gapOffsetPx: Int = 0,
+    ): Int = baseCenterYPx + yOffsetPx + gapOffsetPx
+
+    /**
+     * `VerticalIslandPill` 이 `홀 자리` 보정([gapOffsetPx])을 기둥 안 빈 자리로 옮기는 양(px) (v1.5.3).
+     *
+     * 양수면 홀 **위**에 그만큼 빈 자리를 넣어 기둥 안 홀 중심이 아래로 내려가고([gapCenterYPx] 가
+     * 그만큼 커짐), 음수면 홀 **아래**에 빈 자리를 넣어 기둥만 아래로 길어집니다(기둥 위 기준 홀
+     * 중심은 그대로). 어느 쪽이든 [verticalHoleCenterYPx] 와 [verticalPlacement] 를 합치면 홀의
+     * 화면 Y 는 `기준 + 세로 위치 + 홀 자리` 가 됩니다 — 상쇄가 없습니다.
+     */
+    fun verticalPillHoleShiftPx(gapOffsetPx: Int): Int = max(gapOffsetPx, 0)
+
+    /**
      * 창 위치([WindowPlacement])와 창 크기(px)로 화면 좌표계의 실제 사각형을 구합니다.
      * 확장 카드·앱 서랍·세로 기둥이 화면 밖으로 삐져나오지 않는지 검증하는 데 씁니다.
      *

@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +128,12 @@ fun MainScreen(
     onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
     /** 그 각도의 보정값만 기본으로 되돌립니다 (v1.5.2). */
     onResetMainRotationProfile: (Int) -> Unit,
+    /** 커버 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.3). */
+    onCoverRotationProfileChange: (Int, RotationProfile) -> Unit,
+    /** 커버 화면 그 각도의 보정값만 기본으로 되돌립니다 (v1.5.3). */
+    onResetCoverRotationProfile: (Int) -> Unit,
+    /** `카메라 홀 가이드 원 표시` 토글을 저장합니다 (v1.5.3). */
+    onShowHoleGuideChange: (Boolean) -> Unit,
     onExcludedPackagesChange: (List<String>) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
@@ -484,39 +491,77 @@ fun MainScreen(
                 ProfileTab("📱 커버 (접힘)", !editingMain, Modifier.weight(1f)) { onEditProfile(false) }
                 ProfileTab("📖 메인 (펼침)", editingMain, Modifier.weight(1f)) { onEditProfile(true) }
             }
-            // ------------------------------------------------ v1.5.2 회전 각도(0° / 90° / 270°) 선택
+            // ------------------------------------------------ v1.5.3 카메라 홀 가이드 원 토글
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "카메라 홀 가이드 원 표시",
+                        color = TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "알약 안 30dp 카메라 홀 자리 테두리에 하얀 원을 그려 위치를 맞추기 쉽게 합니다. " +
+                            "설정 화면이 열려 있는 동안에는 이 값과 상관없이 자동으로 보입니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(checked = settings.showHoleGuide, onCheckedChange = onShowHoleGuideChange)
+            }
+            // ------------------------------------------------ v1.5.2~1.5.3 회전 각도(0° / 90° / 270°) 선택
             // 폰을 그 각도로 돌린 채 칩을 고르고 슬라이더를 움직이면, 오버레이가 observeSettings() 로
             // 그 자리에서 바로 움직입니다 — 저장 후 다시 돌려 볼 필요가 없습니다.
-            if (editingMain) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ProfileTab("0° 세로", editingAngle == 0, Modifier.weight(1f)) { editingAngle = 0 }
-                    ProfileTab("90° 왼쪽", editingAngle == 90, Modifier.weight(1f)) { editingAngle = 90 }
-                    ProfileTab("270° 오른쪽", editingAngle == 270, Modifier.weight(1f)) { editingAngle = 270 }
-                }
-                Text(
-                    text = "각도마다 위치를 따로 저장합니다. 지금 폰은 ${currentRotation}° 이고, " +
-                        "위치를 맞출 때는 폰을 그 방향으로 돌린 채 슬라이더를 움직이면 바로 눈으로 보면서 맞출 수 있습니다",
-                    color = TextMuted,
-                    fontSize = 11.sp,
-                )
+            // v1.5.3: 커버 화면에도 같은 0°/90°/270° 칩과 슬라이더를 제공합니다.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ProfileTab("0° 세로", editingAngle == 0, Modifier.weight(1f)) { editingAngle = 0 }
+                ProfileTab("90° 왼쪽", editingAngle == 90, Modifier.weight(1f)) { editingAngle = 90 }
+                ProfileTab("270° 오른쪽", editingAngle == 270, Modifier.weight(1f)) { editingAngle = 270 }
+            }
+            Text(
+                text = "각도마다 위치를 따로 저장합니다. 지금 폰은 ${currentRotation}° 이고, " +
+                    "위치를 맞출 때는 폰을 그 방향으로 돌린 채 슬라이더를 움직이면 바로 눈으로 보면서 맞출 수 있습니다",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            val rotationProfile = when {
+                editingMain && editingAngle == 90 -> settings.mainRotation90
+                editingMain && editingAngle == 270 -> settings.mainRotation270
+                !editingMain && editingAngle == 90 -> settings.coverRotation90
+                !editingMain && editingAngle == 270 -> settings.coverRotation270
+                else -> null
             }
             when {
-                editingMain && editingAngle != 0 -> {
-                    val rotationProfile = if (editingAngle == 90) {
-                        settings.mainRotation90
-                    } else {
-                        settings.mainRotation270
-                    }
+                rotationProfile != null -> {
+                    val screenLabel = if (editingMain) "메인" else "커버"
+                    val directionLabel = if (editingAngle == 90) "90° 왼쪽 가로" else "270° 오른쪽 가로"
+                    val sideLabel = if (editingAngle == 90) "왼쪽 옆면 세로 기둥" else "오른쪽 옆면 세로 기둥"
                     RotationProfileEditor(
-                        label = if (editingAngle == 90) {
-                            "90° 왼쪽 가로 프로필 · 왼쪽 옆면 세로 기둥"
-                        } else {
-                            "270° 오른쪽 가로 프로필 · 오른쪽 옆면 세로 기둥"
-                        },
+                        label = "$screenLabel $directionLabel 프로필 · $sideLabel",
                         profile = rotationProfile,
-                        onChange = { onMainRotationProfileChange(editingAngle, it) },
-                        onReset = { onResetMainRotationProfile(editingAngle) },
+                        onChange = { updated ->
+                            if (editingMain) {
+                                onMainRotationProfileChange(editingAngle, updated)
+                            } else {
+                                onCoverRotationProfileChange(editingAngle, updated)
+                            }
+                        },
+                        onReset = {
+                            if (editingMain) {
+                                onResetMainRotationProfile(editingAngle)
+                            } else {
+                                onResetCoverRotationProfile(editingAngle)
+                            }
+                        },
                     )
+                    if (!editingMain) {
+                        Text(
+                            text = "커버 화면 가로모드는 실제 컷아웃 중심에 이 보정값을 더합니다 — 살짝 안 맞는 " +
+                                "카메라 홀을 하얀 가이드 원을 보며 맞추세요",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
                     // 다른 각도를 골라 둔 채 움직이면 오버레이는 지금 각도 그대로라 화면에서 안 보입니다.
                     if (editingAngle != currentRotation) {
                         Text(
@@ -1056,12 +1101,36 @@ private fun SliderRow(
     valueText: String,
     onValueChange: (Float) -> Unit,
 ) {
+    // v1.5.3: 손가락을 따라가는 **소수 그대로의 초안(draft)** 을 따로 둡니다.
+    //
+    // 이전에는 Slider 에 정수로 반올림된 값(예: profile.yOffsetDp.toFloat())을 바로 넣고
+    // onValueChange 에서 roundToInt() 로 저장했습니다. Material3 Slider 는 onValueChange 를 넘기면
+    // 자기 값을 부모가 되돌려 주는 값으로 맞추므로(MutableFloatState value 는 부모 value 로만 갱신),
+    // 0.3f → roundToInt()==0 처럼 정수가 그대로면 상태가 바뀌지 않아 Compose 가 엄지를 다음
+    // 프레임에 원래 자리로 끌어당겼습니다 — 좁은 범위(−40..+40)에서는 드래그해도 막대가 통째로
+    // 꿈쩍하지 않았습니다. 이제 드래그 중에는 draft 로 부드럽게 움직이고, 저장값은 정수가 바뀔 때마다
+    // (또는 그대로의 float 슬라이더는 매 프레임) onValueChange 로 넘깁니다.
+    var dragging by remember { mutableStateOf(false) }
+    var draft by remember { mutableFloatStateOf(value) }
+    // 끌고 있지 않을 때 바깥 값(각도 칩 전환·기본값 복원 등)이 바뀌면 표시를 그 값으로 맞춥니다.
+    LaunchedEffect(dragging, value) {
+        if (!dragging) draft = value
+    }
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(valueText, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = range)
+        Slider(
+            value = draft,
+            onValueChange = { raw ->
+                dragging = true
+                draft = raw
+                onValueChange(raw)
+            },
+            onValueChangeFinished = { dragging = false },
+            valueRange = range,
+        )
     }
 }
 

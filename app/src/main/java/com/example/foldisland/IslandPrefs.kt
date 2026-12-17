@@ -43,6 +43,14 @@ const val DEFAULT_RAINBOW_MUSIC = true
 const val DEFAULT_AUTO_HIDE_FULLSCREEN = true
 
 /**
+ * `카메라 홀 가이드 원 표시` 토글의 기본값 — 꺼 둡니다 (v1.5.3).
+ *
+ * 켜면 알약 안 30dp 카메라 홀 자리 테두리에 하얀 원을 그려 위치를 맞추기 쉽게 합니다.
+ * 설정 화면(`화면별 위치 보정`)이 열려 있는 동안에는 이 값과 상관없이 자동으로 보입니다.
+ */
+const val DEFAULT_SHOW_HOLE_GUIDE = false
+
+/**
  * 메인 화면 가로모드(UDC, 컷아웃 없음) 폴백 위치 기본값 (v1.5.0 → v1.5.1).
  *
  * v1.5.1 부터는 **회전 따라 자동**이 기본입니다 — 폰을 어느 쪽으로 돌리든 실제 UDC 카메라가
@@ -189,6 +197,23 @@ object MainRotationKeys {
     fun gap(rotation: Int): String = "main_rot${rotation}_gap"
 }
 
+/**
+ * 커버 화면(접힘) 회전 각도별 위치 보정값의 `SharedPreferences` 키 (v1.5.3).
+ *
+ * 커버 화면도 가로모드에서 실제 컷아웃 사각형이 살짝 어긋날 수 있어 90°·270° 보정값을 따로
+ * 저장합니다(`coverRotation90`·`coverRotation270`). 메인 화면 키(`MainRotationKeys`)와 완전히
+ * 분리되어 서로 섞이지 않습니다.
+ */
+object CoverRotationKeys {
+    /** 보정값을 따로 저장하는 각도인지(90°/270°). */
+    fun isStoredRotation(rotation: Int): Boolean =
+        rotation == CutoutPlacement.ROTATION_90 || rotation == CutoutPlacement.ROTATION_270
+
+    fun y(rotation: Int): String = "cover_rot${rotation}_y"
+    fun edge(rotation: Int): String = "cover_rot${rotation}_edge"
+    fun gap(rotation: Int): String = "cover_rot${rotation}_gap"
+}
+
 data class IslandSettings(
     val enabled: Boolean = false,
     val showCharging: Boolean = true,
@@ -224,6 +249,12 @@ data class IslandSettings(
     val mainRotation90: RotationProfile = RotationProfile.DEFAULT,
     /** 메인 화면 270°(오른쪽 가로) 위치 보정 (v1.5.2). 90° 와 완전히 따로 저장됩니다. */
     val mainRotation270: RotationProfile = RotationProfile.DEFAULT,
+    /** 커버 화면 90°(왼쪽 가로) 위치 보정 (v1.5.3). 실제 컷아웃 좌표에 더해집니다. */
+    val coverRotation90: RotationProfile = RotationProfile.DEFAULT,
+    /** 커버 화면 270°(오른쪽 가로) 위치 보정 (v1.5.3). 실제 컷아웃 좌표에 더해집니다. */
+    val coverRotation270: RotationProfile = RotationProfile.DEFAULT,
+    /** `카메라 홀 가이드 원 표시` 토글 (v1.5.3, 기본 OFF). */
+    val showHoleGuide: Boolean = DEFAULT_SHOW_HOLE_GUIDE,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -242,6 +273,18 @@ data class IslandSettings(
     fun rotationProfileFor(rotation: Int): RotationProfile = when (rotation) {
         CutoutPlacement.ROTATION_90 -> mainRotation90
         CutoutPlacement.ROTATION_270 -> mainRotation270
+        else -> RotationProfile.DEFAULT
+    }
+
+    /**
+     * 지금 디스플레이 회전에 맞는 **커버 화면** 위치 보정값 (v1.5.3).
+     *
+     * 90° → [coverRotation90], 270° → [coverRotation270], 그 외(0°/180°) → 보정 없음(세로 프로필이
+     * X·Y 를 맡습니다).
+     */
+    fun coverRotationProfileFor(rotation: Int): RotationProfile = when (rotation) {
+        CutoutPlacement.ROTATION_90 -> coverRotation90
+        CutoutPlacement.ROTATION_270 -> coverRotation270
         else -> RotationProfile.DEFAULT
     }
 }
@@ -267,6 +310,7 @@ object IslandPrefs {
     private const val KEY_DRAWER_PACKAGES = "drawer_packages"
     private const val KEY_DRAWER_INIT = "drawer_initialized"
     private const val KEY_DRAWER_TAB = "drawer_tab"
+    private const val KEY_SHOW_HOLE_GUIDE = "show_hole_guide"
 
     // v1.3.7 — 화면별 가로 길이 배율·카메라 홀 위치 (커버/메인 독립 저장)
     private const val KEY_COVER_WIDTH_SCALE = "cover_width_scale"
@@ -278,7 +322,26 @@ object IslandPrefs {
     private val _flow = MutableStateFlow(IslandSettings())
     val flow: StateFlow<IslandSettings> = _flow.asStateFlow()
 
+    /**
+     * 설정 화면이 포그라운드에 있는 동안의 **임시** 가이드 원 표시 상태 (v1.5.3).
+     *
+     * [IslandSettings.showHoleGuide] 와 별개로 저장하지 않으며, `MainActivity` 가 ON_RESUME 에 켜고
+     * ON_PAUSE·종료에 끕니다. 오버레이는 이 값이 true 인 동안에도 하얀 가이드 원을 보여 줍니다.
+     */
+    private val _guidePreview = MutableStateFlow(false)
+    val guidePreview: StateFlow<Boolean> = _guidePreview.asStateFlow()
+
     val settings: IslandSettings get() = _flow.value
+
+    /** 설정 화면이 앞에 있는지 알려 줍니다 — 저장하지 않는 임시 표시 스위치. */
+    fun setGuidePreview(active: Boolean) {
+        if (_guidePreview.value != active) _guidePreview.value = active
+    }
+
+    /** `카메라 홀 가이드 원 표시` 토글을 저장합니다 (v1.5.3). */
+    fun setShowHoleGuide(show: Boolean) {
+        commit { it.putBoolean(KEY_SHOW_HOLE_GUIDE, show) }
+    }
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -366,6 +429,27 @@ object IslandPrefs {
         setMainRotationProfile(rotation, RotationProfile.DEFAULT)
     }
 
+    /**
+     * 커버 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.3).
+     *
+     * 메인 화면 값과 완전히 따로 저장됩니다. 90°/270° 가 아니면 아무것도 저장하지 않습니다
+     * (커버 세로 0° 는 [updateProfile] 이 맡습니다).
+     */
+    fun setCoverRotationProfile(rotation: Int, profile: RotationProfile) {
+        if (!CoverRotationKeys.isStoredRotation(rotation)) return
+        val safe = RotationProfile.sanitized(profile)
+        commit {
+            it.putInt(CoverRotationKeys.y(rotation), safe.yOffsetDp)
+            it.putInt(CoverRotationKeys.edge(rotation), safe.edgeOffsetDp)
+            it.putInt(CoverRotationKeys.gap(rotation), safe.gapOffsetDp)
+        }
+    }
+
+    /** 커버 화면 그 각도의 보정값만 기본(0)으로 되돌립니다 (v1.5.3). */
+    fun resetCoverRotationProfile(rotation: Int) {
+        setCoverRotationProfile(rotation, RotationProfile.DEFAULT)
+    }
+
     /** 앱 서랍 바로가기를 통째로 저장합니다. 직접 고른 뒤에는 기본값으로 돌아가지 않습니다. */
     fun setDrawerPackages(packages: List<String>) {
         commit {
@@ -432,6 +516,9 @@ object IslandPrefs {
             }.getOrDefault(DEFAULT_MAIN_LANDSCAPE_FALLBACK),
             mainRotation90 = readRotationProfile(p, CutoutPlacement.ROTATION_90, legacyLandscapeY),
             mainRotation270 = readRotationProfile(p, CutoutPlacement.ROTATION_270, legacyLandscapeY),
+            coverRotation90 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_90),
+            coverRotation270 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_270),
+            showHoleGuide = p.getBoolean(KEY_SHOW_HOLE_GUIDE, DEFAULT_SHOW_HOLE_GUIDE),
             cover = ScreenProfile(
                 offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
                 offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),
@@ -483,6 +570,18 @@ object IslandPrefs {
             ),
         )
     }
+
+    /** 저장된 커버 화면 회전 각도별 위치 보정값을 읽습니다 (v1.5.3). */
+    private fun readCoverRotationProfile(
+        p: SharedPreferences,
+        rotation: Int,
+    ): RotationProfile = RotationProfile.sanitized(
+        RotationProfile(
+            yOffsetDp = p.getInt(CoverRotationKeys.y(rotation), 0),
+            edgeOffsetDp = p.getInt(CoverRotationKeys.edge(rotation), 0),
+            gapOffsetDp = p.getInt(CoverRotationKeys.gap(rotation), 0),
+        ),
+    )
 
     private fun commit(block: (SharedPreferences.Editor) -> Unit) {
         val p = prefs ?: return
