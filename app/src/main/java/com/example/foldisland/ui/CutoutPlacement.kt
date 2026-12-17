@@ -88,10 +88,7 @@ data class WindowPlacement(
  * 홀 중심을 실제 카메라 홀에 고정한 채로 위·아래 글자를 담을 칸을 나눕니다. 기둥이 화면 경계에
  * 닿으면 예전처럼 창을 통째로 밀어 올리는 대신, 이 칸 안에 들어가도록 글자 줄 수를 줄입니다.
  */
-data class VerticalRoom(val abovePx: Int, val belowPx: Int) {
-    /** 위·아래 중 더 좁은 쪽(px) — 두 칸이 모두 들어가는지 볼 때 씁니다. */
-    val tightestPx: Int get() = minOf(abovePx, belowPx)
-}
+data class VerticalRoom(val abovePx: Int, val belowPx: Int)
 
 object CutoutPlacement {
 
