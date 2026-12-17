@@ -8,10 +8,14 @@ package com.example.foldisland
  * [IslandOverlayService](상태바 인셋으로 전체화면 판정)가 맡고, 판단은 여기서 합니다.
  *
  * ## 규칙
- * 1. **제외 앱** — 포그라운드 앱이 제외 목록에 있으면 바로 숨깁니다. 홈·다른 앱으로 전환하면 즉시 보입니다.
- * 2. **전체화면** — `전체화면에서 자동 숨김` 이 켜져 있고 상태바가 숨겨진 상태가
+ * 1. **스마트뷰·미러링** (v1.5.7) — `스마트뷰·미러링 중 자동 숨김` 이 켜져 있고 화면이 외부로 비치고
+ *    있으면([mirroringActive]) **다른 규칙보다 먼저, 지연 없이** 숨깁니다. 폰 화면이 TV·PC 에 그대로
+ *    보이는 동안에는 설정 화면이든 앱 서랍이든 아일랜드가 비치면 안 되므로 `ownAppForeground`·
+ *    `ownUiBusy`·유예 시간을 보지 않습니다. 미러링이 끊기면 즉시 복원됩니다.
+ * 2. **제외 앱** — 포그라운드 앱이 제외 목록에 있으면 바로 숨깁니다. 홈·다른 앱으로 전환하면 즉시 보입니다.
+ * 3. **전체화면** — `전체화면에서 자동 숨김` 이 켜져 있고 상태바가 숨겨진 상태가
  *    [FULLSCREEN_HIDE_DELAY_MS] 이상 **이어질 때만** 숨깁니다. 전체화면 해제는 지연 없이 즉시 보입니다.
- * 3. **오탐 방지** — 시스템 팝업·권한 창이 뜬 직후에는 [SYSTEM_GRACE_MS] 동안 전체화면 숨김을 미룹니다.
+ * 4. **오탐 방지** — 시스템 팝업·권한 창이 뜬 직후에는 [SYSTEM_GRACE_MS] 동안 전체화면 숨김을 미룹니다.
  *    자체 앱(설정)·앱 서랍·확장 카드가 화면에 있거나 메모를 입력 중일 때도 숨기지 않습니다.
  */
 object OverlayAutoHide {
@@ -46,7 +50,14 @@ object OverlayAutoHide {
     fun isExcluded(packageName: String?, excluded: Collection<String>): Boolean =
         !packageName.isNullOrBlank() && excluded.any { it == packageName }
 
-    enum class HideReason { NONE, FULLSCREEN, EXCLUDED_APP }
+    enum class HideReason {
+        NONE,
+        FULLSCREEN,
+        EXCLUDED_APP,
+
+        /** 스마트뷰(무선 미러링)·케이블/DeX 외부 화면으로 폰 화면이 비치고 있음 (v1.5.7). */
+        MIRRORING,
+    }
 
     /** 판단에 필요한 지금 상태. 시각은 모두 밀리초입니다. */
     data class State(
@@ -55,6 +66,10 @@ object OverlayAutoHide {
         /** 자체 설정 앱이 포그라운드인지 — 이때는 숨기지 않습니다. */
         val ownAppForeground: Boolean = false,
         val excludedPackages: Set<String> = emptySet(),
+        /** `스마트뷰·미러링 중 자동 숨김` 토글 (v1.5.7, 기본 ON). */
+        val autoHideMirroring: Boolean = true,
+        /** 지금 화면 미러링(스마트뷰)·외부 디스플레이 출력이 켜져 있는지 (v1.5.7). */
+        val mirroringActive: Boolean = false,
         val autoHideFullscreen: Boolean = true,
         /** 상태바가 숨겨진 전체화면 신호(원신호). */
         val fullscreenSignal: Boolean = false,
@@ -72,6 +87,11 @@ object OverlayAutoHide {
     val VISIBLE = Decision(false, HideReason.NONE)
 
     fun decide(state: State): Decision {
+        // 스마트뷰·미러링이 가장 먼저입니다 — 폰 화면이 상대 기기에 비치는 동안에는 설정 화면이든
+        // 앱 서랍이든 아일랜드가 보이면 안 되므로 ownAppForeground·ownUiBusy·유예를 보지 않습니다 (v1.5.7).
+        if (state.autoHideMirroring && state.mirroringActive) {
+            return Decision(true, HideReason.MIRRORING)
+        }
         if (!state.ownAppForeground &&
             isExcluded(state.foregroundPackage, state.excludedPackages)
         ) {

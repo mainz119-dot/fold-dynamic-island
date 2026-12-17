@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
                     onRainbowNotificationChange = { IslandPrefs.setRainbowNotification(it) },
                     onRainbowMusicChange = { IslandPrefs.setRainbowMusic(it) },
                     onAutoHideFullscreenChange = { IslandPrefs.setAutoHideFullscreen(it) },
+                    onAutoHideMirroringChange = { IslandPrefs.setAutoHideMirroring(it) },
                     onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
                     onMainRotationProfileChange = { rotation, updated ->
                         IslandPrefs.setMainRotationProfile(rotation, updated)

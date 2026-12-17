@@ -130,6 +130,8 @@ fun MainScreen(
     onRainbowNotificationChange: (Boolean) -> Unit,
     onRainbowMusicChange: (Boolean) -> Unit,
     onAutoHideFullscreenChange: (Boolean) -> Unit,
+    /** 스마트뷰·미러링 중 자동 숨김 토글을 저장합니다 (v1.5.7). */
+    onAutoHideMirroringChange: (Boolean) -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
     /** 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2). */
     onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
@@ -405,6 +407,27 @@ fun MainScreen(
                 Switch(
                     checked = settings.autoHideFullscreen,
                     onCheckedChange = onAutoHideFullscreenChange,
+                )
+            }
+            // ------------------------------------------------ v1.5.7 스마트뷰·미러링 자동 숨김
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "스마트뷰·미러링 중 자동 숨김",
+                        color = TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "스마트뷰나 케이블로 화면을 다른 기기에 비출 때 아일랜드를 자동으로 숨깁니다. " +
+                            "연결을 끊으면 즉시 다시 보입니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.autoHideMirroring,
+                    onCheckedChange = onAutoHideMirroringChange,
                 )
             }
             // ------------------------------------------------ v1.5.0 제외 앱 (실행 중 자동 숨김)

@@ -260,4 +260,146 @@ class OverlayAutoHideTest {
         assertTrue(excluded.hide)
         assertEquals(OverlayAutoHide.HideReason.EXCLUDED_APP, excluded.reason)
     }
+
+    // ------------------------------------------------------------ 스마트뷰·미러링 (v1.5.7)
+
+    @Test
+    fun `미러링이 켜져 있으면 지연 없이 바로 숨긴다`() {
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = "com.sec.android.app.launcher",
+                autoHideMirroring = true,
+                mirroringActive = true,
+                nowMs = 1_000L,
+            )
+        )
+        assertTrue(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.MIRRORING, decision.reason)
+    }
+
+    @Test
+    fun `미러링이 끊기면 즉시 다시 보인다`() {
+        val mirrored = OverlayAutoHide.State(mirroringActive = true, nowMs = 1_000L)
+        assertTrue(OverlayAutoHide.decide(mirrored).hide)
+
+        val unplugged = mirrored.copy(mirroringActive = false, nowMs = 1_001L)
+        val decision = OverlayAutoHide.decide(unplugged)
+        assertFalse(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.NONE, decision.reason)
+    }
+
+    @Test
+    fun `미러링 자동 숨김 토글을 끄면 미러링 중에도 보인다`() {
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                autoHideMirroring = false,
+                mirroringActive = true,
+                nowMs = 1_000L,
+            )
+        )
+        assertFalse(decision.hide)
+
+        // 기본값은 켜짐입니다.
+        assertTrue(OverlayAutoHide.State().autoHideMirroring)
+        assertFalse(OverlayAutoHide.State().mirroringActive)
+    }
+
+    @Test
+    fun `자체 설정 화면이 앞에 있어도 미러링 중이면 숨긴다`() {
+        // 폰 화면이 TV 에 그대로 비치는 동안에는 설정 화면도 함께 보입니다 — 알약이 비치면 안 됩니다.
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = null,
+                ownAppForeground = true,
+                mirroringActive = true,
+                nowMs = 1_000L,
+            )
+        )
+        assertTrue(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.MIRRORING, decision.reason)
+    }
+
+    @Test
+    fun `앱 서랍이나 확장 카드가 열려 있어도 미러링 중이면 숨긴다`() {
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                ownUiBusy = true,
+                mirroringActive = true,
+                nowMs = 1_000L,
+            )
+        )
+        assertTrue(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.MIRRORING, decision.reason)
+    }
+
+    @Test
+    fun `미러링은 제외 앱과 전체화면 판정보다 먼저다`() {
+        // 셋 다 해당해도 이유는 미러링 하나로 끝나, 연결을 끊었을 때 나머지 규칙대로 다시 판단합니다.
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = game,
+                excludedPackages = setOf(game),
+                fullscreenSignal = true,
+                fullscreenSinceMs = 10_000L,
+                mirroringActive = true,
+                nowMs = 20_000L,
+            )
+        )
+        assertTrue(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.MIRRORING, decision.reason)
+
+        // 미러링을 끊으면 남아 있던 제외 앱 규칙이 이어서 숨김을 유지합니다.
+        val stillExcluded = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = game,
+                excludedPackages = setOf(game),
+                mirroringActive = false,
+                nowMs = 20_001L,
+            )
+        )
+        assertTrue(stillExcluded.hide)
+        assertEquals(OverlayAutoHide.HideReason.EXCLUDED_APP, stillExcluded.reason)
+    }
+
+    @Test
+    fun `시스템 팝업 유예 시간 중에도 미러링은 미루지 않는다`() {
+        val decision = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                fullscreenSignal = true,
+                fullscreenSinceMs = 10_000L,
+                graceUntilMs = 10_500L,
+                mirroringActive = true,
+                nowMs = 10_100L,
+            )
+        )
+        assertTrue(decision.hide)
+        assertEquals(OverlayAutoHide.HideReason.MIRRORING, decision.reason)
+    }
+
+    @Test
+    fun `미러링이 아니면 기존 전체화면·제외 앱 규칙은 그대로 돈다`() {
+        // 일반 앱 + 전체화면 아님 → 보임
+        val normal = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = camera,
+                mirroringActive = false,
+                fullscreenSignal = false,
+                nowMs = 5_000L,
+            )
+        )
+        assertFalse(normal.hide)
+
+        // 상태바가 숨은 전체화면 → 지연 뒤 숨김(이유는 FULLSCREEN)
+        val fullscreen = OverlayAutoHide.decide(
+            OverlayAutoHide.State(
+                foregroundPackage = game,
+                fullscreenSignal = true,
+                fullscreenSinceMs = 10_000L,
+                mirroringActive = false,
+                nowMs = 10_000L + OverlayAutoHide.FULLSCREEN_HIDE_DELAY_MS,
+            )
+        )
+        assertTrue(fullscreen.hide)
+        assertEquals(OverlayAutoHide.HideReason.FULLSCREEN, fullscreen.reason)
+    }
 }

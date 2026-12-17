@@ -2,6 +2,7 @@ package com.example.foldisland
 
 import com.example.foldisland.ui.CutoutPlacement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -357,5 +358,38 @@ class IslandSettingsTest {
         // 다른 토글은 그대로입니다.
         assertEquals(IslandSettings().rainbowNotification, on.rainbowNotification)
         assertEquals(IslandSettings().coverRotation90, on.coverRotation90)
+    }
+
+    // ---------------------------------------- v1.5.7 스마트뷰·미러링 자동 숨김
+
+    @Test
+    fun `스마트뷰·미러링 자동 숨김 토글은 기본으로 켜져 있다`() {
+        assertTrue(DEFAULT_AUTO_HIDE_MIRRORING)
+        assertTrue(IslandSettings().autoHideMirroring)
+
+        val off = IslandSettings().copy(autoHideMirroring = false)
+        assertEquals(false, off.autoHideMirroring)
+        // 전체화면 자동 숨김은 따로입니다(서로 섞이지 않음).
+        assertTrue(off.autoHideFullscreen)
+        assertTrue(off.excludedPackages.isEmpty())
+    }
+
+    @Test
+    fun `미러링 자동 숨김 저장은 실제 저장소에 쓰이고 읽힌다`() {
+        // v1.5.0 의 `auto_hide_fullscreen` 과 다른 키를 써서 서로 덮어쓰지 않는지까지 봅니다.
+        val storage = FakeSharedPreferences()
+        IslandPrefs.attachStorageForTest(storage)
+        assertTrue("기본값은 켜짐", IslandPrefs.settings.autoHideMirroring)
+
+        IslandPrefs.setAutoHideMirroring(false)
+
+        assertEquals(false, storage.getBoolean("auto_hide_mirroring", true))
+        assertFalse(IslandPrefs.settings.autoHideMirroring)
+        // 전체화면 토글은 기본값 그대로입니다.
+        assertTrue(IslandPrefs.settings.autoHideFullscreen)
+
+        IslandPrefs.setAutoHideMirroring(true)
+        assertTrue(storage.getBoolean("auto_hide_mirroring", false))
+        assertTrue(IslandPrefs.settings.autoHideMirroring)
     }
 }

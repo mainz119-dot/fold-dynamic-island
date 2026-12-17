@@ -62,6 +62,11 @@
   (**왼쪽 세로 기둥** 기본 · 오른쪽 세로 · 위쪽 가로 알약 유지)에 놓입니다. 게임·영상 전체화면처럼
   상태바가 숨겨지면 알약·미니 버블을 자동으로 내리고(기본 ON), 설정의 **제외 앱** 목록에 넣은 앱이
   화면에 있을 때도 숨깁니다. 전체화면 해제·다른 앱 전환 시 즉시 다시 보입니다.
+- **스마트뷰·미러링 자동 숨김 (v1.5.7)**: 스마트뷰(무선 미러링)나 케이블·DeX 로 **폰 화면이 다른 기기에
+  비치는 동안**에는 알약·미니 버블을 내립니다. 폰에 보이는 화면이 TV 에 그대로 비치므로 설정 화면이나
+  앱 서랍이 열려 있어도 숨기고, 연결을 끊으면 지연 없이 다시 나타납니다. 화면 녹화·캡처용 비공개
+  가상 디스플레이와 폴드 보조 화면에는 반응하지 않습니다(오탐 방지). 설정의
+  `스마트뷰·미러링 중 자동 숨김`(기본 ON)으로 끌 수 있습니다.
 - **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
   따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
   (±40dp)** 슬라이더로 맞추면, 폰을 그 각도로 돌린 채 알약이 그 자리에서 바로 움직입니다.
@@ -306,6 +311,44 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.7 변경
+
+### 스마트뷰(화면 미러링)·케이블/DeX 연결 중 자동 숨김
+- **요청**: "다이나믹 아일랜드 미러링 그러니까 삼성에서는 스마트뷰 이게 동작할때는 사라지게 할 수 있어?"
+  (2026-12-17 밤) → "응". 폰 화면이 TV·PC 로 그대로 비칠 때 알약이 함께 비치면 거슬리고, 카메라 홀
+  자리 계산도 상대 화면에서는 의미가 없습니다.
+- **판정 (`MirroringPolicy.kt` 신규)**: `DisplayInfo(displayId, flags, type, name, isValid)` 순수 스냅샷에서
+  실제 화면 출력만 골라냅니다.
+  - 포함: `TYPE_WIFI`(무선 미러링·스마트뷰), `TYPE_HDMI`·`TYPE_EXTERNAL`(케이블·DeX),
+    `FLAG_PRESENTATION` 이 붙은 비공개 아닌 디스플레이(삼성 스마트뷰가 `TYPE_VIRTUAL +
+    FLAG_PRESENTATION` 으로 잡히는 경우), `DISPLAY_CATEGORY_PRESENTATION`·MediaRouter 라이브 비디오
+    경로의 프레젠테이션 디스플레이.
+  - 제외: 기본 디스플레이(`displayId 0`), `FLAG_PRIVATE`(화면 녹화·캡처·화면 공유용 비공개 가상
+    디스플레이, 폴드 내부 보조 화면), 프레젠테이션 표시가 없는 `TYPE_BUILT_IN`·`TYPE_OVERLAY`,
+    아직 유효하지 않은(`isValid == false`) 연결 과도기 디스플레이.
+  - `Display.getType()` 은 공개 API 가 아니어서 리플렉션으로 읽고, 막히면 알 수 없음으로 두고
+    플래그·프레젠테이션 목록·MediaRouter 신호가 판정을 맡습니다(크래시 없이 폴백).
+- **숨김 판단 (`OverlayAutoHide`)**: `HideReason.MIRRORING` 과 `State.autoHideMirroring`(기본 ON)·
+  `State.mirroringActive`(기본 false) 를 더했습니다. 미러링은 **다른 규칙보다 먼저, 지연·유예 없이**
+  숨깁니다 — 폰 화면이 비치는 동안에는 설정 화면(`ownAppForeground`)·앱 서랍·확장 카드(`ownUiBusy`)
+  여부를 보지 않습니다. 연결을 끊으면 그 자리에서 나머지 규칙(제외 앱·전체화면)만 다시 평가합니다.
+- **서비스 (`IslandOverlayService`)**: 이미 등록돼 있던 `DisplayManager.DisplayListener` 의
+  `onDisplayAdded`·`onDisplayRemoved`·`onDisplayChanged` 가 `refreshMirroringState()` →
+  `refreshVisibility()` 를 부르도록 했고(2초 tick 을 기다리지 않음), 2초마다 도는 tick 에서도 상태를
+  다시 읽어 이벤트 누락을 막습니다. 서비스가 켜질 때 이미 미러링 중이어도 첫 프레임부터 숨깁니다.
+- **설정 (`IslandPrefs`·`MainScreen`)**: `autoHideMirroring`(기본 ON)을 `SharedPreferences`
+  `auto_hide_mirroring` 키로 저장하고, 자동 숨김 영역에 **`스마트뷰·미러링 중 자동 숨김`** 스위치를
+  넣었습니다 — "스마트뷰나 케이블로 화면을 다른 기기에 비출 때 아일랜드를 자동으로 숨깁니다. 연결을
+  끊으면 즉시 다시 보입니다".
+- 단위 테스트 `MirroringPolicyTest`(17개: 스마트뷰 3형태·케이블·DeX·녹화·보조 화면·과도기·목록 합치기)와
+  `OverlayAutoHideTest` 미러링 8개(즉시 숨김/복원, 토글 OFF, 설정 화면·서랍 중 숨김, 규칙 우선순위,
+  유예 무시, 기존 규칙 회귀), `IslandSettingsTest` 2개(기본값·저장 경로).
+
+### 검증
+- 단위 테스트 **305개** 전부 통과(신규 27개), `lintDebug` 오류 0, `assembleDebug` 성공.
+- `versionCode = 34`, `versionName = "1.5.7"`, v1.5.6 과 같은 debug 키로 서명(SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`) — 덮어쓰기 설치 가능.
 
 ## v1.5.6 변경
 

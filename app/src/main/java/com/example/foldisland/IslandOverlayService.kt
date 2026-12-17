@@ -19,6 +19,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.media.MediaRouter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -101,6 +102,11 @@ class IslandOverlayService : Service() {
 
         /** 로그 태그 — 자동 실행·포그라운드 실패 진단용. */
         private const val TAG = "IslandOverlayService"
+
+        /** `Display.getType()` — 공개 API 가 아니라 리플렉션으로만 읽을 수 있어 한 번만 찾아 둡니다. */
+        private val DISPLAY_TYPE_METHOD: java.lang.reflect.Method? = runCatching {
+            Display::class.java.getMethod("getType")
+        }.getOrNull()
 
         /** 확장 상태에서 가로 오프셋을 반영하는 비율(가운데 기준으로 자연스럽게 펼쳐지도록). */
         private const val EXPANDED_X_FACTOR = 0.15f
@@ -295,6 +301,13 @@ class IslandOverlayService : Service() {
      */
     private var displayRotation = Surface.ROTATION_0
     private var displayManager: DisplayManager? = null
+    /**
+     * 지금 스마트뷰·케이블·DeX 로 화면이 다른 기기에 비치고 있는지 (v1.5.7).
+     *
+     * [displayListener](디스플레이 추가·제거·변경)와 2초 tick 이 [refreshMirroringState] 로 갱신하고,
+     * [refreshVisibility] 가 판단에 씁니다.
+     */
+    private var mirroringActive = false
     /** 지금 알약을 가로로 그릴지, 옆면 90° 회전 알약으로 그릴지. */
     private var pillOrientation = PillOrientation.HORIZONTAL
     /** 옆면 컷아웃 깊이(px) — 확장 카드를 화면 안쪽으로 들이는 거리. */
@@ -318,11 +331,22 @@ class IslandOverlayService : Service() {
      * `onDisplayChanged` 에서 회전 값이 달라졌을 때만 일합니다(2초 tick 보다 훨씬 빠름).
      */
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayAdded(displayId: Int) {
+            // 스마트뷰·케이블 연결이 붙는 순간입니다 — 2초 tick 을 기다리지 않고 바로 판정합니다 (v1.5.7).
+            refreshMirroringState()
+            refreshVisibility()
+        }
 
-        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) {
+            // 미러링이 끊긴 순간입니다 — 지연 없이 바로 다시 보여 줍니다 (v1.5.7).
+            refreshMirroringState()
+            refreshVisibility()
+        }
 
         override fun onDisplayChanged(displayId: Int) {
+            // 연결·해제 과도기에 디스플레이 속성(플래그·유효성)이 바뀌는 경우까지 따라갑니다 (v1.5.7).
+            refreshMirroringState()
+            refreshVisibility()
             if (displayId != Display.DEFAULT_DISPLAY) return
             val rotation = readDisplayRotation()
             if (rotation == displayRotation) return
@@ -389,6 +413,8 @@ class IslandOverlayService : Service() {
             syncScreenFromMetrics()
             // 전체화면(상태바 숨김) 신호를 읽고 자동 숨김·복원을 판단합니다 (v1.5.0).
             updateFullscreenSignal()
+            // 디스플레이 리스너 이벤트를 놓쳤을 때를 대비해 2초(4 tick) 마다 미러링 상태도 다시 읽습니다 (v1.5.7).
+            if (tick % 4 == 0) refreshMirroringState()
             refreshVisibility()
             // 회전·접힘/펼침 직후 ComponentCallbacks 가 늦게 와도 2초 안에 컷아웃 위치를 따라잡습니다.
             if (tick % 4 == 0) refreshCutout()
@@ -448,6 +474,8 @@ class IslandOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         displayRotation = readDisplayRotation()
         registerDisplayListener()
+        // 앱이 켜질 때 이미 스마트뷰·DeX 로 비치고 있었어도 첫 프레임부터 숨깁니다 (v1.5.7).
+        refreshMirroringState()
         IslandAccessibilityService.addConnectionListener(accessibilityListener)
         IslandAccessibilityService.addForegroundListener(foregroundListener)
         IslandAccessibilityService.addSystemWindowListener(systemWindowListener)
@@ -836,6 +864,8 @@ class IslandOverlayService : Service() {
                 foregroundPackage = foregroundPackage,
                 ownAppForeground = ownAppForeground,
                 excludedPackages = settings.excludedPackages.toSet(),
+                autoHideMirroring = settings.autoHideMirroring,
+                mirroringActive = mirroringActive,
                 autoHideFullscreen = settings.autoHideFullscreen,
                 fullscreenSignal = fullscreenSignal,
                 fullscreenSinceMs = fullscreenSince,
@@ -846,6 +876,67 @@ class IslandOverlayService : Service() {
         )
         applyOverlayHidden(decision.hide)
     }
+
+    /**
+     * 스마트뷰(무선 미러링)·케이블/DeX 같은 **외부 화면 출력**이 켜져 있는지 다시 읽습니다 (v1.5.7).
+     *
+     * `DisplayManager.getDisplays()` 와 `DISPLAY_CATEGORY_PRESENTATION` 목록을 [DisplayInfo] 로 옮겨
+     * [MirroringPolicy] 에 넘깁니다. 판정 규칙(기본 디스플레이·비공개 가상 디스플레이 제외, `TYPE_WIFI`·
+     * `TYPE_EXTERNAL`·`FLAG_PRESENTATION` 포함)은 모두 그쪽 순수 함수에 있어 단위 테스트로 고정되어
+     * 있습니다. 디스플레이 목록을 읽지 못하면 마지막 값(`mirroringActive`)을 유지합니다.
+     */
+    private fun refreshMirroringState() {
+        val manager = displayManager ?: run {
+            val found = runCatching {
+                getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            }.getOrNull()
+            displayManager = found
+            found
+        } ?: return
+        val displays = runCatching { manager.displays.orEmpty().toList() }.getOrNull() ?: return
+        val presentation = runCatching {
+            manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).orEmpty().toList()
+        }.getOrDefault(emptyList())
+        val snapshot = MirroringPolicy.snapshot(
+            displays.map { it.toDisplayInfo() },
+            presentation.map { it.toDisplayInfo() },
+            mediaRouterPresentationDisplays().map { it.toDisplayInfo() },
+        )
+        mirroringActive = MirroringPolicy.isMirroringActive(snapshot)
+    }
+
+    /**
+     * 안드로이드 디스플레이를 판정용 순수 스냅샷으로 옮깁니다 (v1.5.7).
+     *
+     * `type` 은 공개 API 에 없어(`Display.getType()` 은 숨김 API) 리플렉션으로 읽고, 막히면
+     * [MirroringPolicy.TYPE_UNKNOWN] 으로 둡니다. 그때도 `FLAG_PRESENTATION`·프레젠테이션 디스플레이
+     * 목록·MediaRouter 신호로 스마트뷰를 잡습니다.
+     */
+    private fun Display.toDisplayInfo(): DisplayInfo = DisplayInfo(
+        displayId = displayId,
+        flags = flags,
+        type = displayTypeCompat(),
+        name = name,
+        isValid = isValid,
+    )
+
+    /** `Display.getType()`(숨김 API) 을 리플렉션으로 읽습니다 — 실패하면 알 수 없음(0). */
+    private fun Display.displayTypeCompat(): Int = runCatching {
+        DISPLAY_TYPE_METHOD?.invoke(this) as? Int
+    }.getOrNull() ?: MirroringPolicy.TYPE_UNKNOWN
+
+    /**
+     * MediaRouter 가 **지금 선택해 둔 라이브 비디오 경로**의 프레젠테이션 디스플레이 (v1.5.7).
+     *
+     * 스마트뷰처럼 미디어 라우터를 거쳐 외부 화면으로 내보내는 경로는 디스플레이 목록에 늦게 잡히거나
+     * 빠질 수 있어 보조 신호로 함께 봅니다. 폰에서 재생하기만 하는 기본 경로는 프레젠테이션
+     * 디스플레이가 없어(null) 오탐이 없습니다.
+     */
+    @Suppress("DEPRECATION")
+    private fun mediaRouterPresentationDisplays(): List<Display> = runCatching {
+        val router = getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter ?: return emptyList()
+        listOfNotNull(router.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_VIDEO)?.presentationDisplay)
+    }.getOrDefault(emptyList())
 
     /**
      * 자동 숨김 상태를 반영합니다. 숨길 때는 창 자체를 WindowManager 에서 내려

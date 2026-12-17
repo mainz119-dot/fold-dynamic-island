@@ -43,6 +43,14 @@ const val DEFAULT_RAINBOW_MUSIC = true
 const val DEFAULT_AUTO_HIDE_FULLSCREEN = true
 
 /**
+ * `스마트뷰·미러링 중 자동 숨김` 토글의 기본값 — 켜 둡니다 (v1.5.7).
+ *
+ * 켜 두면 스마트뷰(무선 미러링)나 케이블·DeX 로 폰 화면이 다른 기기에 비치는 동안 알약과 미니 버블을
+ * 내립니다. 연결이 끊기면 지연 없이 다시 나옵니다.
+ */
+const val DEFAULT_AUTO_HIDE_MIRRORING = true
+
+/**
  * `카메라 홀 가이드 원 표시` 토글의 기본값 — 꺼 둡니다 (v1.5.3).
  *
  * 켜면 알약 안 30dp 카메라 홀 자리 테두리에 하얀 원을 그려 위치를 맞추기 쉽게 합니다.
@@ -271,6 +279,8 @@ data class IslandSettings(
     val rainbowMusic: Boolean = DEFAULT_RAINBOW_MUSIC,
     /** 상태바가 숨겨진 전체화면(게임·영상)일 때 알약·미니 버블을 자동으로 숨깁니다 (v1.5.0, 기본 ON). */
     val autoHideFullscreen: Boolean = DEFAULT_AUTO_HIDE_FULLSCREEN,
+    /** 스마트뷰(무선 미러링)·케이블/DeX 로 화면이 비칠 때 알약·미니 버블을 자동으로 숨깁니다 (v1.5.7, 기본 ON). */
+    val autoHideMirroring: Boolean = DEFAULT_AUTO_HIDE_MIRRORING,
     /** 실행 중이면 아일랜드를 숨길 앱 패키지 목록 (v1.5.0). */
     val excludedPackages: List<String> = emptyList(),
     /** 메인 화면 가로모드에서 컷아웃이 없을 때(UDC) 놓을 폴백 위치 (v1.5.0). */
@@ -339,6 +349,7 @@ object IslandPrefs {
     private const val KEY_RAINBOW_NOTIFICATION = "rainbow_notification"
     private const val KEY_RAINBOW_MUSIC = "rainbow_music"
     private const val KEY_AUTO_HIDE_FULLSCREEN = "auto_hide_fullscreen"
+    private const val KEY_AUTO_HIDE_MIRRORING = "auto_hide_mirroring"
     private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
     private const val KEY_MAIN_LANDSCAPE_FALLBACK = "main_landscape_fallback"
     private const val KEY_MAIN_LANDSCAPE_Y = "main_landscape_y_offset"
@@ -435,6 +446,11 @@ object IslandPrefs {
     /** 전체화면(게임·영상)일 때 알약·미니 버블을 자동으로 숨길지 저장합니다 (v1.5.0). */
     fun setAutoHideFullscreen(enabled: Boolean) {
         commit { it.putBoolean(KEY_AUTO_HIDE_FULLSCREEN, enabled) }
+    }
+
+    /** 스마트뷰·미러링(외부 화면 출력) 중 알약·미니 버블을 자동으로 숨길지 저장합니다 (v1.5.7). */
+    fun setAutoHideMirroring(enabled: Boolean) {
+        commit { it.putBoolean(KEY_AUTO_HIDE_MIRRORING, enabled) }
     }
 
     /** 제외 앱(실행 중 자동 숨김) 패키지 목록을 저장합니다 (v1.5.0). */
@@ -551,6 +567,7 @@ object IslandPrefs {
             rainbowNotification = p.getBoolean(KEY_RAINBOW_NOTIFICATION, DEFAULT_RAINBOW_NOTIFICATION),
             rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
             autoHideFullscreen = p.getBoolean(KEY_AUTO_HIDE_FULLSCREEN, DEFAULT_AUTO_HIDE_FULLSCREEN),
+            autoHideMirroring = p.getBoolean(KEY_AUTO_HIDE_MIRRORING, DEFAULT_AUTO_HIDE_MIRRORING),
             excludedPackages = p.getString(KEY_EXCLUDED_PACKAGES, "")
                 .orEmpty()
                 .split("\n")
