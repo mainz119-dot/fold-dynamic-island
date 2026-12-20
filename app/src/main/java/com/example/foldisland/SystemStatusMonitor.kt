@@ -132,23 +132,40 @@ class SystemStatusMonitor(
         )
     }
 
-    /** (배터리 %, 충전 중) */
+    /**
+     * (배터리 %, 충전 중).
+     *
+     * v1.5.8: AOD 처럼 `ACTION_BATTERY_CHANGED` 전달이 밀릴 수 있는 상태에서도 최신 잔량을 얻도록
+     * `BatteryManager.BATTERY_PROPERTY_CAPACITY` 를 우선 읽고, sticky 브로드캐스트·`isCharging` 으로 보완합니다.
+     * 규칙은 [BatterySyncPolicy.resolveReading] 순수 함수에 있습니다.
+     */
     private fun readBattery(): Pair<Int, Boolean> {
+        val manager = runCatching {
+            appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        }.getOrNull()
+        val capacity = runCatching {
+            manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrNull() ?: BatterySyncPolicy.INVALID_CAPACITY
         val intent = runCatching {
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull() ?: return -1 to false
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        val percent = if (level >= 0 && scale > 0) {
-            (level * 100f / scale).toInt().coerceIn(0, 100)
+        }.getOrNull()
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val stickyCharging: Boolean? = if (intent != null && (status != -1 || plugged != 0)) {
+            BatterySyncPolicy.isCharging(status, plugged)
         } else {
-            -1
+            null
         }
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL ||
-            intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-        return percent to charging
+        val managerCharging = runCatching { manager?.isCharging }.getOrNull()
+        val reading = BatterySyncPolicy.resolveReading(
+            capacity = capacity,
+            stickyPercent = BatterySyncPolicy.percentOf(level, scale),
+            stickyCharging = stickyCharging,
+            managerCharging = managerCharging,
+        )
+        return reading.percent to reading.charging
     }
 
     private fun isWifiConnected(): Boolean {

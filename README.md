@@ -67,6 +67,11 @@
   앱 서랍이 열려 있어도 숨기고, 연결을 끊으면 지연 없이 다시 나타납니다. 화면 녹화·캡처용 비공개
   가상 디스플레이와 폴드 보조 화면에는 반응하지 않습니다(오탐 방지). 설정의
   `스마트뷰·미러링 중 자동 숨김`(기본 ON)으로 끌 수 있습니다.
+- **AOD 배터리 동기화 (v1.5.8)**: 화면이 꺼진 AOD 상태에서도 충전 중인 아일랜드의 배터리 % 가 실제
+  충전량과 맞도록, **충전 중일 때만 15초마다** `BatteryManager.BATTERY_PROPERTY_CAPACITY` 와 sticky
+  `ACTION_BATTERY_CHANGED` 를 직접 다시 읽습니다(비충전 시 폴링 없음). 화면이 꺼진 상태에서 잔량·충전
+  상태가 바뀌면 Compose 프레임 갱신을 기다리지 않고 오버레이 창에 새 프레임을 강제로 그리며, 화면이
+  다시 켜질 때(`ACTION_SCREEN_ON`)도 즉시 최신 값을 한 번 읽습니다.
 - **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
   따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
   (±40dp)** 슬라이더로 맞추면, 폰을 그 각도로 돌린 채 알약이 그 자리에서 바로 움직입니다.
@@ -95,7 +100,7 @@
 | 음악 컨트롤 (`NotificationListenerService` + `MediaSessionManager`) | `MediaMonitor.kt`, `IslandNotificationListener.kt` |
 | 음악 칸에서 앱 열기 — 앨범 아트·제목 또는 `앱 열기` 를 누르면 `sessionActivity` → 런처 인텐트 순서로 재생 앱이 열림 | `ui/IslandView.kt`, `IslandOverlayService.openMediaApp()`, `MediaMonitor.launchCurrentApp()` |
 | 알림 팝업 (카톡·문자·일반 앱, 최근 5개) — 상태바에 남아 있는 동안 유지, 누르면 그 알림 화면으로 (v1.2.2) | `IslandNotificationListener.kt` → `IslandBridge` |
-| 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) | `IslandOverlayService.registerBattery()` |
+| 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) · **AOD 배터리 동기화 (v1.5.8)** — 충전 중 15초 직접 조회(`BATTERY_PROPERTY_CAPACITY`)·화면 꺼짐 강제 리드로 | `IslandOverlayService.registerBattery()`, `BatterySyncPolicy.kt`, `SystemStatusMonitor.kt` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
 | **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행. **v1.4.1**: 알약 아래 별도 패널을 없애고 알림 카드와 **같은 몸통**을 같은 스프링으로 자라게 함(내용은 80ms 늦게 220ms 페이드) | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/IslandMotion.kt`, `ui/MainScreen.kt` |
@@ -311,6 +316,48 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.8 변경
+
+### AOD(화면 꺼짐) 상태 배터리 % 동기화
+- **제보**: 갤럭시 Z 폴드에서 충전 중 화면이 꺼진 AOD 상태에 떠 있는 다이나믹 아일랜드의 배터리 % 숫자가
+  실제 충전량과 맞지 않는다(화면 끄기 직전 숫자에 멈춰 있는 경우가 많음).
+- **원인**: 안드로이드는 배터리 1% 마다 `ACTION_BATTERY_CHANGED` 를 보내지만, 삼성 One UI AOD
+  상태(`AOD_SHOW_STATE`)에서는 OS 가 일반 앱의 프레임 갱신(Choreographer / Compose 리컴포지션)을
+  멈추거나 건너뛰고 브로드캐스트 전달도 밀릴 수 있습니다.
+- **충전 중 15초 직접 조회 (`BatterySyncPolicy.kt` 신규)**: 안드로이드 클래스 없이 숫자만 보는 순수 정책을
+  더했습니다.
+  - `shouldPoll(charging, now, lastPollAt)` — **충전 중일 때만** 15초(`CHARGING_POLL_INTERVAL_MS`)마다
+    조회합니다(비충전 시 폴링 없음).
+  - `resolveReading(capacity, stickyPercent, stickyCharging, managerCharging, fallback)` —
+    `BatteryManager.BATTERY_PROPERTY_CAPACITY`(신선한 직접 값)를 우선하고, sticky `ACTION_BATTERY_CHANGED`
+    의 `EXTRA_LEVEL`·`EXTRA_SCALE`·`EXTRA_STATUS`·`EXTRA_PLUGGED` 와 `BatteryManager.isCharging` 으로
+    보완하며, 둘 다 못 읽으면 직전 값을 유지합니다.
+  - `changeBetween`·`needsForcedRedraw` — 잔량·충전 상태 변경 감지와, 화면 꺼짐에서만 강제 리드로가 필요한지
+    판정합니다.
+- **서비스 (`IslandOverlayService.kt`)**:
+  - 0.5초 tick 안에서 충전 중일 때만 15초마다 `pollBatteryFromSystem()` → `readBatteryFromSystem()` 으로
+    잔량·충전 상태를 최신화하고, 값이 바뀌면 `refreshIsland()` 를 부릅니다.
+  - `ACTION_POWER_CONNECTED`·`ACTION_POWER_DISCONNECTED` 때도 바로 다시 읽고, `ACTION_SCREEN_ON` 이면
+    즉시 최신 상태를 한 번 읽어 `refreshIsland()`, `ACTION_SCREEN_OFF` 이면 그 순간 값을 기준선으로 잡고
+    15초 충전 폴링을 시작합니다. 화면 상태는 `PowerManager.isInteractive` 로 판정합니다.
+  - 배터리 값이 바뀌면 Idle 시계·배터리 알약(`SystemStatusMonitor`)의 5초 캐시도 `snapshot(force = true)` 로
+    바로 다시 읽게 합니다.
+  - 화면이 꺼진 AOD 에서 배터리 %·충전 상태가 바뀌면 `forceOverlayRedraw()` — `requestLayout()`·
+    `invalidate()`·`updateViewLayout()` 으로 새 프레임을 요청하고, `REDRAW_VERIFY_MS`(450ms) 안에 실제로
+    그려지지 않으면(OnDrawListener 로 확인) 같은 오버레이 뷰를 잠깐 떼었다 다시 붙여
+    (`reattachOverlayForRedraw`) Compose 첫 프레임을 강제로 그립니다. 접근성 창 → 일반 오버레이 순서로
+    시도하고, 다시 붙이지 못하면 다음 tick 의 `attachOverlayView()` 로 복구합니다.
+- **상태 모니터 (`SystemStatusMonitor.kt`)**: `readBattery()` 가 `BATTERY_PROPERTY_CAPACITY` 와 sticky
+  브로드캐스트·`isCharging` 을 같은 `BatterySyncPolicy` 규칙으로 합칩니다.
+- 단위 테스트 `BatterySyncPolicyTest` 16개 추가(잔량 계산·충전 판정·소스 합치기·15초 폴링 조건·변화 감지·
+  강제 리드로 조건).
+
+### 검증
+- 단위 테스트 **321개** 전부 통과(신규 16개), `lintDebug` 오류 0(경고 16), `assembleDebug` 성공.
+- `versionCode = 35`, `versionName = "1.5.8"`, v1.5.7 과 같은 debug 키로 서명(SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`) — 덮어쓰기 설치 가능.
+- `downloads/fold-dynamic-island-v1.5.8.apk` (versionCode 35, 10,011,924 bytes).
 
 ## v1.5.7 변경
 

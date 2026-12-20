@@ -25,12 +25,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.Surface
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -255,6 +257,12 @@ class IslandOverlayService : Service() {
     private var timerTotalSec = 0
     private var batteryPercent = -1
     private var charging = false
+    /** 마지막으로 배터리를 직접 조회한 시각(ms) — 충전 중 15초 폴링 간격의 기준 (v1.5.8). */
+    private var lastChargingBatteryPollAt = 0L
+    /** 배터리 값이 막 바뀌어 Idle 시계·배터리 알약의 상태 캐시도 바로 다시 읽어야 하는지 (v1.5.8). */
+    private var batteryStatusDirty = false
+    /** AOD 강제 다시 그리기 요청 세대 — 늦게 도착한 확인 작업이 뒤 요청을 덮지 않게 합니다 (v1.5.8). */
+    private var redrawToken = 0
     private var isMainScreen = false
     private var screenWidthDp = 360
     /** 화면 높이(dp) — 옆면 90° 회전 알약의 길이를 화면 안으로 가두는 데 씁니다(v1.3.5). */
@@ -424,6 +432,11 @@ class IslandOverlayService : Service() {
                 simulatedScenes.remove(IslandSimulation.TIMER)
                 vibrateOnce()
             }
+            // v1.5.8: 충전 중일 때만 15초마다 배터리 잔량을 직접 다시 읽습니다 — AOD 에서도 숫자가 맞도록.
+            val batteryNow = System.currentTimeMillis()
+            if (BatterySyncPolicy.shouldPoll(charging, batteryNow, lastChargingBatteryPollAt)) {
+                pollBatteryFromSystem(now = batteryNow)
+            }
             refreshIsland()
             tick++
             // 전자 앨범을 보고 있는 동안에는 10초마다 다음 사진으로 넘어갑니다.
@@ -446,17 +459,22 @@ class IslandOverlayService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_BATTERY_CHANGED -> {
-                    readBattery(intent)
-                    refreshIsland()
+                    pollBatteryFromSystem()
                 }
                 Intent.ACTION_POWER_CONNECTED -> {
-                    charging = true
                     leaveAlbumForAlert()
-                    refreshIsland()
+                    pollBatteryFromSystem(forceRefresh = true)
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> {
-                    charging = false
-                    refreshIsland()
+                    pollBatteryFromSystem(forceRefresh = true)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    // v1.5.8: 화면이 다시 켜지면 즉시 최신 배터리 상태를 한 번 읽습니다.
+                    pollBatteryFromSystem(forceRefresh = true)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    // v1.5.8: 화면이 꺼지는 순간의 값을 기준선으로 잡고 15초 충전 폴링을 시작합니다.
+                    pollBatteryFromSystem()
                 }
             }
         }
@@ -2269,7 +2287,14 @@ class IslandOverlayService : Service() {
         val battery = if (batteryPercent >= 0) batteryPercent else 0
         // 시계·배터리 알약(기본 ON)을 쓰는 동안에는 Idle 뿐 아니라 모든 Compact·Expanded 에서
         // 같은 시각·배터리·날씨를 함께 내려 줍니다.
-        val status = if (settings.showStatusBarInIdle) statusMonitor.snapshot() else null
+        // v1.5.8: 배터리 값이 막 바뀌었으면 5초 캐시를 기다리지 않고 상태도 바로 다시 읽습니다.
+        val status = if (settings.showStatusBarInIdle) {
+            val force = batteryStatusDirty
+            batteryStatusDirty = false
+            statusMonitor.snapshot(force = force)
+        } else {
+            null
+        }
 
         val items = mutableListOf<IslandData>()
 
@@ -2468,21 +2493,164 @@ class IslandOverlayService : Service() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         ContextCompat.registerReceiver(this, batteryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        if (sticky != null) readBattery(sticky)
+        // 서비스 시작 시점의 실제 잔량·충전 상태로 맞춰 둡니다 (v1.5.8).
+        pollBatteryFromSystem(now = System.currentTimeMillis(), forceRefresh = true)
     }
 
-    private fun readBattery(intent: Intent) {
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (level >= 0 && scale > 0) {
-            batteryPercent = (level * 100f / scale).roundToInt().coerceIn(0, 100)
+    /** `PowerManager.isInteractive` — 화면이 켜져 사용자 입력을 받을 수 있는 상태인지. */
+    private fun isScreenInteractive(): Boolean {
+        val power = runCatching {
+            getSystemService(Context.POWER_SERVICE) as? PowerManager
+        }.getOrNull() ?: return true
+        return runCatching { power.isInteractive }.getOrDefault(true)
+    }
+
+    /**
+     * 배터리 잔량·충전 상태를 시스템에서 **직접** 다시 읽습니다 (v1.5.8).
+     *
+     * - `BatteryManager.BATTERY_PROPERTY_CAPACITY` — 배터리 서비스에 바로 묻는 신선한 잔량(%).
+     * - sticky `ACTION_BATTERY_CHANGED` — 잔량 보조·충전 상태(`EXTRA_STATUS`·`EXTRA_PLUGGED`).
+     * - `BatteryManager.isCharging` — 충전 상태 보조.
+     *
+     * 둘 다 못 읽으면 직전 값([batteryPercent]·[charging])을 유지합니다.
+     */
+    private fun readBatteryFromSystem(): BatterySyncPolicy.Reading {
+        val manager = runCatching {
+            getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        }.getOrNull()
+        val capacity = runCatching {
+            manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrNull() ?: BatterySyncPolicy.INVALID_CAPACITY
+        val sticky = runCatching {
+            registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val stickyCharging: Boolean? = if (sticky != null && (status != -1 || plugged != 0)) {
+            BatterySyncPolicy.isCharging(status, plugged)
+        } else {
+            null
         }
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
+        val managerCharging = runCatching { manager?.isCharging }.getOrNull()
+        return BatterySyncPolicy.resolveReading(
+            capacity = capacity,
+            stickyPercent = BatterySyncPolicy.percentOf(level, scale),
+            stickyCharging = stickyCharging,
+            managerCharging = managerCharging,
+            fallback = BatterySyncPolicy.Reading(batteryPercent, charging),
+        )
+    }
+
+    /**
+     * 시스템에서 읽은 배터리 값([readBatteryFromSystem])을 반영합니다 (v1.5.8).
+     *
+     * 값이 바뀌면 Idle 시계·배터리 상태 캐시를 다시 읽게 표시하고 `refreshIsland()` 를 부릅니다.
+     * 화면이 꺼진 AOD 상태에서는 Compose 프레임이 멈춰 있을 수 있으므로 [forceOverlayRedraw] 로
+     * 새 숫자가 그려지도록 창에 직접 요청합니다.
+     */
+    private fun pollBatteryFromSystem(
+        now: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = false,
+    ) {
+        lastChargingBatteryPollAt = now
+        val previous = BatterySyncPolicy.Reading(batteryPercent, charging)
+        val reading = readBatteryFromSystem()
+        val change = BatterySyncPolicy.changeBetween(previous, reading)
+        batteryPercent = reading.percent
+        charging = reading.charging
+        if (change != BatterySyncPolicy.Change.NONE) batteryStatusDirty = true
+
+        val interactive = isScreenInteractive()
+        if (change == BatterySyncPolicy.Change.NONE && !forceRefresh) return
+        refreshIsland()
+        if (BatterySyncPolicy.needsForcedRedraw(change, interactive)) {
+            forceOverlayRedraw()
+        }
+    }
+
+    // ------------------------------------------------ AOD 배터리 강제 리드로 (v1.5.8)
+
+    /**
+     * 화면이 꺼진 AOD 상태에서 배터리 %·충전 표시가 바뀌었을 때, Compose 리컴포지션(프레임 갱신)이
+     * 멈춰 있어도 새 숫자가 그려지도록 오버레이 창에 강제로 새 프레임을 요청합니다.
+     *
+     * 1) `requestLayout()` + `invalidate()` + `updateViewLayout()` 로 일반적인 다시 그리기를 요청하고,
+     * 2) [BatterySyncPolicy.REDRAW_VERIFY_MS] 안에 실제로 그려지지 않으면(OnDrawListener 로 확인)
+     *    같은 창을 잠깐 떼었다 다시 붙여 Compose 첫 프레임을 강제로 그립니다.
+     */
+    private fun forceOverlayRedraw() {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        if (overlayHidden || view.parent == null) return
+
+        val token = ++redrawToken
+        var drew = false
+        val listener = ViewTreeObserver.OnDrawListener { drew = true }
+        runCatching { view.viewTreeObserver.addOnDrawListener(listener) }
+        runCatching {
+            view.requestLayout()
+            view.invalidate()
+            activeWindowManager.updateViewLayout(view, params)
+        }
+        mainHandler.postDelayed({
+            runCatching { view.viewTreeObserver.removeOnDrawListener(listener) }
+            if (!drew && token == redrawToken) reattachOverlayForRedraw()
+        }, BatterySyncPolicy.REDRAW_VERIFY_MS)
+    }
+
+    /**
+     * AOD 에서 새 프레임이 나오지 않았을 때 같은 오버레이 뷰를 지금 호스트 창에 잠깐 떼었다 다시 붙입니다.
+     *
+     * `removeView` 의 지연 정리(MSG_DIE)가 끝난 뒤 붙이도록 한 번 양보(`mainHandler.post`)하고,
+     * 접근성 창 → 일반 오버레이 순서로 안전하게 시도합니다. 다시 붙이지 못하면 다음 tick 의
+     * `refreshVisibility()` 가 `attachOverlayView()` 로 복구하도록 `overlayHidden` 을 되돌립니다.
+     */
+    private fun reattachOverlayForRedraw() {
+        val view = composeView ?: return
+        val params = layoutParams ?: return
+        if (overlayHidden || view.parent == null || !canShowOverlay()) return
+        runCatching { activeWindowManager.removeView(view) }
+        mainHandler.post {
+            if (composeView !== view || layoutParams !== params || overlayHidden) return@post
+            if (view.parent != null) return@post
+            val hosts = listOfNotNull(hostWindowManager(), windowManager).distinct()
+            var attached = false
+            for (host in hosts) {
+                val type = when {
+                    host === hostWindowManager() && IslandAccessibilityService.isConnected() ->
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    host === windowManager && Settings.canDrawOverlays(this) ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        } else {
+                            @Suppress("DEPRECATION")
+                            WindowManager.LayoutParams.TYPE_PHONE
+                        }
+                    else -> continue
+                }
+                params.type = type
+                if (runCatching { host.addView(view, params) }.isSuccess) {
+                    hostManager = host
+                    attached = true
+                    break
+                }
+            }
+            if (!attached) {
+                // 다시 붙이지 못했으면 다음 tick 의 refreshVisibility 가 attachOverlayView() 로 복구합니다.
+                overlayHidden = true
+                return@post
+            }
+            refreshCutout()
+            applyWindowPosition(animated = false)
+            settleWindowSize()
+            refreshIsland()
+        }
     }
 
     private fun vibrateOnce() {
