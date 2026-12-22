@@ -51,6 +51,14 @@ const val DEFAULT_AUTO_HIDE_FULLSCREEN = true
 const val DEFAULT_AUTO_HIDE_MIRRORING = true
 
 /**
+ * `접근성 꺼짐 알림` 토글의 기본값 — 켜 둡니다 (v1.5.9).
+ *
+ * 켜 두면 접근성 오버레이(`IslandAccessibilityService`) 연결이 끊긴 채 이어질 때
+ * 한 번만 알림을 띄우고, 알림을 탭하면 바로 접근성 설정으로 갑니다.
+ */
+const val DEFAULT_REMIND_ACCESSIBILITY_DROP = true
+
+/**
  * `카메라 홀 가이드 원 표시` 토글의 기본값 — 꺼 둡니다 (v1.5.3).
  *
  * 켜면 알약 안 30dp 카메라 홀 자리 테두리에 하얀 원을 그려 위치를 맞추기 쉽게 합니다.
@@ -281,6 +289,8 @@ data class IslandSettings(
     val autoHideFullscreen: Boolean = DEFAULT_AUTO_HIDE_FULLSCREEN,
     /** 스마트뷰(무선 미러링)·케이블/DeX 로 화면이 비칠 때 알약·미니 버블을 자동으로 숨깁니다 (v1.5.7, 기본 ON). */
     val autoHideMirroring: Boolean = DEFAULT_AUTO_HIDE_MIRRORING,
+    /** 접근성 오버레이 연결이 끊기면 한 번만 알리고 탭으로 접근성 설정을 열어 줍니다 (v1.5.9, 기본 ON). */
+    val remindAccessibilityDrop: Boolean = DEFAULT_REMIND_ACCESSIBILITY_DROP,
     /** 실행 중이면 아일랜드를 숨길 앱 패키지 목록 (v1.5.0). */
     val excludedPackages: List<String> = emptyList(),
     /** 메인 화면 가로모드에서 컷아웃이 없을 때(UDC) 놓을 폴백 위치 (v1.5.0). */
@@ -350,6 +360,11 @@ object IslandPrefs {
     private const val KEY_RAINBOW_MUSIC = "rainbow_music"
     private const val KEY_AUTO_HIDE_FULLSCREEN = "auto_hide_fullscreen"
     private const val KEY_AUTO_HIDE_MIRRORING = "auto_hide_mirroring"
+    private const val KEY_REMIND_ACCESSIBILITY_DROP = "remind_accessibility_drop"
+
+    // v1.5.9 — 접근성 끊김 알림 정책 상태(사용자 설정이 아니라 연결 이력·알림 가드)
+    private const val KEY_ACCESSIBILITY_ARMED = "accessibility_alert_armed"
+    private const val KEY_ACCESSIBILITY_NOTIFIED = "accessibility_drop_notified"
     private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
     private const val KEY_MAIN_LANDSCAPE_FALLBACK = "main_landscape_fallback"
     private const val KEY_MAIN_LANDSCAPE_Y = "main_landscape_y_offset"
@@ -451,6 +466,36 @@ object IslandPrefs {
     /** 스마트뷰·미러링(외부 화면 출력) 중 알약·미니 버블을 자동으로 숨길지 저장합니다 (v1.5.7). */
     fun setAutoHideMirroring(enabled: Boolean) {
         commit { it.putBoolean(KEY_AUTO_HIDE_MIRRORING, enabled) }
+    }
+
+    /** 접근성 오버레이가 끊기면 다시 켜도록 알릴지 저장합니다 (v1.5.9). */
+    fun setRemindAccessibilityDrop(enabled: Boolean) {
+        commit { it.putBoolean(KEY_REMIND_ACCESSIBILITY_DROP, enabled) }
+    }
+
+    /**
+     * 접근성이 켜져 있을 것으로 기대하는 상태인지 (v1.5.9).
+     *
+     * 접근성 서비스가 연결될 때 true, 아일랜드를 앱에서 끌 때 false 가 됩니다.
+     * [AccessibilityAlertPolicy] 의 `armed` 로 넘어가 새 설치 직후의 오탐 알림을 막습니다.
+     */
+    fun isAccessibilityAlertArmed(): Boolean =
+        prefs?.getBoolean(KEY_ACCESSIBILITY_ARMED, false) ?: false
+
+    fun setAccessibilityAlertArmed(armed: Boolean) {
+        val p = prefs ?: return
+        if (p.getBoolean(KEY_ACCESSIBILITY_ARMED, false) == armed) return
+        p.edit().putBoolean(KEY_ACCESSIBILITY_ARMED, armed).apply()
+    }
+
+    /** 이번 접근성 끊김에 대해 이미 알림을 띄웠는지(같은 끊김 반복 알림 방지 가드, v1.5.9). */
+    fun isAccessibilityDropNotified(): Boolean =
+        prefs?.getBoolean(KEY_ACCESSIBILITY_NOTIFIED, false) ?: false
+
+    fun setAccessibilityDropNotified(notified: Boolean) {
+        val p = prefs ?: return
+        if (p.getBoolean(KEY_ACCESSIBILITY_NOTIFIED, false) == notified) return
+        p.edit().putBoolean(KEY_ACCESSIBILITY_NOTIFIED, notified).apply()
     }
 
     /** 제외 앱(실행 중 자동 숨김) 패키지 목록을 저장합니다 (v1.5.0). */
@@ -568,6 +613,10 @@ object IslandPrefs {
             rainbowMusic = p.getBoolean(KEY_RAINBOW_MUSIC, DEFAULT_RAINBOW_MUSIC),
             autoHideFullscreen = p.getBoolean(KEY_AUTO_HIDE_FULLSCREEN, DEFAULT_AUTO_HIDE_FULLSCREEN),
             autoHideMirroring = p.getBoolean(KEY_AUTO_HIDE_MIRRORING, DEFAULT_AUTO_HIDE_MIRRORING),
+            remindAccessibilityDrop = p.getBoolean(
+                KEY_REMIND_ACCESSIBILITY_DROP,
+                DEFAULT_REMIND_ACCESSIBILITY_DROP,
+            ),
             excludedPackages = p.getString(KEY_EXCLUDED_PACKAGES, "")
                 .orEmpty()
                 .split("\n")

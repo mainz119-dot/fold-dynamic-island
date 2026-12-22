@@ -133,6 +133,12 @@ class IslandAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         tracker.reset()
+        // v1.5.9: 접근성이 다시 붙으면 떠 있던 '접근성 꺼짐' 알림을 거두고, 다음 끊김을
+        // 기대 상태(armed)로 기억합니다. 아일랜드를 꺼 둔 상태라면 무장하지 않습니다.
+        IslandPrefs.init(applicationContext)
+        IslandPrefs.setAccessibilityDropNotified(false)
+        if (IslandPrefs.settings.enabled) IslandPrefs.setAccessibilityAlertArmed(true)
+        IslandOverlayService.cancelAccessibilityAlert(this)
         setActive(this)
         // 재부팅·업데이트 뒤 시스템이 접근성 서비스를 다시 붙여 줄 때 아일랜드도 깨웁니다 (v1.4.2).
         // 이미 띄어 있으면 IslandAutoStart 가 중복 시작을 거릅니다.

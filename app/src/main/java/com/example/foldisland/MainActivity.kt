@@ -40,6 +40,14 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** 접근성 끊김 알림을 탭했을 때 넘어오는 액션 (v1.5.9). */
+        const val ACTION_ACCESSIBILITY_DROP = "com.example.foldisland.action.ACCESSIBILITY_DROP"
+
+        /** 설정 화면을 열자마자 접근성 설정으로 이동하라는 신호 (v1.5.9). */
+        const val EXTRA_OPEN_ACCESSIBILITY_SETTINGS = "open_accessibility_settings"
+    }
+
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -56,6 +64,8 @@ class MainActivity : ComponentActivity() {
         SnippetStore.init(this)
         AppDrawer.ensureDefaults(this)
         requestNotificationPermissionIfNeeded()
+        // v1.5.9: '접근성 꺼짐' 알림에서 들어오면 바로 접근성 설정을 엽니다.
+        handleAccessibilityAlertIntent(intent)
 
         setContent {
             FoldIslandTheme {
@@ -380,6 +390,7 @@ class MainActivity : ComponentActivity() {
                     onRainbowMusicChange = { IslandPrefs.setRainbowMusic(it) },
                     onAutoHideFullscreenChange = { IslandPrefs.setAutoHideFullscreen(it) },
                     onAutoHideMirroringChange = { IslandPrefs.setAutoHideMirroring(it) },
+                    onRemindAccessibilityDropChange = { IslandPrefs.setRemindAccessibilityDrop(it) },
                     onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
                     onMainRotationProfileChange = { rotation, updated ->
                         IslandPrefs.setMainRotationProfile(rotation, updated)
@@ -497,11 +508,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAccessibilityAlertIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         if (IslandPrefs.settings.enabled && canShowIsland(this)) {
             IslandOverlayService.start(this)
         }
+    }
+
+    /**
+     * 알림을 눌러 열렸는지 확인하고, 그렇다면 [openAccessibilitySettings] 로 바로 안내합니다 (v1.5.9).
+     *
+     * 같은 인텐트가 화면 회전·복귀 때 다시 처리되지 않도록 신호를 지웁니다.
+     */
+    private fun handleAccessibilityAlertIntent(intent: Intent?) {
+        if (intent == null) return
+        val fromAlert = intent.getBooleanExtra(EXTRA_OPEN_ACCESSIBILITY_SETTINGS, false) ||
+            intent.action == ACTION_ACCESSIBILITY_DROP
+        if (!fromAlert) return
+        intent.removeExtra(EXTRA_OPEN_ACCESSIBILITY_SETTINGS)
+        intent.action = null
+        openAccessibilitySettings(this)
     }
 
     /** 설정 앱에서 상용구·메모를 복사할 때. 오버레이의 복사와 같은 문구를 띄웁니다. */
@@ -517,8 +549,22 @@ class MainActivity : ComponentActivity() {
     private fun canShowIsland(context: Context): Boolean =
         Settings.canDrawOverlays(context) || IslandAccessibilityService.isEnabled(context)
 
+    /**
+     * 접근성 설정을 엽니다 (v1.5.9).
+     *
+     * 우선 시스템의 접근성 설정(`ACTION_ACCESSIBILITY_SETTINGS`)을 바로 열고, 기기에서 그 화면이
+     * 열리지 않으면 앱 설정 → 시스템 설정 순서로 폴백합니다. 모두 실패하면 지금 설정 화면의
+     * `접근성 오버레이` 권한 카드가 그대로 보이므로 사용자가 거기서 다시 누를 수 있습니다.
+     */
     private fun openAccessibilitySettings(context: Context) {
-        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        val direct = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        if (runCatching { context.startActivity(direct) }.isSuccess) return
+        val appDetails = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        )
+        if (runCatching { context.startActivity(appDetails) }.isSuccess) return
+        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
     }
 
     private fun openOverlaySettings(context: Context) {

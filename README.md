@@ -72,6 +72,12 @@
   `ACTION_BATTERY_CHANGED` 를 직접 다시 읽습니다(비충전 시 폴링 없음). 화면이 꺼진 상태에서 잔량·충전
   상태가 바뀌면 Compose 프레임 갱신을 기다리지 않고 오버레이 창에 새 프레임을 강제로 그리며, 화면이
   다시 켜질 때(`ACTION_SCREEN_ON`)도 즉시 최신 값을 한 번 읽습니다.
+- **접근성 꺼짐 원탭 복구 알림 (v1.5.9)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
+  접근성 서비스(`IslandAccessibilityService`) 연결이 끊겨 일반 오버레이로 폴백되는 문제를 위해,
+  아일랜드가 켜져 있는데 접근성이 끊긴 채 2초 넘게 이어지면 **"접근성 오버레이가 꺼졌어요 — 탭해서
+  바로 다시 켜기"** 알림을 **한 번만** 띄웁니다. 알림을 탭하면 접근성 설정이 바로 열리고, 다시
+  연결되면 알림이 저절로 사라집니다. 새 설치 직후나 앱에서 아일랜드를 끈 뒤에는 알리지 않습니다.
+  설정의 `접근성 꺼짐 알림`(기본 ON)으로 끌 수 있습니다.
 - **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
   따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
   (±40dp)** 슬라이더로 맞추면, 폰을 그 각도로 돌린 채 알약이 그 자리에서 바로 움직입니다.
@@ -101,6 +107,7 @@
 | 음악 칸에서 앱 열기 — 앨범 아트·제목 또는 `앱 열기` 를 누르면 `sessionActivity` → 런처 인텐트 순서로 재생 앱이 열림 | `ui/IslandView.kt`, `IslandOverlayService.openMediaApp()`, `MediaMonitor.launchCurrentApp()` |
 | 알림 팝업 (카톡·문자·일반 앱, 최근 5개) — 상태바에 남아 있는 동안 유지, 누르면 그 알림 화면으로 (v1.2.2) | `IslandNotificationListener.kt` → `IslandBridge` |
 | 충전 상태·배터리 % (`ACTION_BATTERY_CHANGED`) · **AOD 배터리 동기화 (v1.5.8)** — 충전 중 15초 직접 조회(`BATTERY_PROPERTY_CAPACITY`)·화면 꺼짐 강제 리드로 | `IslandOverlayService.registerBattery()`, `BatterySyncPolicy.kt`, `SystemStatusMonitor.kt` |
+| **접근성 꺼짐 원탭 복구 알림 (v1.5.9)** — 접근성 연결이 2초 넘게 끊긴 채면 고우선 채널로 한 번만 알림, 탭 → `ACTION_ACCESSIBILITY_SETTINGS`(폴백: 앱 설정 → 시스템 설정), 재연결 시 자동 취소·가드 리셋. 새 설치·아일랜드 끄기·토글 끄기는 오탐 없음 | `AccessibilityAlertPolicy.kt`, `IslandOverlayService.evaluateAccessibilityDrop()`, `IslandAccessibilityService.onServiceConnected()`, `MainActivity.handleAccessibilityAlertIntent()`, `IslandPrefs.remindAccessibilityDrop` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
 | **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행. **v1.4.1**: 알약 아래 별도 패널을 없애고 알림 카드와 **같은 몸통**을 같은 스프링으로 자라게 함(내용은 80ms 늦게 220ms 페이드) | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/IslandMotion.kt`, `ui/MainScreen.kt` |
@@ -316,6 +323,49 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.5.9 변경
+
+### 접근성 오버레이가 끊겼을 때 한 번 탭으로 바로 다시 켜기
+- **제보**: 갤럭시 Z 폴드에서 하루 이틀에 한 번꼴로 One UI 가 접근성 서비스(`IslandAccessibilityService`)
+  연결을 끊어, 오버레이가 `TYPE_APPLICATION_OVERLAY` 로 폴백되고 상태바 맨 위 터치가 안 먹힘.
+  안드로이드는 일반 앱이 자기 접근성 서비스를 대신 다시 켤 수 없음.
+- **정책 (`AccessibilityAlertPolicy.kt` 신규)**: 안드로이드 클래스 없이 숫자·불리언만 보는 순수 정책.
+  - `decide(State)` 는 `islandEnabled`·`alertEnabled`·`connected`·`enabledInSettings`·`armed`·
+    `notified`·`disconnectedSinceMs`·`nowMs` 를 받아 `Action`(`NONE`/`NOTIFY`/`CANCEL`)과 다음 상태를 돌려줍니다.
+  - **오탐 방지**: 접근성 서비스가 한 번도 붙은 적 없는 새 설치(`armed=false`, `enabledInSettings=false`)에는
+    알리지 않습니다. 앱에서 아일랜드를 끄면(`islandEnabled=false`) 알림을 거두고 `armed` 를 풉니다 —
+    다시 켰을 때 접근성이 꺼져 있어도 조용합니다. 접근성이 연결되면 `armed=true` 로 다시 무장합니다.
+  - **확인 시간**: 끊긴 지 `DISCONNECT_CONFIRM_MS`(2초) 이어질 때만 알립니다. 부팅·업데이트·설정에서 막
+    켠 직후의 짧은 재연결 틈을 오탐으로 잡지 않습니다.
+  - **반복 알림 방지**: 알린 뒤 `notified=true` 가드로 같은 끊김에는 다시 알리지 않고, 재연결되면
+    가드를 풉니다. `armed`·`notified` 는 `IslandPrefs` 에 저장해 서비스가 재시작돼도 가드가 유지됩니다.
+  - **알림 토글**: `접근성 꺼짐 알림`(기본 ON)을 끄면 떠 있던 알림만 거두고 연결 기억은 유지합니다.
+- **서비스 (`IslandOverlayService`)**
+  - 0.5초 ticker·접근성 연결 리스너·설정 변경(`observeSettings`)에서 `evaluateAccessibilityDrop()` 을 불러
+    정책대로 알림을 띄우거나(`NOTIFY`) 거둡니다(`CANCEL`).
+  - 알림 채널 `island_accessibility_alert`(HIGH, 진동·헤드업), ID `9102`, 제목 **"접근성 오버레이가 꺼졌어요"**,
+    본문 **"탭해서 바로 다시 켜기"**. `autoCancel`·`onlyAlertOnce`, Android 13+ 는 `POST_NOTIFICATIONS`
+    권한을 확인한 뒤에만 띄웁니다.
+  - 알림 탭 `PendingIntent` 는 `MainActivity` 에 `ACTION_ACCESSIBILITY_DROP`/`EXTRA_OPEN_ACCESSIBILITY_SETTINGS`
+    로 전달되고, `MainActivity` 가 열리자마자 `openAccessibilitySettings()` 로 접근성 설정을 엽니다 —
+    `Settings.ACTION_ACCESSIBILITY_SETTINGS` → 앱 설정(`ACTION_APPLICATION_DETAILS_SETTINGS`) → 시스템 설정
+    (`ACTION_SETTINGS`) 순서로 폴백합니다.
+  - 아일랜드를 끄면(`stopEverything`) 알림을 거두고 `armed`·`notified` 를 초기화합니다.
+- **재연결 (`IslandAccessibilityService.onServiceConnected`)**: 재연결 순간 떠 있던 알림을
+  `NotificationManagerCompat.cancel` 로 거두고 `notified=false` 로 가드를 풉니다(아일랜드가 켜져 있으면
+  `armed=true` 로 기억). 연결 리스너를 타고 서비스의 `evaluateAccessibilityDrop()` 도 바로 취소를 판단합니다.
+- **설정 (`IslandPrefs`·`MainScreen`)**: `remindAccessibilityDrop`(키 `remind_accessibility_drop`, 기본 ON)
+  토글 `접근성 꺼짐 알림` 을 권한 설정 패널의 접근성 오버레이 카드 바로 아래에 넣었습니다.
+- 단위 테스트 `AccessibilityAlertPolicyTest` 18개(새 설치·아일랜드 끄기·토글 끄기·연결·확인 시간·가드·
+  재연결 후 재알림·서비스 재시작·설정에만 켜진 경우) + `AccessibilityAlertPrefsTest` 5개(기본값·저장 키·
+  재시작 유지) 추가.
+
+### 검증
+- 단위 테스트 **344개** 전부 통과(신규 23개), `lintDebug` 오류 0(경고 12), `assembleDebug` 성공.
+- `versionCode = 36`, `versionName = "1.5.9"`, v1.5.8 과 같은 debug 키로 서명(SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`) — 덮어쓰기 설치 가능.
+- `downloads/fold-dynamic-island-v1.5.9.apk` (versionCode 36).
 
 ## v1.5.8 변경
 

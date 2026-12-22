@@ -3,6 +3,7 @@ package com.example.foldisland
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,6 +15,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -42,6 +44,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -101,6 +104,11 @@ class IslandOverlayService : Service() {
 
         private const val CHANNEL_ID = "island_overlay"
         private const val NOTIFICATION_ID = 9101
+
+        /** v1.5.9 — 접근성 오버레이가 끊겼을 때의 원탭 복구 알림 채널·ID. */
+        const val ACCESSIBILITY_CHANNEL_ID = "island_accessibility_alert"
+        const val ACCESSIBILITY_NOTIFICATION_ID = 9102
+        private const val ACCESSIBILITY_ALERT_REQUEST_CODE = 9102
 
         /** 로그 태그 — 자동 실행·포그라운드 실패 진단용. */
         private const val TAG = "IslandOverlayService"
@@ -171,6 +179,16 @@ class IslandOverlayService : Service() {
          */
         fun isRunning(): Boolean = running
 
+        /**
+         * 접근성 끊김 알림을 거둡니다 (v1.5.9).
+         *
+         * 오버레이 서비스가 떠 있지 않아도 접근성 서비스([IslandAccessibilityService.onServiceConnected])
+         * 가 재연결 순간 바로 부를 수 있도록 동반 객체에 둡니다.
+         */
+        fun cancelAccessibilityAlert(context: Context) {
+            runCatching { NotificationManagerCompat.from(context).cancel(ACCESSIBILITY_NOTIFICATION_ID) }
+        }
+
         /** 서비스 인스턴스가 살아 있는 동안 true — onCreate 에서 켜고 onDestroy 에서 내립니다. */
         @Volatile
         private var running = false
@@ -196,8 +214,13 @@ class IslandOverlayService : Service() {
             rebindOverlay()
             updateFullscreenSignal()
             refreshVisibility()
+            // v1.5.9: 접근성이 끊기거나 다시 붙는 순간 바로 알림 정책을 평가합니다.
+            evaluateAccessibilityDrop()
         }
     }
+
+    /** 접근성 끊김을 처음 확인한 시각(ms) — 확인 시간이 지나야 한 번만 알립니다 (v1.5.9). */
+    private var accessibilityDropSince = 0L
 
     // ------------------------------------------------- 전체화면·제외 앱 자동 숨김 (v1.5.0)
     /** 접근성 서비스가 추적한 포그라운드 앱 패키지(시스템·자체 앱이면 null). */
@@ -421,6 +444,8 @@ class IslandOverlayService : Service() {
             syncScreenFromMetrics()
             // 전체화면(상태바 숨김) 신호를 읽고 자동 숨김·복원을 판단합니다 (v1.5.0).
             updateFullscreenSignal()
+            // v1.5.9: 접근성 오버레이가 끊긴 채 이어지는지 확인해 한 번만 다시 켜도록 알립니다.
+            evaluateAccessibilityDrop()
             // 디스플레이 리스너 이벤트를 놓쳤을 때를 대비해 2초(4 tick) 마다 미러링 상태도 다시 읽습니다 (v1.5.7).
             if (tick % 4 == 0) refreshMirroringState()
             refreshVisibility()
@@ -1442,6 +1467,8 @@ class IslandOverlayService : Service() {
                 refreshVisibility()
                 refreshDrawerShortcuts(settings.drawerPackages)
                 refreshIsland()
+                // v1.5.9: 아일랜드 끄기·`접근성 꺼짐 알림` 토글 변경을 알림에 바로 반영합니다.
+                evaluateAccessibilityDrop()
             }
         }
     }
@@ -2722,6 +2749,106 @@ class IslandOverlayService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    // ------------------------------------------- 접근성 끊김 원탭 복구 알림 (v1.5.9)
+
+    /**
+     * 접근성 끊김 알림을 띄울 채널을 만듭니다.
+     *
+     * 아일랜드가 꺼진 건 한눈에 알아야 하므로 `IMPORTANCE_HIGH` (헤드업·진동) 채널을 씁니다.
+     * 한 번 만들어지면 시스템이 채널 설정을 유지하므로 매번 새로 만들지 않아도 됩니다(멱등).
+     */
+    private fun ensureAccessibilityAlertChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(ACCESSIBILITY_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            ACCESSIBILITY_CHANNEL_ID,
+            getString(R.string.accessibility_alert_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = getString(R.string.accessibility_alert_channel_description)
+            setShowBadge(true)
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    /**
+     * `IslandPrefs`·접근성 연결 상태를 [AccessibilityAlertPolicy] 에 넘기고 결과대로 행동합니다.
+     *
+     * - 끊김이 확인되면 알림을 띄우고(`NOTIFY`), 재연결·아일랜드 끄기·토글 끄기면 거둡니다(`CANCEL`).
+     * - `armed`·`notified` 는 저장소에 함께 기록해 서비스가 재시작돼도 같은 끊김을 반복 알리지 않습니다.
+     */
+    private fun evaluateAccessibilityDrop(now: Long = System.currentTimeMillis()) {
+        val settings = IslandPrefs.settings
+        val connected = IslandAccessibilityService.isConnected()
+        val state = AccessibilityAlertPolicy.State(
+            islandEnabled = settings.enabled,
+            alertEnabled = settings.remindAccessibilityDrop,
+            connected = connected,
+            enabledInSettings = connected || IslandAccessibilityService.isEnabled(this),
+            armed = IslandPrefs.isAccessibilityAlertArmed(),
+            notified = IslandPrefs.isAccessibilityDropNotified(),
+            disconnectedSinceMs = accessibilityDropSince,
+            nowMs = now,
+        )
+        val decision = AccessibilityAlertPolicy.decide(state)
+        accessibilityDropSince = decision.disconnectedSinceMs
+        if (decision.armed != state.armed) IslandPrefs.setAccessibilityAlertArmed(decision.armed)
+        if (decision.notified != state.notified) IslandPrefs.setAccessibilityDropNotified(decision.notified)
+        when (decision.action) {
+            AccessibilityAlertPolicy.Action.NOTIFY -> postAccessibilityDropNotification()
+            AccessibilityAlertPolicy.Action.CANCEL -> cancelAccessibilityAlert(this)
+            AccessibilityAlertPolicy.Action.NONE -> Unit
+        }
+    }
+
+    /**
+     * "접근성 오버레이가 꺼졌어요 — 탭해서 바로 다시 켜기" 알림을 띄웁니다.
+     *
+     * 탭하면 [MainActivity] 가 열리자마자 접근성 설정(`ACTION_ACCESSIBILITY_SETTINGS`)을 열어 주고,
+     * 그 화면이 없으면 앱 설정 → 시스템 설정 순서로 폴백합니다. 알림 탭은 자동으로 지워집니다.
+     */
+    private fun postAccessibilityDropNotification() {
+        // Android 13+ 는 알림 권한을 사용자가 허용한 경우에만 알림을 띄울 수 있습니다.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        ensureAccessibilityAlertChannel()
+        val openRecovery = PendingIntent.getActivity(
+            this,
+            ACCESSIBILITY_ALERT_REQUEST_CODE,
+            Intent(this, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_ACCESSIBILITY_DROP)
+                .putExtra(MainActivity.EXTRA_OPEN_ACCESSIBILITY_SETTINGS, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val title = getString(R.string.accessibility_alert_title)
+        val text = getString(R.string.accessibility_alert_text)
+        val notification = NotificationCompat.Builder(this, ACCESSIBILITY_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_island)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openRecovery)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        runCatching {
+            val manager = NotificationManagerCompat.from(this)
+            if (manager.areNotificationsEnabled()) {
+                manager.notify(ACCESSIBILITY_NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
     private fun startAsForeground() {
         val openApp = PendingIntent.getActivity(
             this,
@@ -2766,6 +2893,11 @@ class IslandOverlayService : Service() {
 
     private fun stopEverything() {
         IslandPrefs.setEnabled(false)
+        // v1.5.9: 아일랜드를 끄면 접근성 끊김 알림을 거두고 기대 상태·가드를 풉니다.
+        cancelAccessibilityAlert(this)
+        IslandPrefs.setAccessibilityAlertArmed(false)
+        IslandPrefs.setAccessibilityDropNotified(false)
+        accessibilityDropSince = 0L
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

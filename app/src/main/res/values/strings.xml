@@ -8,4 +8,8 @@
     <string name="service_running_body">탭하면 설정 화면이 열립니다</string>
     <string name="channel_name">아일랜드 오버레이</string>
     <string name="channel_description">다이나믹 아일랜드 오버레이를 유지하기 위한 알림입니다.</string>
+    <string name="accessibility_alert_channel_name">접근성 꺼짐 알림</string>
+    <string name="accessibility_alert_channel_description">상태바 터치용 접근성 오버레이 연결이 끊겼을 때 한 번만 알려 줍니다. 탭하면 접근성 설정이 열립니다.</string>
+    <string name="accessibility_alert_title">접근성 오버레이가 꺼졌어요</string>
+    <string name="accessibility_alert_text">탭해서 바로 다시 켜기</string>
 </resources>

@@ -132,6 +132,8 @@ fun MainScreen(
     onAutoHideFullscreenChange: (Boolean) -> Unit,
     /** 스마트뷰·미러링 중 자동 숨김 토글을 저장합니다 (v1.5.7). */
     onAutoHideMirroringChange: (Boolean) -> Unit,
+    /** 접근성 오버레이가 끊기면 다시 켜도록 알릴지 저장합니다 (v1.5.9). */
+    onRemindAccessibilityDropChange: (Boolean) -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
     /** 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2). */
     onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
@@ -262,6 +264,27 @@ fun MainScreen(
                 actionLabel = "설정",
                 onClick = onOpenAccessibilitySettings,
             )
+            // ------------------------------------------------ v1.5.9 접근성 꺼짐 알림
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "접근성 꺼짐 알림",
+                        color = TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "갤럭시에서 접근성 오버레이 연결이 끊긴 채 이어지면 한 번만 알려 주고, " +
+                            "알림을 탭하면 바로 접근성 설정을 엽니다. 다시 연결되면 알림이 저절로 사라집니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.remindAccessibilityDrop,
+                    onCheckedChange = onRemindAccessibilityDropChange,
+                )
+            }
             PermissionRow(
                 title = "알림 표시",
                 description = if (notificationsGranted) "허용됨 · 실행 알림이 보입니다" else "실행 알림 표시에 필요합니다",
