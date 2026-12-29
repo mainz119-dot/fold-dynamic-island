@@ -32,13 +32,17 @@ import kotlin.math.sqrt
  * - 높이는 **다 열린 서랍 내용의 실제 높이**([drawerBodyHeightDp])이고, 폭은 [drawerFullWidthDp] 입니다.
  * - 창에는 목표 크기만 알려 주어 자라는 동안 창을 다시 잡지 않습니다(카드와 같은 규칙).
  *
- * ## v1.6.0 — iOS 다이나믹 아일랜드식 스프링 물리
- * v1.4.1 의 `spring(0.78/380)` 은 깔끔했지만 목표를 2% 밖에 넘지 않아 밋밋했습니다.
- * 이제 **펼침과 접힘을 다른 스프링**으로 나눕니다:
- * - **펼침**(축소 알약 → 알림 카드 · 앱 서랍): [EXPAND_DAMPING_RATIO] 0.62 / [EXPAND_STIFFNESS] 520 —
- *   목표를 한 번 **8.35%** 넘었다가(폭 151→344dp 면 +16dp, 높이 32→236dp 면 +17dp) 경쾌하게 앉습니다.
- * - **접힘**(카드 · 서랍 → 축소 알약): [COLLAPSE_DAMPING_RATIO] 0.70 / [COLLAPSE_STIFFNESS] 600 —
- *   **4.6%** 만 스냅-바운스하고 빠르게 멈춥니다(잔상·과한 흔들림 없음).
+ * ## v1.6.1 — 더 여유 있고 통통 튀는 스프링 박자
+ * v1.6.0 의 0.62/520 · 0.70/600 은 실기기에서 "열리고 닫히는 속도가 너무 빠르고 튀는 강도도 약하다"는
+ * 피드백을 받았습니다. 강성을 크게 낮추고 감쇠비를 낮춰 눈으로 한 박자씩 보이게 했습니다:
+ * - **펼침**(축소 알약 → 알림 카드 · 앱 서랍): [EXPAND_DAMPING_RATIO] 0.55 / [EXPAND_STIFFNESS] 250 —
+ *   목표를 한 번 **12.63%** 넘었다가(폭 151→344dp 면 +24dp, 높이 32→236dp 면 +26dp)
+ *   첫 정점 ≈ **238ms**, 약 **0.69초**에 앉습니다.
+ * - **접힘**(카드 · 서랍 → 축소 알약): [COLLAPSE_DAMPING_RATIO] 0.60 / [COLLAPSE_STIFFNESS] 300 —
+ *   **9.48%** 스냅-바운스, 첫 정점 ≈ **227ms**, 약 **0.58초**에 멈춥니다.
+ * - **접힘 끝자락의 스케일 탄성**([collapseBounceScale]): 크기 클램프가 알약 안 내용을 지키는 동안
+ *   스프링이 목표를 넘어 줄어든 비율만큼 몸통을 `graphicsLayer` 스케일로 최대 **0.95** 까지 살짝 눌렀다가
+ *   1.0 으로 되돌립니다(60/120fps 그대로, 내용은 비례해서 줄어 잘리지 않음).
  *
  * 오버슈트가 그대로 창(Wrap Content) 밖으로 나가면 화면 끝·옆면에서 잘리거나, 반대로 접힐 때
  * 알약보다 작아져 시계·배터리가 찌그러집니다. 그래서 표시 크기만 [displaySizeDp] 로 자릅니다:
@@ -48,25 +52,25 @@ import kotlin.math.sqrt
  */
 object IslandMotion {
 
-    // ---------------------------------------------------------- v1.6.0 펼침·접힘 스프링 물리
-    /** 펼칠 때(축소 알약 → 알림 카드 · 앱 서랍) 스프링 감쇠비 — 한 번 8.35% 넘었다 앉습니다. */
-    const val EXPAND_DAMPING_RATIO = 0.62f
+    // ---------------------------------------------------------- v1.6.1 펼침·접힘 스프링 물리
+    /** 펼칠 때(축소 알약 → 알림 카드 · 앱 서랍) 스프링 감쇠비 — 한 번 12.63% 넘었다 앉습니다. */
+    const val EXPAND_DAMPING_RATIO = 0.55f
 
-    /** 펼칠 때 스프링 강성. √520 ≈ 22.8 rad/s — 첫 정점 ≈ 176ms, 약 0.42초에 앉습니다. */
-    const val EXPAND_STIFFNESS = 520f
+    /** 펼칠 때 스프링 강성. √250 ≈ 15.81 rad/s — 첫 정점 ≈ 238ms, 약 0.69초에 앉습니다. */
+    const val EXPAND_STIFFNESS = 250f
 
-    /** 접을 때(카드 · 앱 서랍 → 축소 알약) 스프링 감쇠비 — 4.6% 만 스냅-바운스합니다. */
-    const val COLLAPSE_DAMPING_RATIO = 0.70f
+    /** 접을 때(카드 · 앱 서랍 → 축소 알약) 스프링 감쇠비 — 9.48% 만 스냅-바운스합니다. */
+    const val COLLAPSE_DAMPING_RATIO = 0.60f
 
-    /** 접을 때 스프링 강성. √600 ≈ 24.5 rad/s — 첫 정점 ≈ 180ms, 약 0.35초에 멈춥니다. */
-    const val COLLAPSE_STIFFNESS = 600f
+    /** 접을 때 스프링 강성. √300 ≈ 17.32 rad/s — 첫 정점 ≈ 227ms, 약 0.58초에 멈춥니다. */
+    const val COLLAPSE_STIFFNESS = 300f
 
     /**
      * 접힘 스프링이 사실상 멈추는 시간(ms) — 오버레이 창(터치 영역)을 줄이는 시점의 기준입니다.
-     * 접힘 스프링(0.70/600) 이 200dp 를 이동할 때 진폭이 0.5dp 아래로 내려오는 시점은 약 349ms 입니다.
+     * 접힘 스프링(0.60/300) 이 200dp 를 이동할 때 진폭이 0.5dp 아래로 내려오는 시점은 약 577ms 입니다.
      * ([com.example.foldisland.OverlayWindowPolicy.SHRINK_SETTLE_MS]).
      */
-    const val COLLAPSE_SETTLE_MS = 360L
+    const val COLLAPSE_SETTLE_MS = 590L
 
     /** 펼침 오버슈트가 화면 밖으로 잘리지 않도록 남기는 화면 변 여유(dp, 한쪽). */
     const val OVERSHOOT_EDGE_DP = 2f
@@ -77,8 +81,21 @@ object IslandMotion {
     /** 접을 때 몸통 세로가 목표 알약보다 더 낮아질 수 있는 여유(dp, 배율 전) — 32dp → 30dp(홀 높이). */
     const val COLLAPSE_SQUASH_HEIGHT_DP = 2f
 
+    /**
+     * 접힘 끝자락에서 `graphicsLayer` 스케일로 살짝 눌렀다 1.0 으로 튕겨 돌아오는 최대 비율(v1.6.1).
+     * 1 → 0.95 → 1 — 크기 클램프(내용 잘림 방지)가 가리는 접힘 바운스를 몸통 전체가 비례해 줄며
+     * 보여 줍니다.
+     */
+    const val COLLAPSE_BOUNCE_SCALE = 0.05f
+
+    /** 이보다 짧은 이동(Idle↔Compact 폭 변화 등 100dp 이하)에는 스케일 탄성을 더하지 않습니다. */
+    const val COLLAPSE_BOUNCE_MIN_TRAVEL_DP = 100f
+
     /** 분리형 미니 원이 사라질 때(2순위 활동 종료·승격) 자리를 지키며 접히는 시간(ms). */
-    const val MINI_BUBBLE_EXIT_MS = 200L
+    const val MINI_BUBBLE_EXIT_MS = 320L
+
+    /** 분리형 미니 원이 사라질 때 페이드가 빠지는 시간(ms). */
+    const val MINI_BUBBLE_EXIT_FADE_MS = 200
 
     /** 한 방향 스프링의 감쇠비·강성. */
     data class SpringSettings(val dampingRatio: Float, val stiffness: Float) {
@@ -191,21 +208,52 @@ object IslandMotion {
         }
     }
 
-    // ---------------------------------------------------------- 공통 페이드 시간
-    /** 펼친 내용이 나타나는 시간(ms). */
-    const val CONTENT_FADE_IN_MS = 220
+    /**
+     * 접힘 스프링이 목표 크기를 지나 **더 작아진 양**으로 `graphicsLayer` 스케일 탄성을 계산합니다(v1.6.1).
+     *
+     * 접힘 표시 크기는 [displaySizeDp] 의 스쿼시 하한(가로 3dp · 세로 2dp)에서 막혀 실제 스프링의
+     * 언더슈트(9.48%)가 눈에 잘 보이지 않았습니다. 그래서 표시 크기는 그대로 지키고, 스프링 원값이
+     * 목표를 얼마나 넘어갔는지(정점에서 100%)를 몸통 전체의 스케일로 옮겨 **최대 [COLLAPSE_BOUNCE_SCALE]**
+     * 만큼 1 → 0.95 → 1 로 눌렀다 되돌립니다. 내용도 비례해 줄어 잘리지 않습니다.
+     *
+     * 이동 거리가 [COLLAPSE_BOUNCE_MIN_TRAVEL_DP] 이하인 폭 변화나, 접힘이 아니거나(rawDp ≥ targetDp),
+     * 값이 비정상이면 1(변화 없음)을 돌려줍니다.
+     *
+     * @param rawDp 지금 스프링 원값(dp)
+     * @param targetDp 목표 크기(dp)
+     * @param startDp 접힘이 시작된 크기(dp)
+     * @param overshootFraction 이 스프링의 오버슈트 비율([SpringSettings.overshootFraction])
+     */
+    fun collapseBounceScale(
+        rawDp: Float,
+        targetDp: Float,
+        startDp: Float,
+        overshootFraction: Float,
+    ): Float {
+        if (rawDp.isNaN() || targetDp <= 0f || startDp.isNaN()) return 1f
+        val travel = startDp - targetDp
+        if (travel <= COLLAPSE_BOUNCE_MIN_TRAVEL_DP) return 1f
+        val ratio = (targetDp - rawDp) / travel
+        if (ratio <= 0f || overshootFraction <= 0f) return 1f
+        val eased = (ratio / overshootFraction).coerceIn(0f, 1f)
+        return 1f - COLLAPSE_BOUNCE_SCALE * eased
+    }
+
+    // ---------------------------------------------------------- 공통 페이드 시간 (v1.6.1 박자)
+    /** 펼친 내용이 나타나는 시간(ms) — 길어진 펼침 스프링(0.69초)에 맞춰 늘렸습니다. */
+    const val CONTENT_FADE_IN_MS = 320
 
     /** 펼친 내용이 크기 애니메이션을 따라가며 늦게 나타나는 시간(ms). */
-    const val CONTENT_FADE_IN_DELAY_MS = 80
+    const val CONTENT_FADE_IN_DELAY_MS = 140
 
-    /** 펼친 내용이 사라지는 시간(ms) — 접을 때는 빠르게 빠집니다. */
-    const val CONTENT_FADE_OUT_MS = 80
+    /** 펼친 내용이 사라지는 시간(ms) — 접힘 스프링(0.58초)의 첫 박자에 맞춰 빠집니다. */
+    const val CONTENT_FADE_OUT_MS = 140
 
     /** 접힌 알약 내용이 나타나는 시간(ms). */
-    const val COLLAPSED_FADE_IN_MS = 160
+    const val COLLAPSED_FADE_IN_MS = 240
 
     /** 접힌 알약 내용이 사라지는 시간(ms). */
-    const val COLLAPSED_FADE_OUT_MS = 90
+    const val COLLAPSED_FADE_OUT_MS = 130
 
     // ---------------------------------------------------------------- 앱 서랍 크기
     /** 서랍이 다 열렸을 때의 최대 폭(dp, 배율 전). */

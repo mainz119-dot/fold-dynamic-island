@@ -447,10 +447,10 @@ fun IslandView(
         else -> 18.dp * scale
     }
 
-    // ------------------------------------- v1.6.0 몸통 스프링 (펼침·접힘 분리, iOS식 바운스)
+    // ------------------------------------- v1.6.1 몸통 스프링 (펼침·접힘 분리, iOS식 바운스)
     // 목표 크기는 그대로 [targetWidth]·[targetHeight]·[targetRadius] 이지만,
-    // **커지는 방향**이면 펼침 스프링(0.62/520 — 한 번 8% 넘었다 앉음), **작아지는 방향**이면
-    // 접힘 스프링(0.70/600 — 4.6% 만 스냅-바운스)을 씁니다. `animateDpAsState` 대신 [Animatable] 을
+    // **커지는 방향**이면 펼침 스프링(0.55/250 — 한 번 12.6% 넘었다 앉음), **작아지는 방향**이면
+    // 접힘 스프링(0.60/300 — 9.5% 스냅-바운스)을 씁니다. `animateDpAsState` 대신 [Animatable] 을
     // 쓰는 이유는 전환 방향을 직접 골라야 하고, 오버슈트로 창이 화면 밖에 잘리지 않도록
     // **표시 크기만** 안전 한계로 잘라야 하기 때문입니다([IslandMotion.displaySizeDp]).
     // 창에 알려 주는 값은 지금처럼 **목표값**이라 애니메이션 중 서비스가 창을 다시 잡지 않습니다.
@@ -460,17 +460,24 @@ fun IslandView(
     // 지금 스프링이 접히는 중(작아지는 중)인지 — 이펙트가 시작되기 전 프레임까지 맞게 봅니다.
     var widthCollapsing by remember { mutableStateOf(false) }
     var heightCollapsing by remember { mutableStateOf(false) }
+    // v1.6.1: 접힘이 시작된 크기(dp) — 스케일 탄성 계산에 씁니다([IslandMotion.collapseBounceScale]).
+    var widthCollapseFrom by remember { mutableFloatStateOf(Float.NaN) }
+    var heightCollapseFrom by remember { mutableFloatStateOf(Float.NaN) }
     LaunchedEffect(targetWidth, verticalPill) {
         if (verticalPill || targetWidth.value <= 0f) return@LaunchedEffect
+        val from = widthAnim.value.value
         val expanding = targetWidth >= widthAnim.targetValue
         widthCollapsing = !expanding
+        if (!expanding) widthCollapseFrom = from
         val spec = IslandMotion.specFor(expanding)
         widthAnim.animateTo(targetWidth, spring(dampingRatio = spec.dampingRatio, stiffness = spec.stiffness))
     }
     LaunchedEffect(targetHeight, verticalPill) {
         if (verticalPill || targetHeight.value <= 0f) return@LaunchedEffect
+        val from = heightAnim.value.value
         val expanding = targetHeight >= heightAnim.targetValue
         heightCollapsing = !expanding
+        if (!expanding) heightCollapseFrom = from
         val spec = IslandMotion.specFor(expanding)
         heightAnim.animateTo(targetHeight, spring(dampingRatio = spec.dampingRatio, stiffness = spec.stiffness))
     }
@@ -531,6 +538,31 @@ fun IslandView(
         maxDp = heightCeilDp,
         squashDp = IslandMotion.COLLAPSE_SQUASH_HEIGHT_DP * scale,
     ).dp
+    // v1.6.1: 접힘 끝자락의 스케일 탄성 — 표시 크기의 스쿼시 하한(가로 3dp·세로 2dp)에 막혀
+    // 보이지 않던 접힘 바운스(9.5%)를 몸통 전체 스케일 1 → 0.95 → 1 로 옮겨 통통 튀게 합니다.
+    // 내용·테두리도 같은 비율로 줄었다 돌아와 잘리지 않습니다. 폭·높이 중 더 접힌 축을 따릅니다.
+    val collapseSpec = IslandMotion.specFor(expanding = false)
+    val widthBounce = if (widthIsCollapsing) {
+        IslandMotion.collapseBounceScale(
+            rawDp = widthAnim.value.value,
+            targetDp = targetWidth.value,
+            startDp = widthCollapseFrom,
+            overshootFraction = collapseSpec.overshootFraction,
+        )
+    } else {
+        1f
+    }
+    val heightBounce = if (heightIsCollapsing) {
+        IslandMotion.collapseBounceScale(
+            rawDp = heightAnim.value.value,
+            targetDp = targetHeight.value,
+            startDp = heightCollapseFrom,
+            overshootFraction = collapseSpec.overshootFraction,
+        )
+    } else {
+        1f
+    }
+    val collapseBounce = minOf(widthBounce, heightBounce)
     val radius = radiusAnim.value
     val shape = RoundedCornerShape(radius)
 
@@ -625,6 +657,12 @@ fun IslandView(
         }
     Box(
         modifier = Modifier
+            // v1.6.1: 접힘 끝자락 스케일 탄성(1 → 0.95 → 1) — 접힐 때만, 크기 클램프와 별개로
+            // 몸통 전체를 비례해 살짝 눌렀다 튕겨 돌려 놓습니다.
+            .graphicsLayer {
+                scaleX = collapseBounce
+                scaleY = collapseBounce
+            }
             // v1.3.9: 알약은 언제나 창의 가운데에 그립니다. 앱 서랍이 열려도 창 보정값이
             // 그대로라 알약이 좌우로 움직이지 않습니다(v1.3.8 까지는 여기서 알약만 홀 쪽으로
             // offset 을 주어 열리는 순간 튀었습니다).
@@ -904,9 +942,9 @@ private fun MiniBubbleSlot(
 /**
  * 떨어진 미니 원 하나 — 알약과 같은 리얼 블랙·같은 테두리로 '형제'처럼 보입니다.
  *
- * 나타날 때 펼침 스프링(0.62/520, v1.6.0)으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의
+ * 나타날 때 펼침 스프링(0.55/250, v1.6.1)으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의
  * 아이콘으로 새로 튑니다. 사라질 때([leaving])는 같은 스프링으로 1 → 0.45 로 쫀득하게 작아지며
- * 130ms 페이드로 빠집니다.
+ * 200ms 페이드로 빠집니다.
  */
 @Composable
 private fun MiniBubbleCircle(
@@ -931,7 +969,7 @@ private fun MiniBubbleCircle(
     )
     val fade by animateFloatAsState(
         targetValue = if (leaving) 0f else if (born) 1f else 0f,
-        animationSpec = tween(if (leaving) 130 else 110),
+        animationSpec = tween(if (leaving) IslandMotion.MINI_BUBBLE_EXIT_FADE_MS else 110),
         label = "miniBubbleFade",
     )
     Box(
@@ -2275,8 +2313,8 @@ private fun VerticalIslandPill(
             callback(pillSize.width.toDp().value, pillSize.height.toDp().value)
         }
     }
-    // v1.6.0: 기둥이 새로 나타날 때(카드에서 접힐 때 · 가로로 돌릴 때) 접힘 스프링(0.70/600) 곡선으로
-    // 살짝 자라며 페이드 인합니다. 창이 기둥 크기에 딲 맞으므로 스케일은 1 을 넘지 않게 잘라
+    // v1.6.1: 기둥이 새로 나타날 때(카드에서 접힐 때 · 가로로 돌릴 때) 접힘 스프링(0.60/300) 곡선으로
+    // 살짝 자라며 페이드 인합니다. 창이 기둥 크기에 딱 맞으므로 스케일은 1 을 넘지 않게 잘라
     // 창 밖 잘림을 막습니다.
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }

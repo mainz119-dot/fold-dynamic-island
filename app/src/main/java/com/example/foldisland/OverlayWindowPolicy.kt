@@ -14,8 +14,8 @@ import com.example.foldisland.ui.IslandMotion
 object OverlayWindowPolicy {
 
     /**
-     * 접힘 스프링(dampingRatio 0.70 / stiffness 600, v1.6.0)이 멈춘다고 보는 시점.
-     * [IslandMotion.COLLAPSE_SETTLE_MS] 와 같은 값입니다(진폭이 0.5dp 아래로 내려오는 약 349ms 뒤, 360ms).
+     * 접힘 스프링(dampingRatio 0.60 / stiffness 300, v1.6.1)이 멈춘다고 보는 시점.
+     * [IslandMotion.COLLAPSE_SETTLE_MS] 와 같은 값입니다(진폭이 0.5dp 아래로 내려오는 약 577ms 뒤, 590ms).
      */
     const val SHRINK_SETTLE_MS = IslandMotion.COLLAPSE_SETTLE_MS
 
