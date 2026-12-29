@@ -145,6 +145,12 @@ fun MainScreen(
     onResetCoverRotationProfile: (Int) -> Unit,
     /** `카메라 홀 가이드 원 표시` 토글을 저장합니다 (v1.5.3). */
     onShowHoleGuideChange: (Boolean) -> Unit,
+    /** 펼친 카드 가로 크기 배율(0.75~1.35×, 기본 1.00×)을 저장합니다 (v1.6.6). */
+    onExpandWidthScaleChange: (Float) -> Unit,
+    /** 펼친 카드 세로 크기 배율(0.75~1.35×, 기본 1.00×)을 저장합니다 (v1.6.6). */
+    onExpandHeightScaleChange: (Float) -> Unit,
+    /** 펼침 가로·세로 크기를 기본 1.00× 로 되돌립니다 (v1.6.6). */
+    onResetExpandSize: () -> Unit,
     onExcludedPackagesChange: (List<String>) -> Unit,
     onEditProfile: (Boolean) -> Unit,
     onProfileChange: (Boolean, ScreenProfile) -> Unit,
@@ -695,6 +701,53 @@ fun MainScreen(
                         MiniButton("기본값으로 되돌리기", false) { onResetProfile(editingMain) }
                     }
                 }
+            }
+        }
+
+        // ------------------------------------------------ v1.6.6 펼침(확장) 카드 크기 조절
+        // 접힌 알약 크기(`알약 크기`·`가로 길이`)와 달리, 알약을 눌러 **펼친 카드**의 크기는
+        // 커버·메인 화면 공통으로 가로·세로를 따로 조절합니다. 슬라이더를 움직이면 저장과 동시에
+        // `IslandPrefs.flow` 로 오버레이 서비스에 전달되어, 펼친 카드가 그 자리에서 바뀝니다.
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("펼침 카드 크기", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "가로 %.2f× · 세로 %.2f×".format(
+                        settings.expandWidthScale,
+                        settings.expandHeightScale,
+                    ),
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                text = "알약을 눌러 크게 펼쳤을 때 카드(시간·날씨·음악·알림·전자 앨범)의 가로·세로 크기입니다. " +
+                    "1.00×가 지금 크기(가로 376dp · 세로 208~242dp 기준)이고 0.75×~1.35×로 조절합니다. " +
+                    "줄이면 안쪽 글자·아이콘도 같은 비율로 작아져 잘리지 않고, 키우면 여백이 넓어집니다. " +
+                    "커버·메인 화면 모두에 적용되고 화면 크기를 넘지 않게 자동으로 맞춰집니다.",
+                color = TextMuted,
+                fontSize = 11.sp,
+            )
+            SliderRow(
+                label = "펼침 가로 크기 (Width)",
+                value = settings.expandWidthScale,
+                range = ExpandedSize.WIDTH_FACTOR_MIN..ExpandedSize.WIDTH_FACTOR_MAX,
+                valueText = "%.2f×".format(settings.expandWidthScale),
+                chipSteps = StepAdjust.FINE_STEPS,
+                quantize = 0.01f,
+            ) { value -> onExpandWidthScaleChange(value) }
+            SliderRow(
+                label = "펼침 세로 크기 (Height)",
+                value = settings.expandHeightScale,
+                range = ExpandedSize.HEIGHT_FACTOR_MIN..ExpandedSize.HEIGHT_FACTOR_MAX,
+                valueText = "%.2f×".format(settings.expandHeightScale),
+                chipSteps = StepAdjust.FINE_STEPS,
+                quantize = 0.01f,
+            ) { value -> onExpandHeightScaleChange(value) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MiniButton("펼침 크기 기본값 (1.00×)", false) { onResetExpandSize() }
             }
         }
 

@@ -236,7 +236,9 @@ class IslandWidthTest {
         val short = IslandWidth.idleWidthDp(left, right, 1f, 360, 0.7f)
 
         assertEquals(base * 1.25f, long, 0.01f)
-        assertEquals(base * 0.7f, short, 0.01f)
+        // v1.6.6: 0.7배는 내용(시계·배터리 등)이 잘리지 않는 하한에서 멈칫니다.
+        assertEquals(IslandWidth.idleContentFloorDp(left, right, 1f), short, 0.01f)
+        assertTrue("0.7배여도 내용보다 좁아지면 안 됩니다", short >= left + right + gapDp + padDp * 2 - 0.01f)
         // 1.25× 는 메인 화면 기본값 — 커버보다 25% 길다 (v1.3.7)
         assertTrue("메인 기본 알약이 커버보다 길어야 합니다", long > base)
     }
@@ -318,9 +320,61 @@ class IslandWidthTest {
         val base = IslandWidth.idleWidthDp(left, right, 1f, 360)
         for (w in listOf(0.7f, 1f, 1.25f, 1.8f)) {
             val width = IslandWidth.idleWidthDp(left, right, 1f, 360, w)
-            assertEquals(base * w, width, 0.01f)
+            // v1.6.6: 줄이는 배율은 내용이 잘리지 않는 하한에서 멈칫니다.
+            val expected = maxOf(base * w, IslandWidth.idleContentFloorDp(left, right, 1f))
+            assertEquals(expected, width, 0.01f)
             // 홀 중심은 알약 가운데(좌우 내용이 같으면 0) 그대로입니다.
             assertEquals(0f, IslandWidth.gapOffsetDp(left, left, 1f), 0.01f)
         }
+    }
+
+    // ------------------------------------------------ v1.6.6 내용 잘림 방지 하한
+
+    @Test
+    fun `내용 하한은 좌우 여백과 카메라 홀을 포함하고 홀 이동만큼 늘어난다`() {
+        // 좌 32 + 우 62 + 여백 16×2 + 홀 30 = 156
+        assertEquals(156f, IslandWidth.idleContentFloorDp(32f, 62f, 1f), 0.01f)
+        // 홀을 10dp 옮기면 빈 자리 20dp 가 더해집니다.
+        assertEquals(176f, IslandWidth.idleContentFloorDp(32f, 62f, 1f, 10f), 0.01f)
+        assertEquals(176f, IslandWidth.idleContentFloorDp(32f, 62f, 1f, -10f), 0.01f)
+        // 배율도 따라갑니다.
+        assertEquals(156f * 1.25f, IslandWidth.idleContentFloorDp(40f, 77.5f, 1.25f), 0.01f)
+        // 음수·0 은 깨끗하게 처리
+        assertEquals(62f, IslandWidth.idleContentFloorDp(-10f, 0f, 1f), 0.01f)
+    }
+
+    @Test
+    fun `커버 화면 시계+무음+와이파이 꺼짐+날씨+배터리는 어떤 가로 배율에서도 잘리지 않는다`() {
+        // 실기기 제보(v1.6.6): 커버 화면에서 와이파이 꺼짐 아이콘 오른쪽이 잘림.
+        val clock = widthOfClock("17:47", 1f)
+        val left = clock + (4f + 11f) + (4f + 11f) // 시계 + 무음 + 와이파이 꺼짐
+        val right = (18f + 5f) + (26f + 6f) + 22f // 썸네일 + 날씨 + 배터리 %
+        val fixed = IslandWidth.CAMERA_GAP_DP + IslandWidth.IDLE_SIDE_PADDING_DP * 2f
+        for (w in listOf(0.7f, 0.8f, 0.85f, 1f, 1.25f, 1.8f)) {
+            val width = IslandWidth.idleWidthDp(left, right, 1f, 360, w)
+            val contentRoom = width - fixed
+            assertTrue(
+                "가로 배율 $w: 내용 자리($contentRoom)가 좌우 내용(${left + right})보다 좁습니다",
+                contentRoom >= left + right - 0.01f,
+            )
+            assertTrue(
+                "가로 배율 $w: 하한(${IslandWidth.idleContentFloorDp(left, right, 1f)})보다 좁습니다 — $width",
+                width >= IslandWidth.idleContentFloorDp(left, right, 1f) - 0.01f,
+            )
+        }
+    }
+
+    @Test
+    fun `가로 배율을 줄여도 내용 하한에서 멈추고 화면 폭은 넘지 않는다`() {
+        // 시계·아이콘 포함 내용이 좌 69 + 우 76
+        val floor = IslandWidth.idleContentFloorDp(69f, 76f, 1f)
+        assertEquals(207f, floor, 0.01f)
+        // 0.7× 를 주어도 하한(207) 에서 멈칫니다.
+        assertEquals(207f, IslandWidth.idleWidthDp(69f, 76f, 1f, 360, 0.7f), 0.01f)
+        // 1.0× 이상은 그대로 배율을 따릅니다.
+        assertEquals(219f, IslandWidth.idleWidthDp(69f, 76f, 1f, 360, 1f), 0.01f)
+        assertEquals(219f * 1.25f, IslandWidth.idleWidthDp(69f, 76f, 1f, 360, 1.25f), 0.01f)
+        // 아무리 내용이 넓어도 화면 폭(300 − 8)을 넘지 않습니다.
+        assertEquals(292f, IslandWidth.idleWidthDp(200f, 200f, 1f, 300, 0.7f), 0.01f)
     }
 }

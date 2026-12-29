@@ -300,6 +300,9 @@ class MainActivity : ComponentActivity() {
                     rainbowNotification = settings.rainbowNotification,
                     rainbowMusic = settings.rainbowMusic,
                     showHoleGuide = settings.showHoleGuide || guidePreview,
+                    // v1.6.6: 미리보기 카드도 실제 오버레이와 같은 펼침 가로·세로 크기로 보여 줍니다.
+                    expandWidthScale = settings.expandWidthScale,
+                    expandHeightScale = settings.expandHeightScale,
                 )
 
                 MainScreen(
@@ -405,6 +408,9 @@ class MainActivity : ComponentActivity() {
                         IslandPrefs.resetCoverRotationProfile(rotation)
                     },
                     onShowHoleGuideChange = { IslandPrefs.setShowHoleGuide(it) },
+                    onExpandWidthScaleChange = { IslandPrefs.setExpandWidthScale(it) },
+                    onExpandHeightScaleChange = { IslandPrefs.setExpandHeightScale(it) },
+                    onResetExpandSize = { IslandPrefs.resetExpandSize() },
                     onExcludedPackagesChange = { IslandPrefs.setExcludedPackages(it) },
                     onEditProfile = {
                         editingMain = it

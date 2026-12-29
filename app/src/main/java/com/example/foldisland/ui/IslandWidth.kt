@@ -92,6 +92,28 @@ object IslandWidth {
     fun clampScale(scale: Float): Float = scale.coerceIn(0.7f, 1.35f)
 
     /**
+     * Idle 알약이 **내용을 하나도 자르지 않고** 담기 위한 최소 폭(dp) (v1.6.6).
+     *
+     * `[좌우 여백 16dp × 2] + [카메라 홀 30dp] + [왼쪽 내용] + [오른쪽 내용] + [사용자가 옮긴 홀 자리 2|d|]`.
+     * [IDLE_SLACK_DP] 여유와 `widthScale` 은 들어가지 않습니다 — 여유가 0이어도 실제로 그린 글자·아이콘이
+     * 카메라 홀 여백이나 알약 끝에 걸리지 않는 선입니다.
+     *
+     * v1.6.5 까지는 `widthScale`(0.7~1.8)을 내용 추정 폭에도 곱해서 `widthScale < 1` 이면 알약이 실제
+     * 내용보다 좁아졌고, 커버 화면에서 `17:47 + 무음 + 와이파이 꺼짐` 처럼 아이콘이 겹치면 오른쪽 아이콘과
+     * 배터리 % 가 잘렸습니다(실기기 제보). v1.6.6 부터는 [idleWidthDp] 가 이 값을 폭의 하한으로 지킵니다.
+     */
+    fun idleContentFloorDp(
+        leftContentDp: Float,
+        rightContentDp: Float,
+        scale: Float,
+        manualGapDp: Float = 0f,
+    ): Float {
+        val s = clampScale(scale)
+        val fixed = (CAMERA_GAP_DP + IDLE_SIDE_PADDING_DP * 2f) * s
+        return max(leftContentDp, 0f) + max(rightContentDp, 0f) + fixed + gapHoleSpacerDp(manualGapDp)
+    }
+
+    /**
      * Idle(평소) 알약의 가로 폭(dp).
      *
      * @param leftContentDp  시각(+진동·비행기·Wi-Fi 미니 아이콘) 묶음의 실제 폭(dp, 배율 반영)
@@ -120,7 +142,10 @@ object IslandWidth {
         // v1.3.8: 미니 원 자리를 미리 빼 두어 둘이 함께 화면에 들어갑니다.
         val max = (screenWidthDp - 8f - max(reserveDp, 0f)).coerceAtLeast(1f)
         val min = minOf(IDLE_MIN_DP * s * w, max)
-        return raw.coerceIn(min, max)
+        // v1.6.6: `widthScale < 1` 이나 내용 추정이 조금 작게 나와도 실제 내용보다 좁아지지 않게
+        // [idleContentFloorDp] 를 하한으로 지킵니다(아이콘·배터리 % 잘림 방지). 화면 폭은 넘지 않습니다.
+        val floor = idleContentFloorDp(leftContentDp, rightContentDp, scale, manualGapDp)
+        return maxOf(raw.coerceIn(min, max), floor).coerceAtMost(max)
     }
 
     /**

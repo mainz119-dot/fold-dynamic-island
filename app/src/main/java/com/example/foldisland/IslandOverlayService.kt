@@ -546,6 +546,8 @@ class IslandOverlayService : Service() {
             cameraGapOffsetDp = profile.cameraGapOffsetDp,
             rotationGapOffsetDp = rotationGapOffsetDp(),
             showHoleGuide = holeGuideVisible(),
+            expandWidthScale = IslandPrefs.settings.expandWidthScale,
+            expandHeightScale = IslandPrefs.settings.expandHeightScale,
             drawerTab = drawerTab,
             snippets = SnippetStore.snippets.value,
             memos = SnippetStore.memos.value,
@@ -646,6 +648,8 @@ class IslandOverlayService : Service() {
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
                 rotationGapOffsetDp = rotationGapOffsetDp(),
                 showHoleGuide = holeGuideVisible(),
+                expandWidthScale = IslandPrefs.settings.expandWidthScale,
+                expandHeightScale = IslandPrefs.settings.expandHeightScale,
             )
         }
         // 화면을 돌리면 카메라 홀이 옆면으로 갈 수 있습니다 — 컷아웃을 다시 읽고 그 자리에 맞춥니다.
@@ -1464,6 +1468,9 @@ class IslandOverlayService : Service() {
                         cameraGapOffsetDp = profile.cameraGapOffsetDp,
                         rotationGapOffsetDp = rotationGapOffsetDp(),
                         showHoleGuide = holeGuideVisible(),
+                        // v1.6.6 펼침 카드 크기 — 슬라이더를 움직이면 그 자리에서 펼친 카드가 바로 바뀝니다.
+                        expandWidthScale = settings.expandWidthScale,
+                        expandHeightScale = settings.expandHeightScale,
                         // v1.4.0 무지개 테두리 설정 — 바꾸면 그 자리에서 빛이 꺼지거나 켜집니다.
                         rainbowNotification = settings.rainbowNotification,
                         rainbowMusic = settings.rainbowMusic,
@@ -2166,6 +2173,8 @@ class IslandOverlayService : Service() {
                 cameraGapOffsetDp = profile.cameraGapOffsetDp,
                 rotationGapOffsetDp = rotationGapOffsetDp(),
                 showHoleGuide = holeGuideVisible(),
+                expandWidthScale = IslandPrefs.settings.expandWidthScale,
+                expandHeightScale = IslandPrefs.settings.expandHeightScale,
             )
         }
         refreshCutout()

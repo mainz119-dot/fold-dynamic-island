@@ -172,6 +172,14 @@ data class IslandUiState(
      * 하얀 원을 그립니다.
      */
     val showHoleGuide: Boolean = false,
+    /**
+     * 알약을 눌러 펼친 카드의 **가로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00).
+     *
+     * 기본 펼침 폭(376dp × scale)에 곱하고 화면폭 − 16dp 로 자릅니다. 1.00 이면 v1.6.5 와 같은 크기입니다.
+     */
+    val expandWidthScale: Float = 1f,
+    /** 펼친 카드의 **세로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00). 카드 종류별 기본 높이에 곱합니다. */
+    val expandHeightScale: Float = 1f,
     /** 지금 살아 있는 카드 수(2개 이상이면 하단에 점 표시 + 좌우 스와이프). */
     val itemCount: Int = 1,
     /** 그중 지금 보여 주는 카드의 위치(0부터). */

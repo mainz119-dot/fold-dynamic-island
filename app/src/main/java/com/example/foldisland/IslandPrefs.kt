@@ -3,6 +3,7 @@ package com.example.foldisland
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.foldisland.ui.CutoutPlacement
+import com.example.foldisland.ui.ExpandedSize
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -310,6 +311,19 @@ data class IslandSettings(
     val coverRotation270: RotationProfile = RotationProfile.DEFAULT,
     /** `카메라 홀 가이드 원 표시` 토글 (v1.5.3, 기본 OFF). */
     val showHoleGuide: Boolean = DEFAULT_SHOW_HOLE_GUIDE,
+    /**
+     * 알약을 눌러 펼친 카드의 **가로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00 = v1.6.5 크기).
+     *
+     * 커버·메인 화면 공통값입니다. 기본 `376dp × scale` 에 곱하고 `화면폭 − 16dp` 로 자릅니다.
+     */
+    val expandWidthScale: Float = ExpandedSize.DEFAULT_WIDTH_FACTOR,
+    /**
+     * 펼친 카드의 **세로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00 = v1.6.5 크기).
+     *
+     * 카드 종류별 기본 높이(208~242dp)·답장 칩(34dp)에 `scale` 과 함께 곱하고
+     * `화면높이 − 16dp` 로 자릅니다.
+     */
+    val expandHeightScale: Float = ExpandedSize.DEFAULT_HEIGHT_FACTOR,
     val cover: ScreenProfile = ScreenProfile.COVER_DEFAULT,
     val main: ScreenProfile = ScreenProfile.MAIN_DEFAULT,
     /** 꾹 눌러 여는 앱 서랍에 놓인 패키지들(최대 5개). */
@@ -376,6 +390,10 @@ object IslandPrefs {
     private const val KEY_DRAWER_TAB = "drawer_tab"
     private const val KEY_SHOW_HOLE_GUIDE = "show_hole_guide"
 
+    // v1.6.6 — 펼친 카드(확장 상태) 가로·세로 크기 배율 (커버·메인 공통)
+    private const val KEY_EXPAND_WIDTH_SCALE = "expand_width_scale"
+    private const val KEY_EXPAND_HEIGHT_SCALE = "expand_height_scale"
+
     // v1.3.7 — 화면별 가로 길이 배율·카메라 홀 위치 (커버/메인 독립 저장)
     private const val KEY_COVER_WIDTH_SCALE = "cover_width_scale"
     private const val KEY_MAIN_WIDTH_SCALE = "main_width_scale"
@@ -405,6 +423,24 @@ object IslandPrefs {
     /** `카메라 홀 가이드 원 표시` 토글을 저장합니다 (v1.5.3). */
     fun setShowHoleGuide(show: Boolean) {
         commit { it.putBoolean(KEY_SHOW_HOLE_GUIDE, show) }
+    }
+
+    /** 펼친 카드 가로 크기 배율을 0.75~1.35 로 자른 뒤 저장합니다 (v1.6.6). */
+    fun setExpandWidthScale(value: Float) {
+        commit { it.putFloat(KEY_EXPAND_WIDTH_SCALE, ExpandedSize.clampWidthFactor(value)) }
+    }
+
+    /** 펼친 카드 세로 크기 배율을 0.75~1.35 로 자른 뒤 저장합니다 (v1.6.6). */
+    fun setExpandHeightScale(value: Float) {
+        commit { it.putFloat(KEY_EXPAND_HEIGHT_SCALE, ExpandedSize.clampHeightFactor(value)) }
+    }
+
+    /** 펼친 가로·세로 크기를 둘 다 v1.6.5 기본(1.00×)으로 되돌립니다 (v1.6.6). */
+    fun resetExpandSize() {
+        commit {
+            it.putFloat(KEY_EXPAND_WIDTH_SCALE, ExpandedSize.DEFAULT_WIDTH_FACTOR)
+            it.putFloat(KEY_EXPAND_HEIGHT_SCALE, ExpandedSize.DEFAULT_HEIGHT_FACTOR)
+        }
     }
 
     fun init(context: Context) {
@@ -654,6 +690,12 @@ object IslandPrefs {
             coverRotation90 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_90),
             coverRotation270 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_270),
             showHoleGuide = p.getBoolean(KEY_SHOW_HOLE_GUIDE, DEFAULT_SHOW_HOLE_GUIDE),
+            expandWidthScale = ExpandedSize.clampWidthFactor(
+                p.getFloat(KEY_EXPAND_WIDTH_SCALE, ExpandedSize.DEFAULT_WIDTH_FACTOR),
+            ),
+            expandHeightScale = ExpandedSize.clampHeightFactor(
+                p.getFloat(KEY_EXPAND_HEIGHT_SCALE, ExpandedSize.DEFAULT_HEIGHT_FACTOR),
+            ),
             cover = ScreenProfile(
                 offsetX = p.getInt("cover_x", ScreenProfile.COVER_DEFAULT.offsetX),
                 offsetY = p.getInt("cover_y", ScreenProfile.COVER_DEFAULT.offsetY),

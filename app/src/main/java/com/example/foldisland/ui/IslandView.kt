@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -261,6 +262,20 @@ fun IslandView(
     val onHoleCenterMeasured: (Float) -> Unit = { centerPx ->
         holeMeasure.setHoleCenter(centerPx, density, publishHoleOffset)
     }
+    // ------------------------------------------------- v1.6.6 실제 내용 폭 실측 (잘림 방지)
+    // [idleContentWidths] 는 글꼴 추정값이라 실제로 그린 내용(이모지 날씨·미니 아이콘·글자 자간 등)보다
+    // 몇~수십 dp 작게 나올 수 있습니다. 그러면 `widthScale` 이 1 이하여도 알약이 실제 내용보다 좁아져
+    // 커버 화면에서 `17:47 + 무음 + 와이파이 꺼짐` 의 오른쪽 아이콘이 카메라 홀 자리에 걸리거나
+    // 오른쪽 배터리 % 가 잘렸습니다(실기기 제보). [IdleStatusCompact] 가 **실제로 배치한** 왼쪽·오른쪽
+    // 내용 폭(dp)을 레이아웃 단계에서 알려 주면, 알약 폭과 홀 자리 계산은 이 실측값을 씁니다.
+    // 추정값은 첫 프레임(실측 오기 전)에만 쓰입니다.
+    var idleNaturalWidths by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val reportIdleContentWidths: (Float, Float) -> Unit = { leftDp, rightDp ->
+        val prev = idleNaturalWidths
+        if (prev == null || abs(prev.first - leftDp) > 0.5f || abs(prev.second - rightDp) > 0.5f) {
+            idleNaturalWidths = leftDp to rightDp
+        }
+    }
     val idleContentWidths = remember(
         idle,
         status?.clock,
@@ -277,13 +292,17 @@ fun IslandView(
         if (snapshot == null || !idle) 0f to 0f
         else measureIdleContentWidths(textMeasurer, density, snapshot, scale, idleThumb != null)
     }
+    // 실측한 내용 폭이 있으면 그 값을 씁니다 — 글꼴 추정 오차로 알약이 내용보다 좁아지지 않게.
+    val measuredIdleWidths = idleNaturalWidths?.takeIf { idleStatus }
+    val idleLeftDp = measuredIdleWidths?.first ?: idleContentWidths.first
+    val idleRightDp = measuredIdleWidths?.second ?: idleContentWidths.second
     // ------------------------------------------------- v1.5.5 가로 길이가 홀을 건드리지 않게
     // 홀 중심이 알약 가운데에서 벗어난 거리(dp) — 내용 폭 차이 + 사용자가 고른 `가로 위치 X`.
     // 폭과 무관한 값이라, 가로 길이를 바꿔도 홀은 화면에서 제자리에 남습니다.
     val estimatedHoleOffsetDp = when {
         idleStatus -> IslandWidth.gapOffsetDp(
-            idleContentWidths.first,
-            idleContentWidths.second,
+            idleLeftDp,
+            idleRightDp,
             scale,
             holeOffsetDp,
         )
@@ -312,8 +331,8 @@ fun IslandView(
     } else {
         minOf(
             IslandWidth.idleWidthDp(
-                leftContentDp = idleContentWidths.first,
-                rightContentDp = idleContentWidths.second,
+                leftContentDp = idleLeftDp,
+                rightContentDp = idleRightDp,
                 scale = scale,
                 screenWidthDp = ui.screenWidthDp,
                 widthScale = widthScale,
@@ -343,18 +362,36 @@ fun IslandView(
         minOf(220.dp * scale * widthScale, compactMaxWidth, fitMaxWidthDp)
     }
     val compactHeight = 36.dp * scale
-    val maxExpandedWidth = (ui.screenWidthDp - 16).coerceAtLeast(200).dp
-    val expandedWidth = minOf(376.dp * scale, maxExpandedWidth)
-    val expandedBaseHeight = when {
+    // ------------------------------------------------- v1.6.6 펼침 카드 크기 조절
+    // 펼친 카드의 가로·세로 크기입니다. v1.6.5 까지는 `min(376dp × scale, 화면폭 − 16dp)` 가로와
+    // 카드 종류별 기본 높이(208~242dp + 답장 칩 34dp) × scale 세로로 고정이었습니다. v1.6.6 부터는
+    // 설정의 `펼침 가로 크기`·`펼침 세로 크기` 배율(0.75×~1.35×, 기본 1.00×)을 각각 곱하고,
+    // 화면 밖으로 나가지 않도록 `화면폭·화면높이 − 16dp` 로 자릅니다([ExpandedSize.box]).
+    // 기본 1.00× 는 v1.6.5 와 정확히 같은 크기입니다.
+    val expandedBaseHeightDp = when {
         // 전자 앨범은 사진이 알약을 꽉 채우도록 조금 더 넓은 확장 크기를 씁니다.
-        albumMode -> 242.dp
-        idleStatus -> if (weather != null) 236.dp else 212.dp
-        compactStatus -> 240.dp
-        else -> 208.dp
+        albumMode -> 242f
+        idleStatus -> if (weather != null) 236f else 212f
+        compactStatus -> 240f
+        else -> 208f
     }
     // 답장 칩 줄이 하나 더 붙는 알림은 그만큼 높입니다.
-    val replyExtra = if (data.mode == IslandMode.NOTIFICATION && data.actions.any { it.isReply }) 34.dp else 0.dp
-    val expandedHeight = (expandedBaseHeight + replyExtra) * scale
+    val replyExtraDp = if (data.mode == IslandMode.NOTIFICATION && data.actions.any { it.isReply }) 34f else 0f
+    val expandedBox = ExpandedSize.box(
+        baseWidthDp = ExpandedSize.BASE_WIDTH_DP,
+        baseHeightDp = expandedBaseHeightDp + replyExtraDp,
+        scale = scale,
+        widthFactor = ui.expandWidthScale,
+        heightFactor = ui.expandHeightScale,
+        screenWidthDp = ui.screenWidthDp,
+        screenHeightDp = ui.screenHeightDp,
+    )
+    val expandedWidth = expandedBox.widthDp.dp
+    val expandedHeight = expandedBox.heightDp.dp
+    // v1.6.6: 펼친 내용(글자·아이콘·여백)의 배율 — 사용자가 **줄인 비율만큼만** 비례해 줄입니다.
+    // 기본 1.00× 이면 v1.6.5 와 같은 `scale` 그대로이고, 키울 때는 내용은 그대로 두고 카드 여백이
+    // 넓어집니다. 줄여도 내용이 함께 작아져 글자가 겹치거나 잘리지 않습니다.
+    val expandedContentScale = expandedBox.contentScale
 
     // Idle 알약은 좌우 내용 폭이 달라서 카메라 홀 자리가 알약 가운데가 아닙니다.
     // 이만큼 옮겨 주면 30dp 홀이 실제 카메라 홀에 정확히 앉습니다(펼친 화면은 0).
@@ -742,6 +779,7 @@ fun IslandView(
                     idleStatus = idleStatus,
                     holeOffsetDp = holeOffsetDp,
                     onHoleCenterMeasured = onHoleCenterMeasured,
+                    onIdleContentWidthsMeasured = reportIdleContentWidths,
                     onOpenAlbum = onOpenAlbum,
                 )
             }
@@ -768,23 +806,23 @@ fun IslandView(
                         // 전자 앨범: 사진이 알약을 꽉 채우고, 10초마다 다음 사진으로 넘어갑니다.
                         AlbumExpanded(
                             data = data,
-                            scale = scale,
+                            scale = expandedContentScale,
                             onStep = onAlbumStep,
                             onClose = { onAction(IslandAction.CLOSE) },
                         )
                     } else if (idleStatus && expandedStatus != null) {
-                        IdleStatusExpanded(expandedStatus, scale, onAction)
+                        IdleStatusExpanded(expandedStatus, expandedContentScale, onAction)
                     } else {
-                        ExpandedContent(data, scale, onAction, onReply, onNotificationAction)
+                        ExpandedContent(data, expandedContentScale, onAction, onReply, onNotificationAction)
                     }
                     if (!albumMode && ui.itemCount >= 2) {
                         PageDots(
                             count = ui.itemCount,
                             index = ui.activeIndex,
-                            scale = scale,
+                            scale = expandedContentScale,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 7.dp * scale),
+                                .padding(bottom = 7.dp * expandedContentScale),
                         )
                     }
                 }
@@ -1151,6 +1189,8 @@ private fun CollapsedPillContent(
      * 글꼴·아이콘 폭 추정으로는 몇 dp 어긋났기 때문에, 그려진 배치에서 직접 재어 그 값을 씁니다.
      */
     onHoleCenterMeasured: ((Float) -> Unit)? = null,
+    /** v1.6.6: Idle 상태에서 실제로 배치한 왼쪽·오른쪽 내용의 자연 폭(dp)을 알려 줍니다. */
+    onIdleContentWidthsMeasured: ((Float, Float) -> Unit)? = null,
     onOpenAlbum: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -1163,6 +1203,7 @@ private fun CollapsedPillContent(
                     thumb = data.photoThumb,
                     holeOffsetDp = holeOffsetDp,
                     onHoleCenterMeasured = onHoleCenterMeasured,
+                    onContentWidthsMeasured = onIdleContentWidthsMeasured,
                     onOpenAlbum = onOpenAlbum,
                 )
             }
@@ -1217,7 +1258,8 @@ private const val HOLE_MEASURE_TOLERANCE_DP = 12f
 @Composable
 private fun HoleOffsetSpacer(holeOffsetDp: Float, beforeHole: Boolean) {
     val amount = if (beforeHole) holeOffsetDp else -holeOffsetDp
-    if (amount > 0.01f) Spacer(Modifier.width((2f * amount).dp))
+    // v1.6.6: 0 일 때도 항상 자리(0dp)를 내어 [IdleStatusCompact] 의 커스텀 Layout 자식 순서를 일정하게.
+    Spacer(Modifier.width((2f * maxOf(amount, 0f)).dp))
 }
 
 /**
@@ -1908,6 +1950,9 @@ private fun measureIdleContentWidths(
             fontSize = (fontSizeSp * scale).sp,
             fontWeight = weight,
             fontFamily = if (mono) FontFamily.Monospace else null,
+            // v1.6.6: 실제 `Text` 는 MaterialTheme 의 bodyLarge 에서 자간 0.5sp 를 물려받습니다.
+            // 추정에 빠뜨리면 5글자 시계에서 2.5dp, 날씨·배터리까지 5dp 이상 작게 잽니다.
+            letterSpacing = 0.5.sp,
         )
         val layout = measurer.measure(
             text = AnnotatedString(text),
@@ -1960,73 +2005,95 @@ private fun IdleStatusCompact(
     thumb: Bitmap? = null,
     holeOffsetDp: Float = 0f,
     onHoleCenterMeasured: ((Float) -> Unit)? = null,
+    /** v1.6.6: 실제로 배치한 왼쪽·오른쪽 내용의 자연 폭(dp) — 알약 폭·홀 자리를 이 값으로 맞춥니다. */
+    onContentWidthsMeasured: ((Float, Float) -> Unit)? = null,
     onOpenAlbum: () -> Unit = {},
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = (IslandWidth.IDLE_SIDE_PADDING_DP * scale).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 바깥 여유(전체 IDLE_SLACK_DP 의 절반). 남는 폭을 모두 여기서 먹으므로
-        // 글꼴 측정이 몇 dp 빗나가도 시계·배터리 글자가 잘리지 않습니다.
-        Spacer(Modifier.weight(1f))
-        // 왼쪽: 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
-        //    **바깥쪽(왼쪽 끝)이 아니라 카메라 홀 쪽으로 붙습니다** — 빈 검은 공간이 가운데에
-        //    남지 않게 하는 v1.3.2 배치 그대로, 폭은 글자 폭을 잰 값 그대로 씁니다.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ClockCluster(status, scale, fontSize = 13f)
-            if (status.needsSoundIcon) {
-                Spacer(Modifier.width(4.dp * scale))
-                StatusGlyph(
-                    glyph = if (status.soundMode == SoundMode.VIBRATE) MiniGlyph.VIBRATE else MiniGlyph.SILENT,
-                    size = 11.dp * scale,
-                    color = if (status.soundMode == SoundMode.VIBRATE) Amber else Color.White.copy(alpha = 0.78f),
-                )
+    // v1.6.6: 고정된 알약 폭 안에서 Row 로 배치하면 내용이 폭보다 넓을 때 뒤쪽(오른쪽) 내용이
+    // 잘리고, 홀 자리도 밀렸습니다(실기기 제보: 커버 화면에서 `17:47 + 무음 + 와이파이 꺼짐` 잘림).
+    // 이제 **자식 셋을 제한 없이 먼저 재어** 실제 자연 폭(왼쪽·오른쪽)을 알려 주고, 남는 폭은
+    // 양쪽 에게 똑같이 나눠줘 예전과 같은 가운데 정렬 배치를 만듭니다.
+    val sidePaddingPx = with(LocalDensity.current) {
+        (IslandWidth.IDLE_SIDE_PADDING_DP * scale).dp.roundToPx()
+    }
+    Layout(
+        content = {
+            // 왼쪽: 시각 + 필요할 때만 미니 아이콘(진동/무음, Wi-Fi 꺼짐/비행기 모드)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ClockCluster(status, scale, fontSize = 13f)
+                if (status.needsSoundIcon) {
+                    Spacer(Modifier.width(4.dp * scale))
+                    StatusGlyph(
+                        glyph = if (status.soundMode == SoundMode.VIBRATE) MiniGlyph.VIBRATE else MiniGlyph.SILENT,
+                        size = 11.dp * scale,
+                        color = if (status.soundMode == SoundMode.VIBRATE) Amber else Color.White.copy(alpha = 0.78f),
+                    )
+                }
+                if (status.needsConnectionIcon) {
+                    Spacer(Modifier.width(4.dp * scale))
+                    StatusGlyph(
+                        glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
+                        size = 11.dp * scale,
+                        color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
+                    )
+                }
             }
-            if (status.needsConnectionIcon) {
-                Spacer(Modifier.width(4.dp * scale))
-                StatusGlyph(
-                    glyph = if (status.airplaneMode) MiniGlyph.AIRPLANE else MiniGlyph.WIFI_OFF,
-                    size = 11.dp * scale,
-                    color = if (status.airplaneMode) Amber else Color.White.copy(alpha = 0.78f),
-                )
+            // 카메라 홀 자리 — Compact 와 같은 30dp 를 비우고, v1.3.7 부터는 사용자가 고른 만큼 옮깁니다.
+            // v1.5.5: 그려진 자리를 재어 알려 주어 실제 홀과 어긋나지 않습니다.
+            // Box 로 감싸 자식 수를 하나로 고정합니다(HoleOffsetSpacer 유무룰 몸외로).
+            Box { CameraGapSpacer(scale, holeOffsetDp, onHoleCenterMeasured) }
+            // 오른쪽: 전자 앨범 썸네일 · 날씨 · 배터리 % (충전 중이면 초록 ⚡)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                if (thumb != null) {
+                    // 전자 앨범 미니 썸네일 — 카메라 홀(가운데 30dp)을 피해 오른쪽 날씨·배터리 앞에 놓습니다.
+                    AlbumThumb(thumb, size = 18.dp * scale, onClick = onOpenAlbum)
+                    Spacer(Modifier.width(5.dp * scale))
+                }
+                if (status.hasWeather) {
+                    // 날씨 글자는 제 너비만큼 먼저 그리고, 잘리지 않도록 절대 말줄임(...)을 쓰지 않습니다.
+                    // (v1.1.1 까지는 weight(1f) 상자 안에서 Ellipsis 라 충전 번개가 들어오면 '1...' 로 잘렸습니다.)
+                    Text(
+                        text = status.weatherText,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = (12f * scale).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                    Spacer(Modifier.width(6.dp * scale))
+                }
+                BatteryCluster(status, scale, fontSize = 12f)
             }
+        },
+    ) { measurables, constraints ->
+        // ① 자식 셋을 **제한 없이** 재어 자연 폭을 얻습니다 — 알약 폭이 좁아도 잘리지 않습니다.
+        val left = measurables[0].measure(Constraints())
+        val gap = measurables[1].measure(Constraints())
+        val right = measurables[2].measure(Constraints())
+        // ② 실제 내용 폭을 알려 줍니다(추정값 대신 이 값으로 알약 폭·홀 자리를 계산).
+        onContentWidthsMeasured?.invoke(left.width / density, right.width / density)
+
+        val naturalWidthPx = sidePaddingPx * 2 + left.width + gap.width + right.width
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else naturalWidthPx
+        val heightPx = if (constraints.hasBoundedHeight) {
+            constraints.maxHeight
+        } else {
+            maxOf(left.height, gap.height, right.height)
         }
-        // 카메라 홀 자리 — Compact 와 같은 30dp 를 비우고, v1.3.7 부터는 사용자가 고른 만큼 옮깁니다.
-        // v1.5.5: 그려진 자리를 재어 알려 주어 실제 홀과 어긋나지 않습니다.
-        CameraGapSpacer(scale, holeOffsetDp, onHoleCenterMeasured)
-        // 오른쪽: 날씨 + 배터리 % (충전 중이면 초록 ⚡) — 홀 쪽으로 붙이고, 남는 폭은
-        // 양 끝 Spacer 가 가져갑니다(측정 오차는 바깥 여백 쪽으로만 밀리게).
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start,
-        ) {
-            if (thumb != null) {
-                // 전자 앨범 미니 썸네일 — 카메라 홀(가운데 30dp)을 피해 오른쪽 날씨·배터리 앞에 놓습니다.
-                AlbumThumb(thumb, size = 18.dp * scale, onClick = onOpenAlbum)
-                Spacer(Modifier.width(5.dp * scale))
-            }
-            if (status.hasWeather) {
-                // 날씨 글자는 제 너비만큼 먼저 그리고, 잘리지 않도록 절대 말줄임(...)을 쓰지 않습니다.
-                // (v1.1.1 까지는 weight(1f) 상자 안에서 Ellipsis 라 충전 번개가 들어오면 '1...' 로 잘렸습니다.)
-                Text(
-                    text = status.weatherText,
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = (12f * scale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                )
-                Spacer(Modifier.width(6.dp * scale))
-            }
-            BatteryCluster(status, scale, fontSize = 12f)
+        // ③ 남는 폭은 예전 양끝 Spacer(weight 1f) 와 같이 양쪽에 반씩 나눠줍니다 — 내용은 가운데 정렬.
+        val slack = (widthPx - naturalWidthPx).coerceAtLeast(0)
+        val startX = sidePaddingPx + slack / 2
+        val gapX = startX + left.width
+        val rightX = gapX + gap.width
+        layout(widthPx, heightPx) {
+            left.placeRelative(startX, ((heightPx - left.height) / 2).coerceAtLeast(0))
+            gap.placeRelative(gapX, ((heightPx - gap.height) / 2).coerceAtLeast(0))
+            right.placeRelative(rightX, ((heightPx - right.height) / 2).coerceAtLeast(0))
         }
-        // 반대쪽 바깥 여유(나머지 절반).
-        Spacer(Modifier.weight(1f))
     }
 }
 
