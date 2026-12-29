@@ -942,9 +942,9 @@ private fun MiniBubbleSlot(
 /**
  * 떨어진 미니 원 하나 — 알약과 같은 리얼 블랙·같은 테두리로 '형제'처럼 보입니다.
  *
- * 나타날 때 펼침 스프링(0.55/250, v1.6.1)으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의
+ * 나타날 때 펼침 스프링(0.55/145, v1.6.2)으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의
  * 아이콘으로 새로 튑니다. 사라질 때([leaving])는 같은 스프링으로 1 → 0.45 로 쫀득하게 작아지며
- * 200ms 페이드로 빠집니다.
+ * 260ms 페이드로 빠집니다.
  */
 @Composable
 private fun MiniBubbleCircle(
@@ -969,7 +969,7 @@ private fun MiniBubbleCircle(
     )
     val fade by animateFloatAsState(
         targetValue = if (leaving) 0f else if (born) 1f else 0f,
-        animationSpec = tween(if (leaving) IslandMotion.MINI_BUBBLE_EXIT_FADE_MS else 110),
+        animationSpec = tween(if (leaving) IslandMotion.MINI_BUBBLE_EXIT_FADE_MS else 145),
         label = "miniBubbleFade",
     )
     Box(

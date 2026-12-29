@@ -141,20 +141,20 @@ class IslandMotionTest {
     // ------------------------------------------------------- 카드와 같은 움직임
 
     @Test
-    fun `알약과 알림 카드는 펼침 스프링 0_55 과 250 을 쓴다`() {
+    fun `알약과 알림 카드는 펼침 스프링 0_55 와 145 를 쓴다`() {
         assertEquals(0.55f, IslandMotion.EXPAND_DAMPING_RATIO, 0.0001f)
-        assertEquals(250f, IslandMotion.EXPAND_STIFFNESS, 0.0001f)
+        assertEquals(145f, IslandMotion.EXPAND_STIFFNESS, 0.0001f)
     }
 
     @Test
-    fun `접힘 스프링은 0_60 과 300 으로 펼침보다 단단하다`() {
+    fun `접힘 스프링은 0_60 과 175 로 펼침보다 단단하다`() {
         assertEquals(0.60f, IslandMotion.COLLAPSE_DAMPING_RATIO, 0.0001f)
-        assertEquals(300f, IslandMotion.COLLAPSE_STIFFNESS, 0.0001f)
+        assertEquals(175f, IslandMotion.COLLAPSE_STIFFNESS, 0.0001f)
         assertTrue(IslandMotion.COLLAPSE_DAMPING_RATIO > IslandMotion.EXPAND_DAMPING_RATIO)
         assertTrue(IslandMotion.COLLAPSE_STIFFNESS > IslandMotion.EXPAND_STIFFNESS)
-        // v1.6.0(520/600)보다 훨씬 여유 있는 박자입니다.
-        assertTrue(IslandMotion.EXPAND_STIFFNESS < 520f)
-        assertTrue(IslandMotion.COLLAPSE_STIFFNESS < 600f)
+        // v1.6.1(250/300)·v1.6.0(520/600)보다 더 여유 있는 박자입니다.
+        assertTrue(IslandMotion.EXPAND_STIFFNESS < 250f)
+        assertTrue(IslandMotion.COLLAPSE_STIFFNESS < 300f)
     }
 
     // --------------------------------------- v1.4.1 서랍 = 카드와 같은 몸통
@@ -174,7 +174,7 @@ class IslandMotionTest {
     fun `서랍도 알약·카드와 같은 스프링을 쓴다`() {
         // v1.4.0 까지 있던 서랍 전용 스프링(감쇠비 1.0)·별도 높이 애니메이션을 없애고,
         // 몸통 하나가 카드와 같은 스프링으로 자라고 접히도록 통일했습니다.
-        // v1.6.1 부터는 펼침(0.55/250)과 접힘(0.60/300) 두 스프링을 방향에 따라 씁니다.
+        // v1.6.1 부터 펼침·접힘 두 스프링을 방향에 따라 쓰고, v1.6.2 는 강성만 낮췄습니다(0.55/145 · 0.60/175).
         assertEquals(IslandMotion.specFor(expanding = true).dampingRatio, IslandMotion.EXPAND_DAMPING_RATIO, 0.0001f)
         assertEquals(IslandMotion.specFor(expanding = true).stiffness, IslandMotion.EXPAND_STIFFNESS, 0.0001f)
         assertEquals(IslandMotion.specFor(expanding = false).dampingRatio, IslandMotion.COLLAPSE_DAMPING_RATIO, 0.0001f)
@@ -182,15 +182,15 @@ class IslandMotionTest {
     }
 
     @Test
-    fun `서랍 내용은 카드처럼 140ms 늦게 320ms 동안 나타나고 140ms 만에 빠진다`() {
-        assertEquals(320, IslandMotion.CONTENT_FADE_IN_MS)
-        assertEquals(140, IslandMotion.CONTENT_FADE_IN_DELAY_MS)
-        assertEquals(140, IslandMotion.CONTENT_FADE_OUT_MS)
-        assertEquals(240, IslandMotion.COLLAPSED_FADE_IN_MS)
-        assertEquals(130, IslandMotion.COLLAPSED_FADE_OUT_MS)
-        // v1.6.1: 미니 원도 길어진 스프링 박자를 따라 320ms 자리를 지키고 200ms 페이드로 빠집니다.
-        assertEquals(320L, IslandMotion.MINI_BUBBLE_EXIT_MS)
-        assertEquals(200, IslandMotion.MINI_BUBBLE_EXIT_FADE_MS)
+    fun `서랍 내용은 카드처럼 185ms 늦게 420ms 동안 나타나고 185ms 만에 빠진다`() {
+        assertEquals(420, IslandMotion.CONTENT_FADE_IN_MS)
+        assertEquals(185, IslandMotion.CONTENT_FADE_IN_DELAY_MS)
+        assertEquals(185, IslandMotion.CONTENT_FADE_OUT_MS)
+        assertEquals(315, IslandMotion.COLLAPSED_FADE_IN_MS)
+        assertEquals(170, IslandMotion.COLLAPSED_FADE_OUT_MS)
+        // v1.6.2: 미니 원도 더 느려진 스프링 박자를 따라 420ms 자리를 지키고 260ms 페이드로 빠집니다.
+        assertEquals(420L, IslandMotion.MINI_BUBBLE_EXIT_MS)
+        assertEquals(260, IslandMotion.MINI_BUBBLE_EXIT_FADE_MS)
     }
 
     @Test
@@ -206,16 +206,16 @@ class IslandMotionTest {
     fun `펼침 스프링은 목표를 한 번 12_6퍼센트 넘었다 앉는다`() {
         val spec = IslandMotion.specFor(expanding = true)
         assertEquals(0.1263f, spec.overshootFraction, 0.001f)
-        // 첫 정점은 약 238ms — v1.6.0(176ms, 8.35%)보다 느리고 탄력 있습니다.
-        assertEquals(238f, spec.firstPeakMs, 2f)
+        // 첫 정점은 약 312ms — v1.6.1(238ms)보다 한 박자 더 천천히, 탄성(12.63%)은 그대로입니다.
+        assertEquals(312f, spec.firstPeakMs, 2f)
         // 151 → 344dp 카드 폭: 정점에서 344 + 24.4dp = 368.4dp 까지 넘습니다.
         val valueAtPeak = IslandMotion.springValue(151f, 344f, spec, spec.firstPeakMs)
         assertEquals(368.4f, valueAtPeak, 0.5f)
         // 높이 32 → 236dp 도 정점에서 261.8dp 까지 넘습니다.
         val heightAtPeak = IslandMotion.springValue(32f, 236f, spec, spec.firstPeakMs)
         assertEquals(261.8f, heightAtPeak, 0.6f)
-        // 안착: 700ms 뒤에는 목표에 1dp 안으로 들어와 있습니다.
-        assertEquals(344f, IslandMotion.springValue(151f, 344f, spec, 700f), 1f)
+        // 안착: 900ms 뒤에는 목표에 1dp 안으로 들어와 있습니다(v1.6.1 은 700ms).
+        assertEquals(344f, IslandMotion.springValue(151f, 344f, spec, 900f), 1f)
     }
 
     @Test
@@ -223,7 +223,7 @@ class IslandMotionTest {
         val expand = IslandMotion.specFor(expanding = true)
         val collapse = IslandMotion.specFor(expanding = false)
         assertEquals(0.0948f, collapse.overshootFraction, 0.001f)
-        assertEquals(227f, collapse.firstPeakMs, 2f)
+        assertEquals(297f, collapse.firstPeakMs, 2f)
         // 오버슈트·언더슈트 깊이: 펼침(12.63%)보다 접힘(9.48%)이 조금 얌전합니다.
         assertTrue(collapse.overshootFraction < expand.overshootFraction)
         // 344 → 151dp 로 접힐 때 정점에서 151 - 18.3dp = 132.7dp 까지 줄었다 돌아옵니다(클램프 전 원래 스프링 값).
@@ -235,16 +235,18 @@ class IslandMotionTest {
     }
 
     @Test
-    fun `스프링이 멈추는 시간은 접힘 590ms 안쪽이고 창 정착 시간과 맞다`() {
+    fun `스프링이 멈추는 시간은 접힘 780ms 안쪽이고 창 정착 시간과 맞다`() {
         val collapseSettle = IslandMotion.settleMs(IslandMotion.specFor(expanding = false), 200f)
         val expandSettle = IslandMotion.settleMs(IslandMotion.specFor(expanding = true), 200f)
-        assertTrue("접힘 정착 ${collapseSettle}ms ≈ 577ms", kotlin.math.abs(collapseSettle - 577L) <= 2L)
-        assertTrue("펼침 정착 ${expandSettle}ms ≈ 689ms", kotlin.math.abs(expandSettle - 689L) <= 2L)
-        assertEquals(590L, IslandMotion.COLLAPSE_SETTLE_MS)
+        assertTrue("접힘 정착 ${collapseSettle}ms ≈ 755ms", kotlin.math.abs(collapseSettle - 755L) <= 2L)
+        assertTrue("펼침 정착 ${expandSettle}ms ≈ 905ms", kotlin.math.abs(expandSettle - 905L) <= 2L)
+        assertEquals(780L, IslandMotion.COLLAPSE_SETTLE_MS)
         assertTrue(IslandMotion.COLLAPSE_SETTLE_MS >= collapseSettle)
         // 창(터치 영역)을 줄이는 시점([OverlayWindowPolicy.SHRINK_SETTLE_MS])이 접힘 종료와 같습니다.
         assertEquals(IslandMotion.COLLAPSE_SETTLE_MS, com.example.foldisland.OverlayWindowPolicy.SHRINK_SETTLE_MS)
-        // v1.6.0 접힘(0.70/600, 정착 350ms)보다 느려졌습니다.
+        // v1.6.1 접힘(0.60/300, 정착 577ms)보다 느려졌습니다.
+        assertTrue(IslandMotion.settleMs(IslandMotion.SpringSettings(0.60f, 300f), 200f) < collapseSettle)
+        // v1.6.0 접힘(0.70/600, 정착 350ms)보다도 느려졌습니다.
         assertTrue(IslandMotion.settleMs(IslandMotion.SpringSettings(0.70f, 600f), 200f) < collapseSettle)
     }
 
