@@ -40,7 +40,7 @@ import kotlin.math.min
  */
 @Composable
 fun RainbowPillRim(
-    cornerRadiusDp: Float,
+    cornerRadiusDp: () -> Float,
     pulseAt: Long,
     pulseEnabled: Boolean,
     musicEnabled: Boolean,
@@ -128,10 +128,13 @@ fun RainbowPillRim(
 
     if (musicLevel <= 0.004f && pulseLevel <= 0.004f) return
 
+    // v1.6.5: 곡률은 **그리는 순간** 읽습니다 — 몸통 모서리 곡률 스프링이 매 프레임 바뀌어도
+    // 이 컴포저블이 재구성되지 않고, 빛이 도는 동안에만 그림만 다시 그립니다.
     Canvas(modifier) {
+        val radiusDp = cornerRadiusDp()
         if (musicLevel > 0.004f) {
             drawRainbowRing(
-                cornerRadiusDp = cornerRadiusDp,
+                cornerRadiusDp = radiusDp,
                 phase = musicPhase,
                 level = musicLevel,
                 comet = false,
@@ -141,14 +144,14 @@ fun RainbowPillRim(
         if (pulseLevel > 0.004f) {
             // 둘레 전체를 옅게 깐 뒤, 밝은 혜성 하나가 그 위를 돕니다.
             drawRainbowRing(
-                cornerRadiusDp = cornerRadiusDp,
+                cornerRadiusDp = radiusDp,
                 phase = pulsePhase,
                 level = pulseLevel,
                 comet = false,
                 rimAlpha = RainbowBorder.PULSE_RIM_ALPHA,
             )
             drawRainbowRing(
-                cornerRadiusDp = cornerRadiusDp,
+                cornerRadiusDp = radiusDp,
                 phase = pulsePhase,
                 level = pulseLevel,
                 comet = true,

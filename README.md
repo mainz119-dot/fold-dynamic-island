@@ -85,10 +85,12 @@
   세로 2dp(32→30dp = 카메라 홀 높이)까지만 더 줄어들게 막습니다. 창에는 목표 크기만 알려 주며, **v1.6.4**
   에서는 v1.6.2 와 같은 `WRAP_CONTENT` 창 동작으로 돌아갔습니다(v1.6.3 의 고정 스테이지 방식은 펼치고 접을 때
   위치가 튀어 되돌림).
-- **모션 끊김 개선 시도 (v1.6.3) → 되돌림 (v1.6.4)**: v1.6.2 실기기 피드백 “속도·탄성은 마음에 드는데 동작 사이에 약간 끊기는 느낌”을
+- **모션 끊김 개선 시도 (v1.6.3) → 되돌림 (v1.6.4) → 안전한 부분만 재적용 (v1.6.5)**: v1.6.2 실기기 피드백 “속도·탄성은 마음에 드는데 동작 사이에 약간 끊기는 느낌”을
   잡으려 v1.6.3 에서 지연 읽기·펼친 내용 고정 배치·고정 스테이지·창 지연 축소를 넣었으나, 실기기에서 펼치고 접을 때
   다른 위치로 갔다가 순간이동으로 원래 자리로 오는 현상이 생겨 **스테이지·지연 읽기 관련 변경을 모두 v1.6.2 기준으로 되돌렸습니다**.
-  v1.6.3 에서 안전하게 검증된 **내용 전환 120ms 겹침**(`CONTENT_FADE_IN_DELAY_MS` 185 → 120)과 접근성 꺼짐 알림 보완만 남았습니다.
+  v1.6.3 에서 안전하게 검증된 **내용 전환 120ms 겹침**(`CONTENT_FADE_IN_DELAY_MS` 185 → 120)과 접근성 꺼짐 알림 보완만 남겼고,
+  **v1.6.5** 에서는 v1.6.4 의 창 크기·위치 계산(`WRAP_CONTENT` 창)을 100% 그대로 둔 채 순수 UI/성능 최적화 2가지
+  (스프링 값 지연 읽기 · 펼친 내용 고정 박스 리플로우 방지)만 다시 적용했습니다.
 - **접근성 꺼짐 원탭 복구 알림 (v1.5.9 → v1.6.3 보완)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
   접근성 서비스(`IslandAccessibilityService`) 연결이 끊겨 일반 오버레이로 폴백되는 문제를 위해,
   아일랜드가 켜져 있는데 접근성이 끊긴 채 2초 넘게 이어지면 **"접근성 오버레이가 꺼졌어요 — 탭해서
@@ -344,6 +346,32 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.5 변경
+
+### v1.6.4 모션·창 위치 위에 안전한 최적화만 재적용 (버벅임 개선)
+- **요청**: v1.6.4 의 위치·모션에 만족하면서 “약간의 버벅임”을 개선해 달라는 승인(`"응"`).
+- **원칙**: v1.6.3(`21168be0`)에서 순간이동을 유발했던 **창 크기 고정/지연 축소(스테이지 박스)** 는 절대 넣지 않고,
+  v1.6.4(`46a94906`)의 창 크기·컷아웃 위치 계산 위에 **순수 UI/성능 최적화 2가지**만 옮겼습니다.
+- **① 스프링 값 지연 읽기 — 리컴포지션 제거 (`ui/IslandView.kt`, `ui/RainbowRim.kt`)**
+  - `widthAnim.value`·`heightAnim.value`·`radiusAnim.value` 를 `IslandView` 컴포지션 본문에서 직접 읽지 않고 지연 단계에서만 읽습니다:
+    몸통 크기 `Modifier.islandBodySize`(측정 람다 `Modifier.layout`) · 모서리 클립·접힘 스케일 탄성 `Modifier.islandBodyLayer`(`graphicsLayer` 블록) ·
+    배경·테두리 `Modifier.islandBodyChrome`(`drawBehind`·`drawWithContent`) · 접힌 알약 내용 폭 `Modifier.islandCollapsedPillBox`(측정 람다) ·
+    무지개 테두리 곡률 `RainbowPillRim(cornerRadiusDp = { … })` · 홀 가이드 원은 그리는 순간의 폭.
+  - 홀 실측은 `HoleMeasure` 로 분리 — 알약 중심·홀 중심의 절대 X(px)는 레이아웃 콜백에서만 기억하고(상태 아님),
+    차이(홀 어긋남, dp)가 **0.3dp 이상 변할 때만** 상태를 갱신합니다.
+- **② 펼친 내용 리플로우 방지 (`ui/IslandView.kt`)**
+  - 카드·앨범 내용을 **펼친 최종 크기**(`expandedWidth`×`expandedHeight`)로 한 번만 측정·배치하는 고정 박스
+    `Modifier.islandFixedContentBox` 에 넣고 몸통 레이어 클립으로 잘라 보여 줍니다 — 애니메이션 중 매 프레임 줄바꿈·`weight` 재계산이 사라집니다.
+- **변경하지 않은 것 (v1.6.4 그대로)**:
+  - `IslandOverlayService.kt`·`ui/CutoutPlacement.kt`·`ui/IslandMotion.kt`·`IslandAccessibilityService.kt`·`AccessibilityAlertPolicy.kt` — `git diff 46a94906` 없음.
+  - 창 크기(`widthPx`/`heightPx`)와 컷아웃 위치 계산(`targetXFor` 등), `islandStageBox`·`expandHeadroomDp`·`stageWidthDp`·지연 축소 없음.
+  - 스프링 물리(펼침 0.55/145, 접힘 0.60/175, 접힘 스케일 0.95), `CONTENT_FADE_IN_DELAY_MS = 120`, 접근성 꺼짐 알림 누락 보완.
+- **검증**: 단위 테스트 **357개** 전부 통과, `lintDebug` 오류 0(경고 17·정보 5 — v1.6.4 와 같음), `assembleDebug` 성공,
+  `apksigner verify` 통과(같은 debug 키 SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 42`, `versionName = "1.6.5"` → `downloads/fold-dynamic-island-v1.6.5.apk`
+  (10,045,556 bytes, SHA-256 `6f9c0c31d82a94b91a0f9b4da1f9300d8074eb7d3786a7bad0a0b58b2f14723c`).
+- **실기기 확인은 아직 없습니다** — 설치 후 펼침·접힘 체감 확인 필요.
 
 ## v1.6.4 변경
 
