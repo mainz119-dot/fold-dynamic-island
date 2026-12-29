@@ -79,16 +79,25 @@
   스냅-바운스, 첫 정점 약 297ms, 약 0.75초에 멈춥니다(v1.6.2: 탄성은 v1.6.1 그대로, 강성만 낮춰 약 1.31배 느리게).
   접힘 끝자락에는 표시 크기 클램프가 가리던 바운스를
   몸통 전체 `graphicsLayer` 스케일 탄성(1 → 0.95 → 1)으로 옮겨 내용 잘림 없이 통통 튀게 했습니다(v1.6.1).
-  폭·높이·모서리 곡률이 함께 스프링하고 내용은 교차 페이드(420ms·185ms 지연 / 185ms, v1.6.2)됩니다. 가로모드 옆면
+  폭·높이·모서리 곡률이 함께 스프링하고 내용은 교차 페이드(420ms·120ms 지연 / 185ms, v1.6.3)됩니다. 가로모드 옆면
   세로 기둥도 같은 물리(기둥에서 카드로 스프링으로 부풀기 · 접힐 때 스프링 등장)를 씁니다. 오버슈트로 창이
   화면 끝에서 잘리지 않도록 **표시 크기만** 화면 양끝 2dp 여유 안에서 자르고, 접힐 때는 알약보다 가로 3dp·
-  세로 2dp(32→30dp = 카메라 홀 높이)까지만 더 줄어들게 막습니다. 창에는 지금처럼 목표 크기만 알려 주어
-  애니메이션 중 창을 다시 잡지 않습니다.
-- **접근성 꺼짐 원탭 복구 알림 (v1.5.9)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
+  세로 2dp(32→30dp = 카메라 홀 높이)까지만 더 줄어들게 막습니다. 창에는 목표 크기만 알려 주고, **v1.6.3**
+  부터는 몸통을 감싸는 고정 스테이지 위에서 스프링을 그려 애니메이션 중 창이 프레임마다 다시 잡히지 않습니다.
+- **모션 끊김 개선 (v1.6.3)**: v1.6.2 실기기 피드백 “속도·탄성은 마음에 드는데 동작 사이에 약간 끊기는 느낌”을
+  잡았습니다 — ① 스프링 값을 컴포지션에서 읽어 매 프레임 `IslandView` 전체가 재구성되던 것(측정·레이어·그리기
+  단계로 지연 읽기), ② 펼친 카드 내용이 자라는 몸통 폭에 맞춰 매 프레임 줄바꿈이 다시 계산되던 리플로우(펼친 최종
+  크기로 한 번 배치하고 몸통 클립으로 가림), ③ `WRAP_CONTENT` 창이 몸통 크기를 따라 매 프레임 다시 배치되던 것
+  (오버슈트까지 담는 **고정 스테이지**를 두고 스프링이 멈춘 뒤에만 목표 크기로 한 번 줄임), ④ 내용 전환의 15ms
+  빈 틈(펼친 내용 페이드 인 지연 185 → 120ms). 속도(145/175)·탄성(0.55/0.60, 접힘 스케일 0.95)은 그대로입니다.
+- **접근성 꺼짐 원탭 복구 알림 (v1.5.9 → v1.6.3 보완)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
   접근성 서비스(`IslandAccessibilityService`) 연결이 끊겨 일반 오버레이로 폴백되는 문제를 위해,
   아일랜드가 켜져 있는데 접근성이 끊긴 채 2초 넘게 이어지면 **"접근성 오버레이가 꺼졌어요 — 탭해서
   바로 다시 켜기"** 알림을 **한 번만** 띄웁니다. 알림을 탭하면 접근성 설정이 바로 열리고, 다시
   연결되면 알림이 저절로 사라집니다. 새 설치 직후나 앱에서 아일랜드를 끈 뒤에는 알리지 않습니다.
+  **v1.6.3** 부터는 끊김 시각도 저장소에 기록해 프로세스가 재시작돼도 확인 시간이 이어지고, 알림을 실제로
+  띄운 뒤에만 가드를 닫으며(권한·알림 꺼짐이면 다음 tick 에서 재시도), 잠깐 붙었다 끊기는 ‘튐’으로는 확인
+  시간이 초기화되지 않습니다.
   설정의 `접근성 꺼짐 알림`(기본 ON)으로 끌 수 있습니다.
 - **회전 각도별 위치 (v1.5.2)**: 메인 화면의 `0° 세로` · `90° 왼쪽` · `270° 오른쪽` 위치를 **각도마다
   따로** 저장합니다. 각도 칩을 고른 뒤 **세로 위치(Y, ±200dp)** · **가장자리 여백(±40dp)** · **카메라 홀 자리
@@ -122,7 +131,7 @@
 | **접근성 꺼짐 원탭 복구 알림 (v1.5.9)** — 접근성 연결이 2초 넘게 끊긴 채면 고우선 채널로 한 번만 알림, 탭 → `ACTION_ACCESSIBILITY_SETTINGS`(폴백: 앱 설정 → 시스템 설정), 재연결 시 자동 취소·가드 리셋. 새 설치·아일랜드 끄기·토글 끄기는 오탐 없음 | `AccessibilityAlertPolicy.kt`, `IslandOverlayService.evaluateAccessibilityDrop()`, `IslandAccessibilityService.onServiceConnected()`, `MainActivity.handleAccessibilityAlertIntent()`, `IslandPrefs.remindAccessibilityDrop` |
 | 기본 상태 기기 상태 읽기 (시계·배터리·날씨·Wi-Fi·소리·알람·비행기 모드) | `SystemStatusMonitor.kt` |
 | 퀵 타이머(1분/5분/정지, +1분) | `IslandOverlayService` |
-| **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행. **v1.4.1**: 알약 아래 별도 패널을 없애고 알림 카드와 **같은 몸통**을 같은 스프링으로 자라게 함(내용은 185ms 늦게 420ms 페이드, v1.6.2) | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/IslandMotion.kt`, `ui/MainScreen.kt` |
+| **앱 서랍 (꾹 누르기, 최대 5개)** — 실제 아이콘·이름, 탭하면 즉시 실행. **v1.4.1**: 알약 아래 별도 패널을 없애고 알림 카드와 **같은 몸통**을 같은 스프링으로 자라게 함(내용은 120ms 늦게 420ms 페이드, v1.6.3) | `AppDrawer.kt`, `ui/IslandView.kt`, `ui/IslandMotion.kt`, `ui/MainScreen.kt` |
 | **상용구 · 빠른 메모 (v1.3.0)** — 꾹 누른 패널 위쪽 탭에서 바로 전환, 상용구 한 번 탭 = 클립보드 복사, ＋ 새 메모는 키보드로 입력 | `SnippetStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `ui/MainScreen.kt` |
 | **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1), ✕ 터치 영역 40dp·가운데 탭 닫기 (v1.3.0), ✕·닫기 = **앨범 모드 완전 종료** (v1.3.1) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt`, `IslandRepository.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
@@ -336,6 +345,78 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.3 변경
+
+### 동작 사이에 살짝 끊기는 느낌 — 원인 네 가지를 고침 (v1.6.2 실기기 피드백)
+- **피드백**: "속도 탄성 둘다 맘에 드는데 뭐랄까 약간 동작간 끊기는 느낌이 들어." — 속도(펼침 145 · 접힘 175)와
+  탄성(0.55 / 0.60, 접힘 스케일 0.95)은 **그대로** 두고 끊김의 원인만 고쳤습니다.
+- **원인 1 — 스프링 값을 컴포지션에서 읽어 매 프레임 전체 재구성 (`ui/IslandView.kt`)**
+  v1.6.2 는 `widthAnim.value`·`heightAnim.value`·`radiusAnim.value` 를 `IslandView` 본문(컴포지션)에서 읽어
+  `Modifier.width(...)`·`clip(RoundedCornerShape(radius))`·`graphicsLayer { scaleX = … }` 를 매 프레임 새로 만들었습니다.
+  그래서 스프링이 도는 동안(≈0.9초, 120Hz 면 100프레임+) 접힌 알약·카드·서랍·무지개 테두리까지 `IslandView` 전체가
+  매 프레임 재구성됐습니다. 이제 스프링 값은 **측정·레이어·그리기 단계에서만** 읽습니다:
+  - 몸통 크기 → `Modifier.islandBodySize` (`Modifier.layout` 측정 람다 — 재구성 없이 측정만)
+  - 접힘 스케일 탄성·모서리 클립 → `Modifier.islandBodyLayer` (`graphicsLayer` 블록 — 레이어만 갱신)
+  - 배경(리얼 블랙)·테두리(흰색 10%) → `Modifier.islandBodyChrome` (`drawBehind`·`drawWithContent` — 그림만)
+  - 무지개 테두리 곡률 → `RainbowPillRim(cornerRadiusDp = { … })` 그릴 때만 읽기, 홀 가이드 원도 그리는 순간의 폭 사용,
+    접힌 알약 내용 폭 → `Modifier.islandCollapsedPillBox` 측정 람다.
+  - 홀 실측(`pillCenterInRootPx`·`holeCenterInRootPx`)이 **상태**여서 폭 스프링 중 두 절대 X 가 함께 움직일 때마다
+    매 프레임 상태를 바꾸던 것도 `HoleMeasure` 로 분리 — 차이(홀 어긋남)가 0.3dp 이상 바뀔 때만 상태를 갱신합니다.
+- **원인 2 — 펼친 내용의 매 프레임 리플로우 (`ui/IslandView.kt`)**
+  카드·앨범 내용이 `fillMaxSize()` 라 몸통이 자라는 매 프레임 폭·높이 제약이 바뀌며 글자 줄바꿈·`weight` 배분이
+  다시 계산됐습니다(접힌 알약·서랍은 원래 고정 폭 배치). 이제 펼친 내용은 **펼친 최종 크기**
+  (`expandedWidth`×`expandedHeight`)로 한 번만 측정·배치하고 가로 가운데·위쪽에 두며(`islandFixedContentBox`),
+  몸통 밖은 몸통 레이어 클립이 잘라 보여 줍니다 — 서랍과 같은 방식입니다.
+- **원인 3 — `WRAP_CONTENT` 오버레이 창이 몸통 크기를 따라 매 프레임 재배치**
+  몸통 `Box` 가 커지고 작아지는 만큼 Compose 루트(= `ComposeView` 측정 크기 = 창 크기)도 매 프레임 바뀌어
+  `ViewRootImpl` relayout → WindowManager 창 재배치·서피스 버퍼 재할당이 120Hz 로 일어났습니다.
+  이제 몸통을 감싸는 **고정 스테이지**(`Modifier.islandStageBox(stageWidthDp, stageHeightDp)`)를 두고:
+  - 스프링이 도는 동안에는 **오버슈트까지 담는 크기**(`IslandMotion.expandHeadroomDp`: 목표×1.1263 + 1dp, 화면 상한
+    안)로 고정 — 미니 원이 붙어 있으면 그 자리만큼 더 넓힘.
+  - 폭·높이 스프링이 **다 멈춘 뒤에만**(`Animatable.isRunning`, 축마다 따로) 실제 목표 크기로 계산된 창/터치 영역을
+    한 번에 맞춤 — 창 크기 변경은 전환당 1~2회뿐입니다.
+  - `IslandMetrics` 에 `stageWidthDp`·`stageHeightDp` 를 추가해 컷아웃 정렬(`CutoutPlacement.topPlacement`·
+    `verticalPlacement`)의 화면 밖 가둠은 **실제 창 크기**로 계산합니다. 홀 중심(`gapCenterXDp`)도 스테이지 안의
+    실제 홀 자리로 보냅니다.
+- **원인 4 — 내용 전환의 15ms 빈 틈 (`ui/IslandMotion.kt`)**
+  접힌 내용이 빠지는 시간(170ms)보다 펼친 내용 페이드 인 지연(185ms)이 길어 그 사이 몸통 안이 비었습니다.
+  `CONTENT_FADE_IN_DELAY_MS` 185 → **120ms** — 두 내용이 겹치는 동안 서로 바통을 넘깁니다(420ms 페이드 인, 185ms
+  페이드 아웃은 그대로).
+- **변경하지 않은 것**: v1.6.2 의 스프링 물리(펼침 0.55/145, 접힘 0.60/175, 접힘 스케일 탄성 0.95), 펼침 오버슈트
+  12.63%·접힘 9.48%, 표시 크기 클램프, 창 위치 규칙.
+
+### 접근성 꺼짐 원탭 복구 알림이 뜰 때도 있고 안 뜰 때도 있던 문제 (v1.5.9 보완)
+- **원인** — v1.5.9 구현에서
+  1. 끊김 확인 시작 시각(`accessibilityDropSince`)이 **메모리 변수만** 있어, 앱 프로세스가 시스템에 의해 죽었다 다시
+     살아나면(One UI 메모리 정리·'모두 닫기' — 접근성이 끊기는 가장 흔한 경로) 확인 시간을 처음부터 다시 셌습니다.
+  2. 정책이 `notified=true` 를 **알림을 띄우기 전에** 저장했습니다. `POST_NOTIFICATIONS` 권한·알림 꺼짐 등으로
+     `postAccessibilityDropNotification()` 이 조용히 빠지면 그 끊김은 이미 ‘알림함’으로 잠겨 영영 다시 시도하지 않았습니다.
+  3. 같은 ID(9102)의 예전 알림이 남아 있으면 `setOnlyAlertOnce(true)` 때문에 새 알림이 ‘업데이트’로 보여 헤드업·진동이
+     뜨지 않았습니다.
+  4. 접근성이 잠깐 다시 붙었다(1.5초 미만) 곧바로 다시 끊기는 ‘튐’ 이 반복되면 확인 시간과 알림 가드가 매번
+     초기화되어 2초 확인 시간이 끝나지 않았습니다.
+  5. 오버레이 서비스가 새로 살아났을 때는 첫 ticker(0.5초)까지 끊김을 판정하지 않았습니다.
+- **수정**
+  - `IslandPrefs.accessibilityDropSinceMs()`·`setAccessibilityDropSinceMs()` — 끊김 시각을 저장소에 기록해
+    프로세스 재시작 뒤에도 남은 확인 시간만 이어 셉니다(아일랜드를 끄면 0 으로 리셋).
+  - `postAccessibilityDropNotification(): Boolean` — **실제로 띄운 뒤에만** `notified` 가드 기록. 권한·알림 꺼짐·예외면
+    `false` 로 남겨 다음 tick(0.5초)에서 다시 시도. 띄우기 전에 같은 ID 를 먼저 지우고 `setOnlyAlertOnce` 를 뺐습니다.
+  - `AccessibilityAlertPolicy.RECONNECT_STABLE_MS = 1_500ms` — 끊김 에피소드 도중 1.5초 미만의 재연결은 복구로 치지 않고
+    시계·가드를 유지. 1.5초 이상 이어지면 진짜 복구로 보고 알림을 거두고 가드를 풉니다(`State.connectedSinceMs`).
+  - `IslandOverlayService.onCreate()` 끝과 `ACTION_START` 에서 바로 `evaluateAccessibilityDrop()` 호출.
+
+### `IslandAccessibilityService` 예외 안전성 (안드로이드 접근성 강제 해제 예방)
+- `onAccessibilityEvent` 본문을 `try/catch(Exception)` 로 감쌌습니다 — 이벤트 처리에서 예외가 밖으로 나가면 프로세스가
+  죽고 시스템이 접근성 서비스를 ‘작동 안 함’으로 꺼 버립니다. 앱 이름 캐시(`launchableCache`)도 256개에서 비웁니다.
+- `onServiceConnected`·`onUnbind`·`onDestroy`·`isEnabled` 의 각 단계를 `runCatching` 으로 감싸 연결 처리 중 예외로
+  서비스가 죽지 않게 했습니다. `onAccessibilityEvent` 는 `TYPE_WINDOW_STATE_CHANGED` 의 패키지 이름만 읽는 기존 경량
+  경로 그대로입니다(무거운 작업·메인 스레드 블로킹 없음).
+- **검증**: 단위 테스트 **358개** 전부 통과(신규 6개 — 스테이지 여유 계산 1·짧은 재연결 ‘튐’ 보호 3·끊김 시각 저장 1·기존
+  페이드 상수 기대값 갱신 1), `lintDebug` 오류 0(경고 17·정보 5 — v1.6.2 와 같음), `assembleDebug` 성공,
+  `apksigner verify` 통과(같은 debug 키 SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 40`, `versionName = "1.6.3"` → `downloads/fold-dynamic-island-v1.6.3.apk`
+  (10,663,343 bytes, SHA-256 `6fbb9996646e07104deed393f332aa361220d5fe359a4cd148124b43ae2bdc3b`).
 
 ## v1.6.2 변경
 

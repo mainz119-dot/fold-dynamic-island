@@ -23,6 +23,14 @@ package com.example.foldisland
  * 5. **같은 끊김에는 한 번만** — 알린 뒤에는 `notified = true` 로 잠가 두고, 다시 연결되기 전까지
  *    반복해서 알리지 않습니다. 다음 끊김은 재연결로 `notified` 가 풀린 뒤에만 새로 알립니다.
  * 6. **알림 토글을 끄면** 떠 있던 알림만 거두고(`CANCEL`) 연결 기억(`armed`)은 유지합니다.
+ *
+ * ## v1.6.3 — 잠깐 붙었다 끊기는 '튐' 에도 알림이 빠지지 않게
+ * 7. **짧은 재연결은 진짜 복구로 치지 않습니다** — 끊김 에피소드가 진행 중(알림을 띄웠거나 끊김 시계가
+ *    돌고 있음)인데 `connected` 가 아주 잠깐(**RECONNECT_STABLE_MS** 미만) 참이었다 다시 꺼지면,
+ *    끊김 시계와 알림 가드를 그대로 둡니다. One UI 가 접근성 서비스를 잠깐 다시 붙였다 놓기를
+ *    반복하면 확인 시간(2초)이 매번 처음부터 다시 시작되어 알림이 영영 뜨지 않던 문제를 막습니다.
+ *    재연결이 **RECONNECT_STABLE_MS 이상** 이어지면 그때 진짜 복구로 보고 알림을 거두고 가드를 풉니다.
+ *    (`connectedSinceMs` 를 넘기지 않는 호출에서는 예전처럼 연결을 곧바로 복구로 봅니다.)
  */
 object AccessibilityAlertPolicy {
 
@@ -33,6 +41,12 @@ object AccessibilityAlertPolicy {
      * 오탐으로 잡지 않기 위한 확인 시간입니다. 사람이 느끼기에는 바로 뜨는 것과 같습니다.
      */
     const val DISCONNECT_CONFIRM_MS = 2_000L
+
+    /**
+     * 재연결이 진짜 복구인지 보기 위한 최소 유지 시간(ms, v1.6.3).
+     * 이보다 짧게 붙었다 끊기면 '튐' 으로 보고 끊김 에피소드(시계·가드)를 그대로 둡니다.
+     */
+    const val RECONNECT_STABLE_MS = 1_500L
 
     enum class Action {
         /** 할 일 없음. */
@@ -61,6 +75,11 @@ object AccessibilityAlertPolicy {
         val notified: Boolean = false,
         /** 끊긴 것을 처음 확인한 시각. 연결 상태면 0. */
         val disconnectedSinceMs: Long = 0L,
+        /**
+         * 연결을 처음 확인한 시각(v1.6.3). 끊김 에피소드 도중의 짧은 재연결('튐')을 구분하는 데
+         * 씁니다. 0 이면 연결 유지 시간을 모른다고 보고 예전처럼 곧바로 복구로 봅니다.
+         */
+        val connectedSinceMs: Long = 0L,
         val nowMs: Long = 0L,
     )
 
@@ -95,7 +114,21 @@ object AccessibilityAlertPolicy {
         }
 
         // 3) 연결됨 — 다시 무장하고 가드를 풉니다. 떠 있던 알림이 있으면 취소합니다.
+        //    v1.6.3: 끊김 에피소드가 진행 중인데 방금(1.5초 미만) 붙은 '튐' 이라면 아직 복구로
+        //    치지 않습니다 — 끊김 시계·알림 가드를 그대로 둬서 곧바로 다시 끊겨도 확인 시간이
+        //    처음부터 다시 시작되지 않게 합니다.
         if (state.connected) {
+            val episodeActive = state.notified || state.disconnectedSinceMs > 0L
+            val freshConnection = state.connectedSinceMs > 0L &&
+                state.nowMs - state.connectedSinceMs < RECONNECT_STABLE_MS
+            if (episodeActive && freshConnection) {
+                return Decision(
+                    action = Action.NONE,
+                    armed = true,
+                    notified = state.notified,
+                    disconnectedSinceMs = state.disconnectedSinceMs,
+                )
+            }
             return Decision(
                 action = if (state.notified) Action.CANCEL else Action.NONE,
                 armed = true,

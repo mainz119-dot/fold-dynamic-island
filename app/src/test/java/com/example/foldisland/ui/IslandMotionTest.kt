@@ -182,15 +182,37 @@ class IslandMotionTest {
     }
 
     @Test
-    fun `서랍 내용은 카드처럼 185ms 늦게 420ms 동안 나타나고 185ms 만에 빠진다`() {
+    fun `서랍 내용은 카드처럼 120ms 늦게 420ms 동안 나타나고 185ms 만에 빠진다`() {
         assertEquals(420, IslandMotion.CONTENT_FADE_IN_MS)
-        assertEquals(185, IslandMotion.CONTENT_FADE_IN_DELAY_MS)
+        // v1.6.3: 185 → 120ms — 접힌 내용 페이드 아웃(170ms)보다 먼저 나타나기 시작해
+        // 전환 도중 몸통 안이 비어 보이던 15ms 틈을 없앰다.
+        assertEquals(120, IslandMotion.CONTENT_FADE_IN_DELAY_MS)
+        assertTrue(IslandMotion.CONTENT_FADE_IN_DELAY_MS < IslandMotion.COLLAPSED_FADE_OUT_MS)
         assertEquals(185, IslandMotion.CONTENT_FADE_OUT_MS)
         assertEquals(315, IslandMotion.COLLAPSED_FADE_IN_MS)
         assertEquals(170, IslandMotion.COLLAPSED_FADE_OUT_MS)
         // v1.6.2: 미니 원도 더 느려진 스프링 박자를 따라 420ms 자리를 지키고 260ms 페이드로 빠집니다.
         assertEquals(420L, IslandMotion.MINI_BUBBLE_EXIT_MS)
         assertEquals(260, IslandMotion.MINI_BUBBLE_EXIT_FADE_MS)
+    }
+
+    // ------------------------------------------- v1.6.3 고정 스테이지(매 프레임 창 재배치 방지)
+
+    @Test
+    fun `스테이지 여유는 목표에 펼침 오버슈트와 안전 여유를 더하되 화면 상한을 넘지 않는다`() {
+        // 펼침 오버슈트 12.63% + 1dp: 344dp → 344 * 1.1263 + 1 ≈ 388.4dp.
+        assertEquals(344f * 1.1263f + 1f, IslandMotion.expandHeadroomDp(344f, 699f), 0.05f)
+        // 화면 상한(커버 356dp)이 더 작으면 상한에서 멈춥니다.
+        assertEquals(356f, IslandMotion.expandHeadroomDp(344f, 356f), 0.001f)
+        // 상한이 목표보다 작아도 목표는 지킵니다.
+        assertEquals(344f, IslandMotion.expandHeadroomDp(344f, 300f), 0.001f)
+        // 접힌 알약 높이 32dp → 32 * 1.1263 + 1 ≈ 37.0dp.
+        assertEquals(32f * 1.1263f + 1f, IslandMotion.expandHeadroomDp(32f, 636f), 0.05f)
+        // 비정상 값은 0.
+        assertEquals(0f, IslandMotion.expandHeadroomDp(0f, 356f), 0.001f)
+        assertEquals(0f, IslandMotion.expandHeadroomDp(Float.NaN, 356f), 0.001f)
+        // 안전 여유를 0 으로 줄 수 있습니다.
+        assertEquals(344f * 1.1263f, IslandMotion.expandHeadroomDp(344f, 699f, padDp = 0f), 0.05f)
     }
 
     @Test

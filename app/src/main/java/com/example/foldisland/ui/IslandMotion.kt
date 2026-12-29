@@ -90,6 +90,34 @@ object IslandMotion {
     const val COLLAPSE_SQUASH_HEIGHT_DP = 2f
 
     /**
+     * v1.6.3 — 애니메이션 중 **스테이지(Compose 루트·오버레이 창)가 감싸 두는 여유**의 반올림 안전 여유(dp).
+     *
+     * v1.6.2 까지는 몸통 `Box` 가 스프링으로 커지고 작아지는 만큼 `WRAP_CONTENT` 창(서피스)도 매 프레임
+     * 다시 배치됐습니다(60/120fps 에서 창 relayout·버퍼 재할당 부담 → 미세한 끊김).
+     * v1.6.3 부터는 몸통을 감싸는 고정 **스테이지**를 두고, 스프링이 도는 동안은 오버슈트까지 들어가는
+     * 크기를 유지하다가 스프링이 **다 멈춘 뒤에만** 실제 목표 크기로 한 번에 줄입니다([expandHeadroomDp]).
+     */
+    const val STAGE_HEADROOM_PAD_DP = 1f
+
+    /**
+     * 목표 크기 [targetDp] 에서 펼침 스프링이 한 번 넘어설 수 있는 최대 크기(오버슈트 포함, dp).
+     *
+     * 화면 안전 상한 [ceilingDp] 를 넘지 않습니다(상한이 목표보다 작으면 목표는 지킵니다).
+     * 스테이지 크기를 정하는 데 씁니다 — 애니메이션 중 창 크기를 고정하기 위한 여유입니다.
+     */
+    fun expandHeadroomDp(
+        targetDp: Float,
+        ceilingDp: Float,
+        padDp: Float = STAGE_HEADROOM_PAD_DP,
+    ): Float {
+        if (targetDp.isNaN() || targetDp <= 0f) return 0f
+        val pad = if (padDp.isNaN() || padDp < 0f) 0f else padDp
+        val over = targetDp * (1f + specFor(expanding = true).overshootFraction) + pad
+        if (ceilingDp.isNaN() || ceilingDp <= 0f) return over
+        return min(over, maxOf(ceilingDp, targetDp))
+    }
+
+    /**
      * 접힘 끝자락에서 `graphicsLayer` 스케일로 살짝 눌렀다 1.0 으로 튕겨 돌아오는 최대 비율(v1.6.1).
      * 1 → 0.95 → 1 — 크기 클램프(내용 잘림 방지)가 가리는 접힘 바운스를 몸통 전체가 비례해 줄며
      * 보여 줍니다.
@@ -251,8 +279,14 @@ object IslandMotion {
     /** 펼친 내용이 나타나는 시간(ms) — 길어진 펼침 스프링(0.90초)에 맞춰 늘렸습니다. */
     const val CONTENT_FADE_IN_MS = 420
 
-    /** 펼친 내용이 크기 애니메이션을 따라가며 늦게 나타나는 시간(ms). */
-    const val CONTENT_FADE_IN_DELAY_MS = 185
+    /**
+     * 펼친 내용이 크기 애니메이션을 따라가며 늦게 나타나는 시간(ms).
+     *
+     * v1.6.3: 185 → **120ms** — 접힌 알약 내용이 빠지는 시간([COLLAPSED_FADE_OUT_MS] 170ms)보다 먼저
+     * 펼친 내용이 나타나기 시작해, 두 내용이 **겹치는 동안 서로 바통을 넘깁니다**(185ms 지연 + 170ms
+     * 페이드 아웃이면 그 사이 약 15ms 동안 몸통 안이 비어 보였습니다).
+     */
+    const val CONTENT_FADE_IN_DELAY_MS = 120
 
     /** 펼친 내용이 사라지는 시간(ms) — 접힘 스프링(0.75초)의 첫 박자에 맞춰 빠집니다. */
     const val CONTENT_FADE_OUT_MS = 185

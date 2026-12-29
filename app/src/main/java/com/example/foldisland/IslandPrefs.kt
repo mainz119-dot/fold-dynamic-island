@@ -365,6 +365,9 @@ object IslandPrefs {
     // v1.5.9 — 접근성 끊김 알림 정책 상태(사용자 설정이 아니라 연결 이력·알림 가드)
     private const val KEY_ACCESSIBILITY_ARMED = "accessibility_alert_armed"
     private const val KEY_ACCESSIBILITY_NOTIFIED = "accessibility_drop_notified"
+    // v1.6.3 — 끊김을 처음 확인한 시각(ms). 앱 프로세스가 시스템에 의해 죽었다 다시 살아나도
+    // 확인 시간을 이어서 세기 위해 저장합니다(전에는 메모리 변수만 있어 재시작 시 0 부터 다시 셈).
+    private const val KEY_ACCESSIBILITY_DROP_SINCE = "accessibility_drop_since_ms"
     private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
     private const val KEY_MAIN_LANDSCAPE_FALLBACK = "main_landscape_fallback"
     private const val KEY_MAIN_LANDSCAPE_Y = "main_landscape_y_offset"
@@ -496,6 +499,23 @@ object IslandPrefs {
         val p = prefs ?: return
         if (p.getBoolean(KEY_ACCESSIBILITY_NOTIFIED, false) == notified) return
         p.edit().putBoolean(KEY_ACCESSIBILITY_NOTIFIED, notified).apply()
+    }
+
+    /**
+     * 접근성 끊김을 처음 확인한 시각(ms, v1.6.3). 연결 중이거나 끊김 에피소드가 없으면 0.
+     *
+     * 전에는 서비스의 메모리 변수만 있어, 앱 프로세스가 시스템에 의해 죽었다 다시 살아나면
+     * 끊김이 이미 2초 넘게 이어졌어도 확인 시간을 처음부터 다시 셋습니다. 이제 저장소에 두어
+     * 프로세스가 살아나면 남은 확인 시간만 기다리고 바로 알림을 띄울 수 있습니다.
+     */
+    fun accessibilityDropSinceMs(): Long =
+        prefs?.getLong(KEY_ACCESSIBILITY_DROP_SINCE, 0L) ?: 0L
+
+    fun setAccessibilityDropSinceMs(sinceMs: Long) {
+        val p = prefs ?: return
+        val value = if (sinceMs > 0L) sinceMs else 0L
+        if (p.getLong(KEY_ACCESSIBILITY_DROP_SINCE, 0L) == value) return
+        p.edit().putLong(KEY_ACCESSIBILITY_DROP_SINCE, value).apply()
     }
 
     /** 제외 앱(실행 중 자동 숨김) 패키지 목록을 저장합니다 (v1.5.0). */

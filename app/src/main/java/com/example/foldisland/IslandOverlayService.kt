@@ -219,8 +219,11 @@ class IslandOverlayService : Service() {
         }
     }
 
-    /** 접근성 끊김을 처음 확인한 시각(ms) — 확인 시간이 지나야 한 번만 알립니다 (v1.5.9). */
-    private var accessibilityDropSince = 0L
+    /**
+     * 접근성 연결을 처음 확인한 시각(ms, v1.6.3) — 끊김 에피소드 도중의 짧은 재연결('튐')을
+     * 구분하는 데 씁니다. 연결이 끊기면 0 으로 돌아갑니다.
+     */
+    private var accessibilityConnectedSince = 0L
 
     // ------------------------------------------------- 전체화면·제외 앱 자동 숨김 (v1.5.0)
     /** 접근성 서비스가 추적한 포그라운드 앱 패키지(시스템·자체 앱이면 null). */
@@ -565,6 +568,9 @@ class IslandOverlayService : Service() {
         startWeather()
         startBluetooth()
         mainHandler.post(ticker)
+        // v1.6.3: 프로세스가 새로 살아났을 때(One UI 메모리 정리·'모두 닫기' 뒤 자동 재시작) 끊김이
+        // 이미 진행 중이면 첫 tick 을 기다리지 않고 바로 판단해 알림을 띄웁니다.
+        mainHandler.post { evaluateAccessibilityDrop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -577,6 +583,7 @@ class IslandOverlayService : Service() {
             ACTION_START -> {
                 showOverlay()
                 refreshIsland()
+                evaluateAccessibilityDrop()
             }
             ACTION_SIMULATE -> {
                 val previous = simulatedScenes.toSet()
@@ -1258,6 +1265,18 @@ class IslandOverlayService : Service() {
         } else {
             view.height
         }
+        // v1.6.3: 창(Compose 스테이지)이 실제로 차지하는 크기 — 스프링이 도는 동안에는 오버슈트까지
+        // 들어가 목표(metrics)보다 크고, 멈추면 목표 크기로 돌아옵니다. 화면 안으로 가두는 계산에 씁니다.
+        val stageWidthPx = if (metrics.stageWidthDp > 0f) {
+            (metrics.stageWidthDp * density).roundToInt()
+        } else {
+            widthPx
+        }
+        val stageHeightPx = if (metrics.stageHeightDp > 0f) {
+            (metrics.stageHeightDp * density).roundToInt()
+        } else {
+            heightPx
+        }
         // 지금 몸통 높이(dp) — 접힌 알약(32/36dp)인지 서랍·카드(≈380dp)인지 가르는 기준 (v1.5.6).
         val measuredHeightDp = if (metrics.heightDp > 0f) metrics.heightDp else heightPx / density
         val gapX = metrics.gapCenterXDp * density
@@ -1299,7 +1318,7 @@ class IslandOverlayService : Service() {
                     side = cutoutEffectiveSide,
                     cutoutCenterYPx = centerY,
                     gapCenterYPx = gapY,
-                    windowHeightPx = heightPx,
+                    windowHeightPx = stageHeightPx,
                     displayHeightPx = bounds.heightPx,
                     inwardInsetPx = inward,
                     marginPx = marginPx,
@@ -1321,8 +1340,8 @@ class IslandOverlayService : Service() {
                     cutoutCenterYPx = rect.centerY + dpToPx(rotationProfile.yOffsetDp),
                     gapCenterXPx = gapX,
                     gapCenterYPx = gapY,
-                    windowWidthPx = widthPx,
-                    windowHeightPx = heightPx,
+                    windowWidthPx = stageWidthPx,
+                    windowHeightPx = stageHeightPx,
                     display = bounds,
                     marginPx = marginPx,
                 )
@@ -2781,11 +2800,21 @@ class IslandOverlayService : Service() {
      * `IslandPrefs`·접근성 연결 상태를 [AccessibilityAlertPolicy] 에 넘기고 결과대로 행동합니다.
      *
      * - 끊김이 확인되면 알림을 띄우고(`NOTIFY`), 재연결·아일랜드 끄기·토글 끄기면 거둡니다(`CANCEL`).
-     * - `armed`·`notified` 는 저장소에 함께 기록해 서비스가 재시작돼도 같은 끊김을 반복 알리지 않습니다.
+     * - `armed`·`notified`·끊김 시각은 모두 **저장소에** 기록해 서비스(프로세스)가 죽었다 다시 살아나도
+     *   같은 끊김을 이어서 판단합니다(v1.6.3: 끊김 시각도 저장 — 전에는 메모리 변수여서 재시작 때
+     *   2초 확인 시간을 처음부터 다시 셌습니다).
+     * - **알림을 실제로 띄운 뒤에만** `notified` 가드를 닫습니다(v1.6.3). 권한·알림 꺼짐으로 못 띄웠는데
+     *   가드만 닫히면 그 끊김은 영영 알리지 못했습니다 — 이제 다음 tick 에서 다시 시도합니다.
      */
     private fun evaluateAccessibilityDrop(now: Long = System.currentTimeMillis()) {
         val settings = IslandPrefs.settings
         val connected = IslandAccessibilityService.isConnected()
+        if (connected) {
+            if (accessibilityConnectedSince == 0L) accessibilityConnectedSince = now
+        } else {
+            accessibilityConnectedSince = 0L
+        }
+        val storedSince = IslandPrefs.accessibilityDropSinceMs()
         val state = AccessibilityAlertPolicy.State(
             islandEnabled = settings.enabled,
             alertEnabled = settings.remindAccessibilityDrop,
@@ -2793,18 +2822,24 @@ class IslandOverlayService : Service() {
             enabledInSettings = connected || IslandAccessibilityService.isEnabled(this),
             armed = IslandPrefs.isAccessibilityAlertArmed(),
             notified = IslandPrefs.isAccessibilityDropNotified(),
-            disconnectedSinceMs = accessibilityDropSince,
+            disconnectedSinceMs = storedSince,
+            connectedSinceMs = accessibilityConnectedSince,
             nowMs = now,
         )
         val decision = AccessibilityAlertPolicy.decide(state)
-        accessibilityDropSince = decision.disconnectedSinceMs
+        if (decision.disconnectedSinceMs != storedSince) {
+            IslandPrefs.setAccessibilityDropSinceMs(decision.disconnectedSinceMs)
+        }
         if (decision.armed != state.armed) IslandPrefs.setAccessibilityAlertArmed(decision.armed)
-        if (decision.notified != state.notified) IslandPrefs.setAccessibilityDropNotified(decision.notified)
+        var finalNotified = decision.notified
         when (decision.action) {
-            AccessibilityAlertPolicy.Action.NOTIFY -> postAccessibilityDropNotification()
+            AccessibilityAlertPolicy.Action.NOTIFY -> {
+                finalNotified = postAccessibilityDropNotification()
+            }
             AccessibilityAlertPolicy.Action.CANCEL -> cancelAccessibilityAlert(this)
             AccessibilityAlertPolicy.Action.NONE -> Unit
         }
+        if (finalNotified != state.notified) IslandPrefs.setAccessibilityDropNotified(finalNotified)
     }
 
     /**
@@ -2813,13 +2848,13 @@ class IslandOverlayService : Service() {
      * 탭하면 [MainActivity] 가 열리자마자 접근성 설정(`ACTION_ACCESSIBILITY_SETTINGS`)을 열어 주고,
      * 그 화면이 없으면 앱 설정 → 시스템 설정 순서로 폴백합니다. 알림 탭은 자동으로 지워집니다.
      */
-    private fun postAccessibilityDropNotification() {
+    private fun postAccessibilityDropNotification(): Boolean {
         // Android 13+ 는 알림 권한을 사용자가 허용한 경우에만 알림을 띄울 수 있습니다.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
         ensureAccessibilityAlertChannel()
         val openRecovery = PendingIntent.getActivity(
@@ -2840,17 +2875,17 @@ class IslandOverlayService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openRecovery)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            // v1.6.3: setOnlyAlertOnce 를 쓰지 않습니다 — 같은 ID 의 예전 알림이 남아 있으면 새 알림이
+            // '업데이트'로 보여 헤드업이 뜨지 않았습니다. 대신 띄우기 전에 같은 ID 를 먼저 지워
+            // 끊김마다 한 번은 반드시 새 알림(헤드업·진동)으로 뜨게 합니다.
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
-        runCatching {
-            val manager = NotificationManagerCompat.from(this)
-            if (manager.areNotificationsEnabled()) {
-                manager.notify(ACCESSIBILITY_NOTIFICATION_ID, notification)
-            }
-        }
+        val manager = NotificationManagerCompat.from(this)
+        if (!manager.areNotificationsEnabled()) return false
+        runCatching { manager.cancel(ACCESSIBILITY_NOTIFICATION_ID) }
+        return runCatching { manager.notify(ACCESSIBILITY_NOTIFICATION_ID, notification) }.isSuccess
     }
 
     private fun startAsForeground() {
@@ -2901,7 +2936,8 @@ class IslandOverlayService : Service() {
         cancelAccessibilityAlert(this)
         IslandPrefs.setAccessibilityAlertArmed(false)
         IslandPrefs.setAccessibilityDropNotified(false)
-        accessibilityDropSince = 0L
+        IslandPrefs.setAccessibilityDropSinceMs(0L)
+        accessibilityConnectedSince = 0L
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

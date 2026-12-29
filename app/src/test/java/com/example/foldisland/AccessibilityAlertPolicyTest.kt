@@ -433,4 +433,132 @@ class AccessibilityAlertPolicyTest {
         assertFalse(decision.armed)
         assertFalse(decision.notified)
     }
+
+    // ------------------------------------------- v1.6.3 짧은 재연결('튐') 보호
+
+    @Test
+    fun `끊김 에피소드 중 아주 짧게 다시 붙었다 끊기면 알림 가드와 끊김 시계를 그대로 둔다`() {
+        val t0 = 100_000L
+        // 1) 끊김 확인 시작
+        val dropped = AccessibilityAlertPolicy.decide(
+            droppedState(nowMs = t0, armed = true, enabledInSettings = false),
+        )
+        assertEquals(Action.NONE, dropped.action)
+        assertEquals(t0, dropped.disconnectedSinceMs)
+
+        // 2) 300ms 뒤 잠깐 다시 붙었습니다(onServiceConnected).
+        val t1 = t0 + 300L
+        val blip = AccessibilityAlertPolicy.decide(
+            connectedState(nowMs = t1, armed = dropped.armed, notified = dropped.notified)
+                .copy(
+                    connectedSinceMs = t1,
+                    disconnectedSinceMs = dropped.disconnectedSinceMs,
+                ),
+        )
+        // 1.5초를 못 채운 연결은 복구로 치지 않습니다 — 시계를 0 으로 되돌리지 않습니다.
+        assertEquals(Action.NONE, blip.action)
+        assertTrue(blip.armed)
+        assertFalse(blip.notified)
+        assertEquals(t0, blip.disconnectedSinceMs)
+
+        // 3) 1.1초 만에 다시 끊김 —원래 끊김 시각부터 세므로 2초가 지나면 바로 알립니다.
+        val t2 = t0 + 1_100L
+        val again = AccessibilityAlertPolicy.decide(
+            droppedState(
+                nowMs = t2,
+                armed = blip.armed,
+                notified = blip.notified,
+                enabledInSettings = false,
+                disconnectedSinceMs = blip.disconnectedSinceMs,
+            ),
+        )
+        assertEquals(Action.NONE, again.action)
+        assertEquals("끊김 시계가 처음부터 다시 시작되지 않습니다", t0, again.disconnectedSinceMs)
+
+        val due = AccessibilityAlertPolicy.decide(
+            droppedState(
+                nowMs = t0 + confirm,
+                armed = again.armed,
+                notified = again.notified,
+                enabledInSettings = false,
+                disconnectedSinceMs = again.disconnectedSinceMs,
+            ),
+        )
+        assertEquals(Action.NOTIFY, due.action)
+        assertTrue(due.notified)
+        assertEquals(t0, due.disconnectedSinceMs)
+    }
+
+    @Test
+    fun `알림을 띄운 뒤 짧게 붙었다 끊겨도 가드가 그대로라 반복 알림을 띄우지 않는다`() {
+        val t0 = 200_000L
+        val due = AccessibilityAlertPolicy.decide(
+            droppedState(
+                nowMs = t0,
+                armed = true,
+                notified = false,
+                enabledInSettings = false,
+                disconnectedSinceMs = t0 - confirm,
+            ),
+        )
+        assertEquals(Action.NOTIFY, due.action)
+        assertTrue(due.notified)
+
+        // 400ms 만 붙었다 끊김 — 아직 진짜 복구가 아니므로 알림을 거두지도, 가드를 풀지도 않습니다.
+        val blip = AccessibilityAlertPolicy.decide(
+            connectedState(nowMs = t0 + 100L, armed = due.armed, notified = due.notified)
+                .copy(
+                    connectedSinceMs = t0 + 100L,
+                    disconnectedSinceMs = due.disconnectedSinceMs,
+                ),
+        )
+        assertEquals(Action.NONE, blip.action)
+        assertTrue(blip.notified)
+
+        val again = AccessibilityAlertPolicy.decide(
+            droppedState(
+                nowMs = t0 + 500L,
+                armed = blip.armed,
+                notified = blip.notified,
+                enabledInSettings = false,
+                disconnectedSinceMs = blip.disconnectedSinceMs,
+            ),
+        )
+        assertEquals("같은 끊김은 한 번만 알립니다", Action.NONE, again.action)
+        assertTrue(again.notified)
+    }
+
+    @Test
+    fun `재연결이 1_5초 이상 이어지면 진짜 복구로 보고 알림을 거두고 가드를 푼다`() {
+        val t0 = 300_000L
+        val connectedSince = t0
+        // 1.4초째 — 아직 튐 단계(에피소드 유지).
+        val early = AccessibilityAlertPolicy.decide(
+            connectedState(nowMs = connectedSince + 1_400L, armed = true, notified = true)
+                .copy(connectedSinceMs = connectedSince),
+        )
+        assertEquals(Action.NONE, early.action)
+        assertTrue(early.notified)
+
+        // 1.5초 — 진짜 복구로 인정, 떠 있던 알림을 거두고 가드를 풉니다.
+        val stable = AccessibilityAlertPolicy.decide(
+            connectedState(nowMs = connectedSince + 1_500L, armed = true, notified = true)
+                .copy(connectedSinceMs = connectedSince),
+        )
+        assertEquals(Action.CANCEL, stable.action)
+        assertTrue(stable.armed)
+        assertFalse(stable.notified)
+        assertEquals(0L, stable.disconnectedSinceMs)
+    }
+
+    @Test
+    fun `에피소드가 없을 때의 연결은 곧바로 복구로 본다`() {
+        val d = AccessibilityAlertPolicy.decide(
+            connectedState(nowMs = 400_000L).copy(connectedSinceMs = 400_000L),
+        )
+        assertEquals(Action.NONE, d.action)
+        assertTrue(d.armed)
+        assertFalse(d.notified)
+        assertEquals(0L, d.disconnectedSinceMs)
+    }
 }

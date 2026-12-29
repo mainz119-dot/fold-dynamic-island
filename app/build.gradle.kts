@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.foldisland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.6.2"
+        versionCode = 40
+        versionName = "1.6.3"
     }
 
     buildTypes {

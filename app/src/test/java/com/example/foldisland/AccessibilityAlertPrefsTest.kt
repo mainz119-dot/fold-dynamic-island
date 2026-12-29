@@ -87,4 +87,25 @@ class AccessibilityAlertPrefsTest {
         IslandPrefs.setAccessibilityDropNotified(true)
         assertEquals(before, IslandPrefs.settings)
     }
+
+    @Test
+    fun `끊김 시각은 저장소에 기록되고 프로세스가 다시 살아나도 이어진다`() {
+        val storage = freshStorage()
+        val settingsBefore = IslandPrefs.settings
+        assertEquals(0L, IslandPrefs.accessibilityDropSinceMs())
+
+        IslandPrefs.setAccessibilityDropSinceMs(1_700_000_000_000L)
+
+        assertEquals(1_700_000_000_000L, storage.getLong("accessibility_drop_since_ms", 0L))
+        // 같은 저장소로 다시 읽습니다(서비스 프로세스 재시작 흉내).
+        IslandPrefs.attachStorageForTest(storage)
+        assertEquals(1_700_000_000_000L, IslandPrefs.accessibilityDropSinceMs())
+
+        // 0 이나 음수는 0 으로 저장합니다(에피소드 없음).
+        IslandPrefs.setAccessibilityDropSinceMs(-5L)
+        assertEquals(0L, storage.getLong("accessibility_drop_since_ms", -1L))
+        assertEquals(0L, IslandPrefs.accessibilityDropSinceMs())
+        // 정책 상태를 바꿔도 사용자 설정 흐름은 흔들리지 않습니다.
+        assertEquals(settingsBefore, IslandPrefs.settings)
+    }
 }
