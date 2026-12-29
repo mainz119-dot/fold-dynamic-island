@@ -141,9 +141,16 @@ class IslandMotionTest {
     // ------------------------------------------------------- 카드와 같은 움직임
 
     @Test
-    fun `알약과 알림 카드는 0_78 스프링을 쓴다`() {
-        assertEquals(0.78f, IslandMotion.SPRING_DAMPING_RATIO, 0.0001f)
-        assertEquals(380f, IslandMotion.SPRING_STIFFNESS, 0.0001f)
+    fun `알약과 알림 카드는 펼침 스프링 0_62 과 520 을 쓴다`() {
+        assertEquals(0.62f, IslandMotion.EXPAND_DAMPING_RATIO, 0.0001f)
+        assertEquals(520f, IslandMotion.EXPAND_STIFFNESS, 0.0001f)
+    }
+
+    @Test
+    fun `접힘 스프링은 0_70 과 600 으로 펼침보다 단단하다`() {
+        assertEquals(0.70f, IslandMotion.COLLAPSE_DAMPING_RATIO, 0.0001f)
+        assertEquals(600f, IslandMotion.COLLAPSE_STIFFNESS, 0.0001f)
+        assertTrue(IslandMotion.COLLAPSE_DAMPING_RATIO > IslandMotion.EXPAND_DAMPING_RATIO)
     }
 
     // --------------------------------------- v1.4.1 서랍 = 카드와 같은 몸통
@@ -160,11 +167,14 @@ class IslandMotionTest {
     }
 
     @Test
-    fun `서랍도 알약·카드와 같은 스프링 하나만 쓴다`() {
+    fun `서랍도 알약·카드와 같은 스프링을 쓴다`() {
         // v1.4.0 까지 있던 서랍 전용 스프링(감쇠비 1.0)·별도 높이 애니메이션을 없애고,
-        // 몸통 하나가 카드와 같은 0.78/380 으로 자라고 접히도록 통일했습니다.
-        assertEquals(0.78f, IslandMotion.SPRING_DAMPING_RATIO, 0.0001f)
-        assertEquals(380f, IslandMotion.SPRING_STIFFNESS, 0.0001f)
+        // 몸통 하나가 카드와 같은 스프링으로 자라고 접히도록 통일했습니다.
+        // v1.6.0 부터는 펼침(0.62/520)과 접힘(0.70/600) 두 스프링을 방향에 따라 씁니다.
+        assertEquals(IslandMotion.specFor(expanding = true).dampingRatio, IslandMotion.EXPAND_DAMPING_RATIO, 0.0001f)
+        assertEquals(IslandMotion.specFor(expanding = true).stiffness, IslandMotion.EXPAND_STIFFNESS, 0.0001f)
+        assertEquals(IslandMotion.specFor(expanding = false).dampingRatio, IslandMotion.COLLAPSE_DAMPING_RATIO, 0.0001f)
+        assertEquals(IslandMotion.specFor(expanding = false).stiffness, IslandMotion.COLLAPSE_STIFFNESS, 0.0001f)
     }
 
     @Test
@@ -181,5 +191,116 @@ class IslandMotionTest {
         assertEquals(288f, IslandMotion.DRAWER_MAX_WIDTH_DP, 0.01f)
         assertEquals(22f, IslandMotion.DRAWER_CORNER_RADIUS_DP, 0.01f)
         assertEquals(6f, IslandMotion.DRAWER_PILL_GAP_DP, 0.01f)
+    }
+
+    // ------------------------------------------- v1.6.0 스프링 물리(펼침·접힘)
+
+    @Test
+    fun `펼침 스프링은 목표를 한 번 8_3퍼센트 넘었다 앉는다`() {
+        val spec = IslandMotion.specFor(expanding = true)
+        assertEquals(0.0835f, spec.overshootFraction, 0.001f)
+        // 첫 정점은 약 176ms — 옛 0.78/380(정점 258ms, 2.0%) 보다 빠르고 탄력 있습니다.
+        assertEquals(176f, spec.firstPeakMs, 2f)
+        // 151 → 344dp 카드 폭: 정점에서 344 + 16dp = 360dp 근처까지 넘습니다.
+        val valueAtPeak = IslandMotion.springValue(151f, 344f, spec, spec.firstPeakMs)
+        assertEquals(360.1f, valueAtPeak, 0.5f)
+        // 안착: 500ms 뒤에는 목표에 1dp 안으로 들어와 있습니다.
+        assertEquals(344f, IslandMotion.springValue(151f, 344f, spec, 500f), 1f)
+    }
+
+    @Test
+    fun `접힘 스프링은 4_6퍼센트만 스냅-바운스하고 더 빨리 멈춘다`() {
+        val expand = IslandMotion.specFor(expanding = true)
+        val collapse = IslandMotion.specFor(expanding = false)
+        assertEquals(0.046f, collapse.overshootFraction, 0.001f)
+        assertEquals(180f, collapse.firstPeakMs, 2f)
+        // 오버슈트·언더슈트 깊이: 펼침(8.35%)보다 접힘(4.6%)이 얌전합니다 — 잔상·과한 흔들림 방지.
+        assertTrue(collapse.overshootFraction < expand.overshootFraction)
+        // 344 → 151dp 로 접힐 때 정점에서 151 - 8.9dp 까지 줄었다 돌아옵니다(클램프 전 원래 스프링 값).
+        val collapsePeak = IslandMotion.springValue(344f, 151f, collapse, collapse.firstPeakMs)
+        assertEquals(142.1f, collapsePeak, 0.6f)
+        // 236 → 32dp 높이도 정점에서 22.6dp 까지 내려갔다 돌아옵니다 — 그래서 표시를 30dp(홀 높이)에서 막습니다.
+        val collapseHeightPeak = IslandMotion.springValue(236f, 32f, collapse, collapse.firstPeakMs)
+        assertEquals(22.6f, collapseHeightPeak, 0.6f)
+    }
+
+    @Test
+    fun `스프링이 멈추는 시간은 접힘 360ms 안쪽이고 창 정착 시간과 맞다`() {
+        val collapseSettle = IslandMotion.settleMs(IslandMotion.specFor(expanding = false), 200f)
+        val expandSettle = IslandMotion.settleMs(IslandMotion.specFor(expanding = true), 200f)
+        assertTrue("접힘 정착 ${collapseSettle}ms ≈ 350ms", kotlin.math.abs(collapseSettle - 350L) <= 2L)
+        assertTrue("펼침 정착 ${expandSettle}ms ≈ 424ms", kotlin.math.abs(expandSettle - 424L) <= 2L)
+        assertTrue(IslandMotion.COLLAPSE_SETTLE_MS >= collapseSettle)
+        // 창(터치 영역)을 줄이는 시점([OverlayWindowPolicy.SHRINK_SETTLE_MS])이 접힘 종료와 같습니다.
+        assertEquals(IslandMotion.COLLAPSE_SETTLE_MS, com.example.foldisland.OverlayWindowPolicy.SHRINK_SETTLE_MS)
+        // 서랍·카드가 접힌 뒤 360ms 안에 끝나는지 — 옛 0.78/380(394ms)보다 짧습니다.
+        assertTrue(IslandMotion.settleMs(IslandMotion.SpringSettings(0.78f, 380f), 200f) > collapseSettle)
+    }
+
+    // ------------------------------------------- v1.6.0 클리핑·찌그러짐 방지
+
+    @Test
+    fun `펼침 오버슈트는 화면 양끝 2dp 를 남긴 데까지만 커진다`() {
+        // 커버 화면 360dp, 창이 화면 가운데면 356dp — 목표 344dp + 12dp 까지 넘을 수 있습니다.
+        assertEquals(356f, IslandMotion.overshootMaxWidthDp(360, 0f), 0.01f)
+        // 창이 x 만큼 옮겨져 있으면 그만큼 반대쪽 자리도 함께 줄어듭니다.
+        assertEquals(336f, IslandMotion.overshootMaxWidthDp(360, 10f), 0.01f)
+        assertEquals(336f, IslandMotion.overshootMaxWidthDp(360, -10f), 0.01f)
+        // 메인 화면(725dp)에서는 목표 376dp 에 충분한 공간이 있습니다.
+        assertTrue(IslandMotion.overshootMaxWidthDp(725, 11f) > 376f)
+        assertEquals(0f, IslandMotion.overshootMaxWidthDp(0, 0f), 0.001f)
+    }
+
+    @Test
+    fun `펼친 카드 창의 가로 위치는 서비스 규칙과 같다`() {
+        assertEquals(0f, IslandMotion.expandedWindowXDp(360, 0, 344f), 0.01f)
+        // 메인 화면: X 보정 74dp 의 15% = 11dp (회전 반올림).
+        assertEquals(11f, IslandMotion.expandedWindowXDp(725, 74, 376f), 0.01f)
+        // 커버 화면: 목표 폭 344dp 라 (360-344)/2 = 8dp 를 넘지 않습니다.
+        assertEquals(8f, IslandMotion.expandedWindowXDp(360, 140, 344f), 0.01f)
+    }
+
+    @Test
+    fun `표시 크기는 펼침에서 상한으로 접힘에서 스쿼시 하한으로 자른다`() {
+        // 펼침: 151 → 344dp 스프링 정점 360.1dp 는 커버 화면 상한 356dp 에서 잘립니다(화면 밖 잘림 방지).
+        val spec = IslandMotion.specFor(expanding = true)
+        val rawPeak = IslandMotion.springValue(151f, 344f, spec, spec.firstPeakMs)
+        assertEquals(
+            356f,
+            IslandMotion.displaySizeDp(rawPeak, targetDp = 344f, collapsing = false, maxDp = 356f, squashDp = 3f),
+            0.01f,
+        )
+        // 메인 화면처럼 자리가 넓으면 오버슈트를 그대로 보여 줍니다.
+        assertEquals(
+            rawPeak,
+            IslandMotion.displaySizeDp(rawPeak, targetDp = 344f, collapsing = false, maxDp = 699f, squashDp = 3f),
+            0.01f,
+        )
+        // 펼치는 동안에는 하한(스쿼시)을 적용하지 않습니다 — 출발 알약 151dp 가 잘리지 않습니다.
+        assertEquals(
+            151f,
+            IslandMotion.displaySizeDp(151f, targetDp = 344f, collapsing = false, maxDp = 356f, squashDp = 3f),
+            0.01f,
+        )
+        // 접힘: 344 → 151dp 스프링 언더슈트 142.1dp 는 목표 - 3dp = 148dp 에서 멈춥니다.
+        val collapse = IslandMotion.specFor(expanding = false)
+        val rawUnder = IslandMotion.springValue(344f, 151f, collapse, collapse.firstPeakMs)
+        assertEquals(
+            148f,
+            IslandMotion.displaySizeDp(rawUnder, targetDp = 151f, collapsing = true, maxDp = 356f, squashDp = 3f),
+            0.01f,
+        )
+        // 높이: 236 → 32dp 언더슈트 22.6dp 는 30dp(카메라 홀 높이)에서 막힙니다.
+        val rawHeightUnder = IslandMotion.springValue(236f, 32f, collapse, collapse.firstPeakMs)
+        assertEquals(
+            30f,
+            IslandMotion.displaySizeDp(rawHeightUnder, targetDp = 32f, collapsing = true, maxDp = 640f, squashDp = 2f),
+            0.01f,
+        )
+        // 목표보다 큰 값은 접힘에서도 상한으로 자르고, 목표값 자체는 언제나 보존합니다.
+        assertEquals(344f, IslandMotion.displaySizeDp(344f, 344f, true, 344f, 3f), 0.001f)
+        assertEquals(120f, IslandMotion.displaySizeDp(Float.NaN, 120f, false, 356f, 3f), 0.001f)
+        // 목표 크기를 아직 모를 때(0)는 스프링 값을 쓰지 않고 0 을 돌려줍니다.
+        assertEquals(0f, IslandMotion.displaySizeDp(50f, 0f, false, 356f, 3f), 0.001f)
     }
 }

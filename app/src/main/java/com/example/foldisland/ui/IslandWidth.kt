@@ -17,7 +17,7 @@ import kotlin.math.max
  *   (v1.3.1 까지 248~256dp 고정, v1.3.3 에서 시계 끝자리 잘림을 막는 여유를 12dp 로 확대)
  * - **Compact(알림·음악·타이머·내비·블루투스)**: 내용 글자 수에 따라 [COMPACT_BASE_DP] ~ [COMPACT_MAX_DP]
  *   사이에서 늘어납니다. 짧은 알림은 240dp, 긴 알림·곡 제목은 296dp.
- * - 두 값 사이는 `animateDpAsState + spring(dampingRatio 0.78, stiffness 380)` 이 부드럽게 오갑니다.
+ * - 두 값 사이는 스프링으로 오갑니다 — v1.6.0 [IslandMotion]: 펼침 0.62/520, 접힘 0.70/600.
  *
  * v1.3.7 — **가로 길이만** 늘이는 `widthScale`(0.7~1.8)과 **카메라 홀 위치** `manualGapDp`(−40~+40)를
  * 더했습니다. 폭에만 영향을 주므로 세로 두께·글자 크기는 `scale` 그대로입니다.

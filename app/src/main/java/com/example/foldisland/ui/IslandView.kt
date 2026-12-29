@@ -2,9 +2,10 @@ package com.example.foldisland.ui
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -104,6 +105,7 @@ import com.example.foldisland.SoundMode
 import com.example.foldisland.SystemStatus
 import com.example.foldisland.clampCameraGapOffsetDp
 import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.delay
 
 // 배경은 완전 불투명 리얼 블랙입니다. 뒤에 있는 상태바 시·아이콘·삼성 Now Bar 가
@@ -190,6 +192,9 @@ fun IslandView(
     // v1.4.1: 앱 서랍도 카드와 **같은 확장 경로**를 타야 하므로, 서랍이 열리면 세로 기둥 대신
     // 가로 카드(몸통)로 펼칩니다.
     val verticalPill = verticalMode && !ui.expanded && !ui.drawerOpen
+    // v1.6.0: 세로 기둥의 마지막 실측 크기(dp: 폭, 높이) — 기둥을 탭해 펼칠 때 이 크기에서 카드로
+    // 스프링으로 부풀어 오릅니다(가로모드 세로 기둥에도 같은 스프링 물리 적용).
+    var verticalPillSize by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     // 시계·배터리 상태 알약(기본 ON). Idle 뿐 아니라 음악·알림·타이머·충전·내비 Compact 에서도
     // 알약 양쪽 끝에 시계(왼쪽)·배터리(오른쪽)가 그대로 유지됩니다.
     val idleStatus = idle && status != null
@@ -205,11 +210,29 @@ fun IslandView(
     val albumMode = data.mode == IslandMode.ALBUM
     val idleThumb = if (idle) data.photoThumb else null
 
-    // ---------------------------------------------------- 분리형 미니 원 (v1.3.8)
+    // ---------------------------------------------------- 분리형 미니 원 (v1.3.8 → v1.6.0)
     // 살아 있는 활동이 2개 이상이고, 알약이 접혀 있을 때만 2순위 활동을 옆에 따로 띄웁니다.
     // 확장 카드·앱 서랍·전자 앨범 확장 중에는 메인 알약이 그 자리를 쓰므로 띄우지 않습니다.
     val miniData = ui.secondary?.takeIf { MiniBubble.isEligible(it) }
-    val miniVisible = miniData != null && !ui.expanded && !ui.drawerOpen && !albumMode && !verticalPill
+    // v1.6.0: 미니 원 퇴장 — 2순위 활동이 끝나거나 메인으로 승격돼 데이터가 사라지면, 자리(간격+지름)를
+    // 잠깐 지킨 채 스프링으로 작아지며 사라집니다. 자리를 바로 빼면 창(WRAP_CONTENT)이 그 순간 좁아져
+    // 작아지는 원이 창 밖에서 잘려 보입니다. 확장 카드·서랍으로 빨려 들어갈 때는 곧바로 치웁니다.
+    var heldMini by remember { mutableStateOf<IslandData?>(null) }
+    LaunchedEffect(miniData) {
+        if (miniData != null) {
+            heldMini = miniData
+        } else if (heldMini != null) {
+            delay(IslandMotion.MINI_BUBBLE_EXIT_MS)
+            heldMini = null
+        }
+    }
+    // 확장 카드·서랍·앨범·세로 기둥으로 바뀌면 기다리지 않고 치웁니다(그 자리는 다른 몸통이 씁니다).
+    LaunchedEffect(ui.expanded, ui.drawerOpen, albumMode, verticalPill) {
+        if (ui.expanded || ui.drawerOpen || albumMode || verticalPill) heldMini = null
+    }
+    val miniSource = miniData ?: heldMini
+    val miniLeaving = miniSource != null && miniData == null
+    val miniVisible = miniSource != null && !ui.expanded && !ui.drawerOpen && !albumMode && !verticalPill
     // 알약 폭을 계산할 때 미니 원 자리(간격+지름)를 미리 빼 두어, 둘이 함께 화면에 들어갑니다.
     val miniReserveDp = if (miniVisible) MiniBubble.reserveDp(scale) else 0f
 
@@ -424,16 +447,91 @@ fun IslandView(
         else -> 18.dp * scale
     }
 
-    // v1.3.2: 폭이 바뀔 때 부드럽게 늘어났다 줄어드는 스프링. 알림을 닫으면(CLOSE) 평소 폭으로
-    // 스스로 줄어듭니다. (dampingRatio 를 조금 높여 끝에서 덜 튀고, stiffness 로 반응을 빠르게)
-    // v1.3.9: 값은 [IslandMotion] 한 곳에 두고, 앱 서랍도 **같은 스프링**을 씁니다.
-    val springSpec = spring<Dp>(
-        dampingRatio = IslandMotion.SPRING_DAMPING_RATIO,
-        stiffness = IslandMotion.SPRING_STIFFNESS,
-    )
-    val width by animateDpAsState(targetValue = targetWidth, animationSpec = springSpec, label = "islandWidth")
-    val height by animateDpAsState(targetValue = targetHeight, animationSpec = springSpec, label = "islandHeight")
-    val radius by animateDpAsState(targetValue = targetRadius, animationSpec = springSpec, label = "islandRadius")
+    // ------------------------------------- v1.6.0 몸통 스프링 (펼침·접힘 분리, iOS식 바운스)
+    // 목표 크기는 그대로 [targetWidth]·[targetHeight]·[targetRadius] 이지만,
+    // **커지는 방향**이면 펼침 스프링(0.62/520 — 한 번 8% 넘었다 앉음), **작아지는 방향**이면
+    // 접힘 스프링(0.70/600 — 4.6% 만 스냅-바운스)을 씁니다. `animateDpAsState` 대신 [Animatable] 을
+    // 쓰는 이유는 전환 방향을 직접 골라야 하고, 오버슈트로 창이 화면 밖에 잘리지 않도록
+    // **표시 크기만** 안전 한계로 잘라야 하기 때문입니다([IslandMotion.displaySizeDp]).
+    // 창에 알려 주는 값은 지금처럼 **목표값**이라 애니메이션 중 서비스가 창을 다시 잡지 않습니다.
+    val widthAnim = remember { Animatable(targetWidth, Dp.VectorConverter) }
+    val heightAnim = remember { Animatable(targetHeight, Dp.VectorConverter) }
+    val radiusAnim = remember { Animatable(targetRadius, Dp.VectorConverter) }
+    // 지금 스프링이 접히는 중(작아지는 중)인지 — 이펙트가 시작되기 전 프레임까지 맞게 봅니다.
+    var widthCollapsing by remember { mutableStateOf(false) }
+    var heightCollapsing by remember { mutableStateOf(false) }
+    LaunchedEffect(targetWidth, verticalPill) {
+        if (verticalPill || targetWidth.value <= 0f) return@LaunchedEffect
+        val expanding = targetWidth >= widthAnim.targetValue
+        widthCollapsing = !expanding
+        val spec = IslandMotion.specFor(expanding)
+        widthAnim.animateTo(targetWidth, spring(dampingRatio = spec.dampingRatio, stiffness = spec.stiffness))
+    }
+    LaunchedEffect(targetHeight, verticalPill) {
+        if (verticalPill || targetHeight.value <= 0f) return@LaunchedEffect
+        val expanding = targetHeight >= heightAnim.targetValue
+        heightCollapsing = !expanding
+        val spec = IslandMotion.specFor(expanding)
+        heightAnim.animateTo(targetHeight, spring(dampingRatio = spec.dampingRatio, stiffness = spec.stiffness))
+    }
+    LaunchedEffect(targetRadius, verticalPill) {
+        if (verticalPill) return@LaunchedEffect
+        val spec = IslandMotion.specFor(expanding = targetRadius >= radiusAnim.targetValue)
+        radiusAnim.animateTo(targetRadius, spring(dampingRatio = spec.dampingRatio, stiffness = spec.stiffness))
+    }
+    // v1.6.0: 세로 기둥이 떠 있는 동안에는 가로 몸통 스프링 값을 기둥의 실제 크기(폭 × 높이)로 맞춰
+    // 둡니다. 그래서 기둥을 탭해 펼치면 그 크기에서 알림 카드로 **스프링으로 부풀어** 오릅니다.
+    LaunchedEffect(verticalPill, verticalPillSize) {
+        if (!verticalPill) return@LaunchedEffect
+        val (pillWidth, pillHeight) = verticalPillSize ?: return@LaunchedEffect
+        if (pillWidth <= 0f || pillHeight <= 0f) return@LaunchedEffect
+        widthAnim.snapTo(pillWidth.dp)
+        heightAnim.snapTo(pillHeight.dp)
+        radiusAnim.snapTo((pillWidth / 2f).dp)
+    }
+    // 표시 크기 — 스프링 값에 클램프를 씌워 화면 밖 잘림(펼침 오버슈트)과 알약보다 작아짐(접힘
+    // 언더슈트)을 막습니다. 목표값 자체는 언제나 보존합니다.
+    val widthIsCollapsing = if (targetWidth != widthAnim.targetValue) {
+        targetWidth < widthAnim.targetValue
+    } else {
+        widthCollapsing
+    }
+    val heightIsCollapsing = if (targetHeight != heightAnim.targetValue) {
+        targetHeight < heightAnim.targetValue
+    } else {
+        heightCollapsing
+    }
+    // 펼침 오버슈트가 화면 밖으로 나가지 않을 최대 폭 — 서비스가 놓는 창 위치와 같은 규칙으로 봅니다.
+    val widthCeilDp: Float = if (verticalMode) {
+        // 옆면 세로 기둥 모드: 창이 화면 변에서 cutoutInset 만큼 안쪽에 붙어 그쪽으로는 자라지 않습니다.
+        (ui.screenWidthDp - ui.cutoutInsetDp - 2f * IslandMotion.OVERSHOOT_EDGE_DP)
+            .coerceAtLeast(targetWidth.value)
+    } else {
+        val windowXDp = if (ui.expanded) {
+            IslandMotion.expandedWindowXDp(ui.screenWidthDp, ui.offsetX, targetWidth.value)
+        } else {
+            // 알약·서랍: 창 중심이 홀 자리(가로 위치 X + 홀 보정)에 그대로 있습니다.
+            ui.offsetX + windowGapShift
+        }
+        IslandMotion.overshootMaxWidthDp(ui.screenWidthDp, windowXDp).coerceAtLeast(targetWidth.value)
+    }
+    val heightCeilDp: Float = (ui.screenHeightDp - 2f * IslandMotion.OVERSHOOT_EDGE_DP)
+        .coerceAtLeast(targetHeight.value)
+    val width = IslandMotion.displaySizeDp(
+        rawDp = widthAnim.value.value,
+        targetDp = targetWidth.value,
+        collapsing = widthIsCollapsing,
+        maxDp = widthCeilDp,
+        squashDp = IslandMotion.COLLAPSE_SQUASH_WIDTH_DP * scale,
+    ).dp
+    val height = IslandMotion.displaySizeDp(
+        rawDp = heightAnim.value.value,
+        targetDp = targetHeight.value,
+        collapsing = heightIsCollapsing,
+        maxDp = heightCeilDp,
+        squashDp = IslandMotion.COLLAPSE_SQUASH_HEIGHT_DP * scale,
+    ).dp
+    val radius = radiusAnim.value
     val shape = RoundedCornerShape(radius)
 
     // 창(오버레이)이 알약·카드·서랍을 함께 정확히 감싸도록 크기·홀 중심을 알려 줍니다.
@@ -501,6 +599,13 @@ fun IslandView(
             onAlbumStep = onAlbumStep,
             onOpenAlbum = onOpenAlbum,
             onMetrics = onIslandMetrics,
+            // v1.6.0: 실측한 기둥 크기(dp)를 알려 줍니다 — 기둥에서 카드로 펼칠 때 출발 크기.
+            onPillSize = { pillW, pillH ->
+                val prev = verticalPillSize
+                if (prev == null || abs(prev.first - pillW) > 0.5f || abs(prev.second - pillH) > 0.5f) {
+                    verticalPillSize = pillW to pillH
+                }
+            },
             // v1.5.2: 세로(0°) 홀 값과 따로 저장된 `회전 각도별 홀 자리` — 기둥 안에서 홀을 옮깁니다.
             holeShiftDp = rotationGapDp.toFloat(),
             // 옆면 기둥에서는 미니 원이 기둥 **아래**에 붙습니다(v1.3.8).
@@ -511,9 +616,10 @@ fun IslandView(
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (miniLayout != null && miniLayout.side == MiniBubbleSide.LEFT) {
             MiniBubbleSlot(
-                data = miniData ?: data,
+                data = miniSource ?: data,
                 layout = miniLayout,
                 scale = scale,
+                leaving = miniLeaving,
                 onTap = onMiniTap,
             )
         }
@@ -732,9 +838,10 @@ fun IslandView(
         // v1.3.8: 2순위 활동은 알약 오른쪽에 6~8dp 떨어져 따로 떠 있습니다.
         if (miniLayout != null && miniLayout.side == MiniBubbleSide.RIGHT) {
             MiniBubbleSlot(
-                data = miniData ?: data,
+                data = miniSource ?: data,
                 layout = miniLayout,
                 scale = scale,
+                leaving = miniLeaving,
                 onTap = onMiniTap,
             )
         }
@@ -779,15 +886,17 @@ private fun MiniBubbleSlot(
     data: IslandData,
     layout: MiniBubbleLayout,
     scale: Float,
+    /** v1.6.0: 2순위 활동이 끝나거나 승격돼 자리를 비우는 중 — 스프링으로 작아지며 사라집니다. */
+    leaving: Boolean = false,
     onTap: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (layout.side == MiniBubbleSide.LEFT) {
-            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap)
+            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap, leaving)
             Spacer(Modifier.width(layout.gapDp.dp))
         } else {
             Spacer(Modifier.width(layout.gapDp.dp))
-            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap)
+            MiniBubbleCircle(data, layout.diameterDp.dp, scale, onTap, leaving)
         }
     }
 }
@@ -795,7 +904,9 @@ private fun MiniBubbleSlot(
 /**
  * 떨어진 미니 원 하나 — 알약과 같은 리얼 블랙·같은 테두리로 '형제'처럼 보입니다.
  *
- * 나타날 때 스프링으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의 아이콘으로 새로 튉니다.
+ * 나타날 때 펼침 스프링(0.62/520, v1.6.0)으로 톡 튀어나오고, 2순위 활동이 바뀌면 그 카드의
+ * 아이콘으로 새로 튑니다. 사라질 때([leaving])는 같은 스프링으로 1 → 0.45 로 쫀득하게 작아지며
+ * 130ms 페이드로 빠집니다.
  */
 @Composable
 private fun MiniBubbleCircle(
@@ -803,17 +914,24 @@ private fun MiniBubbleCircle(
     diameterDp: Dp,
     scale: Float,
     onTap: () -> Unit,
+    /** v1.6.0: 자리를 비우는 중 — 목표 스케일을 0.45 로 낮춰 접히게 합니다. */
+    leaving: Boolean = false,
 ) {
     var born by remember(data.key, data.mode) { mutableStateOf(false) }
     LaunchedEffect(data.key, data.mode) { born = true }
+    val popSpec = IslandMotion.specFor(expanding = true)
     val pop by animateFloatAsState(
-        targetValue = if (born) 1f else 0.35f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 640f),
+        targetValue = when {
+            leaving -> 0.45f
+            born -> 1f
+            else -> 0.35f
+        },
+        animationSpec = spring(dampingRatio = popSpec.dampingRatio, stiffness = popSpec.stiffness),
         label = "miniBubblePop",
     )
     val fade by animateFloatAsState(
-        targetValue = if (born) 1f else 0f,
-        animationSpec = tween(110),
+        targetValue = if (leaving) 0f else if (born) 1f else 0f,
+        animationSpec = tween(if (leaving) 130 else 110),
         label = "miniBubbleFade",
     )
     Box(
@@ -2076,6 +2194,11 @@ private fun VerticalIslandPill(
     /** 옆면 기둥 **아래**에 붙는 미니 원(2순위 활동, v1.3.8). null 이면 기둥만 그립니다. */
     mini: IslandData? = null,
     onMiniTap: () -> Unit = {},
+    /**
+     * v1.6.0: 그려진 기둥(미니 원 제외)의 크기(dp: 폭, 높이)를 알려 줍니다. 기둥을 탭해 펼칠 때
+     * 가로 몸통 스프링이 **이 크기에서 카드로 부풀어 오릅니다**.
+     */
+    onPillSize: ((Float, Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val status = data.status
@@ -2084,6 +2207,7 @@ private fun VerticalIslandPill(
     // 폭의 절반을 반지름으로 두어 옆면에 붙은 캡슐 모양을 유지합니다.
     val shape = RoundedCornerShape((widthDp / 2f).dp)
     val metricsCallback by rememberUpdatedState(onMetrics)
+    val pillSizeCallback by rememberUpdatedState(onPillSize)
 
     val gapDp = VerticalPill.gapHeightDp(scale)
     // v1.5.2: 회전 각도별 `홀 자리` 보정 — 홀 위(양수) 또는 아래(음수)에 빈 자리를 더해
@@ -2143,6 +2267,30 @@ private fun VerticalIslandPill(
     var pillSize by remember { mutableStateOf(Size.Zero) }
     var bundleSize by remember { mutableStateOf(Size.Zero) }
     var gapCenter by remember { mutableStateOf(Offset.Zero) }
+    // v1.6.0: 기둥 크기를 IslandView 에 알려 줍니다(펼칠 때 스프링 출발 크기).
+    LaunchedEffect(pillSize) {
+        val callback = pillSizeCallback ?: return@LaunchedEffect
+        if (pillSize.width <= 0f || pillSize.height <= 0f) return@LaunchedEffect
+        with(density) {
+            callback(pillSize.width.toDp().value, pillSize.height.toDp().value)
+        }
+    }
+    // v1.6.0: 기둥이 새로 나타날 때(카드에서 접힐 때 · 가로로 돌릴 때) 접힘 스프링(0.70/600) 곡선으로
+    // 살짝 자라며 페이드 인합니다. 창이 기둥 크기에 딲 맞으므로 스케일은 1 을 넘지 않게 잘라
+    // 창 밖 잘림을 막습니다.
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val enterSpec = IslandMotion.specFor(expanding = false)
+    val enterScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.86f,
+        animationSpec = spring(dampingRatio = enterSpec.dampingRatio, stiffness = enterSpec.stiffness),
+        label = "verticalPillEnterScale",
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(IslandMotion.COLLAPSED_FADE_IN_MS),
+        label = "verticalPillEnterAlpha",
+    )
     LaunchedEffect(pillSize, gapCenter, bundleSize) {
         val callback = metricsCallback ?: return@LaunchedEffect
         if (pillSize.width <= 0f || pillSize.height <= 0f) return@LaunchedEffect
@@ -2168,7 +2316,14 @@ private fun VerticalIslandPill(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
     // v1.4.0: 옆면 세로 기둥도 같은 무지개 테두리 빛이 돕니다 — 폭의 절반을 반지름으로 쓴 캡슐.
-    Box {
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val shownScale = min(enterScale, 1f)
+            scaleX = shownScale
+            scaleY = shownScale
+            alpha = enterAlpha
+        },
+    ) {
     Column(
         modifier = Modifier
             .width(widthDp.dp)

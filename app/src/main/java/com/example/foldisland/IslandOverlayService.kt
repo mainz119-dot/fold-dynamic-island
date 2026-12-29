@@ -1427,11 +1427,15 @@ class IslandOverlayService : Service() {
         val wanted = dpToPx((offsetXDp * EXPANDED_X_FACTOR).roundToInt())
         val screenWidthPx = resources.displayMetrics.widthPixels
         if (screenWidthPx <= 0) return wanted
-        val viewWidthPx = if (view.width > 0) {
-            view.width
-        } else {
-            dpToPx((EXPANDED_MAX_WIDTH_DP * IslandPrefs.profileFor(isMainScreen).scale).roundToInt())
-        }
+        // v1.6.0: 펼친 카드가 스프링 오버슈트로 목표 폭을 넘어 커지는 순간에도 창이 화면 밖으로
+        // 나가지 않도록, 지난(작을 수도 있는) view.width 가 아니라 **창에 알려 준 목표 폭**과
+        // 지금 그린 폭 중 큰 쪽으로 가둡니다. (IslandMotion.expandedWindowXDp 와 같은 규칙)
+        val viewWidthPx = maxOf(
+            if (view.width > 0) view.width else {
+                dpToPx((EXPANDED_MAX_WIDTH_DP * IslandPrefs.profileFor(isMainScreen).scale).roundToInt())
+            },
+            if (islandWidthDp > 0f) dpToPx(islandWidthDp) else 0,
+        )
         val limit = ((screenWidthPx - viewWidthPx) / 2).coerceAtLeast(0)
         return wanted.coerceIn(-limit, limit)
     }

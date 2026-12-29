@@ -1,5 +1,7 @@
 package com.example.foldisland
 
+import com.example.foldisland.ui.IslandMotion
+
 /**
  * 오버레이 창(`WindowManager.LayoutParams`) 폭 정책 (v1.3.2).
  *
@@ -11,8 +13,11 @@ package com.example.foldisland
  */
 object OverlayWindowPolicy {
 
-    /** 스프링 가로 애니메이션(dampingRatio 0.78 / stiffness 380)이 끝난다고 보는 시점. */
-    const val SHRINK_SETTLE_MS = 320L
+    /**
+     * 접힘 스프링(dampingRatio 0.70 / stiffness 600, v1.6.0)이 멈춘다고 보는 시점.
+     * [IslandMotion.COLLAPSE_SETTLE_MS] 와 같은 값입니다(진폭이 0.5dp 아래로 내려오는 약 349ms 뒤, 360ms).
+     */
+    const val SHRINK_SETTLE_MS = IslandMotion.COLLAPSE_SETTLE_MS
 
     /** `WindowManager.LayoutParams.WRAP_CONTENT` 와 같은 값 — 창을 내용 크기에 맞춥니다. */
     const val WRAP_CONTENT = -2

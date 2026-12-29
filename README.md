@@ -72,6 +72,15 @@
   `ACTION_BATTERY_CHANGED` 를 직접 다시 읽습니다(비충전 시 폴링 없음). 화면이 꺼진 상태에서 잔량·충전
   상태가 바뀌면 Compose 프레임 갱신을 기다리지 않고 오버레이 창에 새 프레임을 강제로 그리며, 화면이
   다시 켜질 때(`ACTION_SCREEN_ON`)도 즉시 최신 값을 한 번 읽습니다.
+- **iOS식 펼침·접힘 스프링 모션 (v1.6.0)**: 알약을 펼치고 접을 때의 움직임을 **방향이 다른 두 스프링**으로
+  나눴습니다. **펼칠 때**(축소 알약 → 알림 카드 · 앱 서랍)는 감쇠비 **0.62** / 강성 **520** — 목표 크기를
+  한 번 **8.35%** 넘었다가(폭 151→344dp 면 +16dp, 높이 32→236dp 면 +17dp) 약 176ms 에 정점을 찍고
+  경쾌하게 앉습니다. **접을 때**(카드 · 서랍 → 축소 알약)는 감쇠비 **0.70** / 강성 **600** — **4.6%** 만
+  스냅-바운스하고 약 350ms 에 멈춰 잔상·과한 흔들림이 없습니다. 폭·높이·모서리 곡률이 함께 스프링하고
+  내용은 그대로 교차 페이드됩니다. 가로모드 옆면 세로 기둥도 같은 물리(기둥에서 카드로 스프링으로
+  부풀기 · 접힐 때 스프링 등장)를 씁니다. 오버슈트로 창이 화면 끝에서 잘리지 않도록 **표시 크기만**
+  화면 양끝 2dp 여유 안에서 자르고, 접힐 때는 알약보다 가로 3dp·세로 2dp(32→30dp = 카메라 홀 높이)까지만
+  더 줄어들게 막습니다. 창에는 지금처럼 목표 크기만 알려 주어 애니메이션 중 창을 다시 잡지 않습니다.
 - **접근성 꺼짐 원탭 복구 알림 (v1.5.9)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
   접근성 서비스(`IslandAccessibilityService`) 연결이 끊겨 일반 오버레이로 폴백되는 문제를 위해,
   아일랜드가 켜져 있는데 접근성이 끊긴 채 2초 넘게 이어지면 **"접근성 오버레이가 꺼졌어요 — 탭해서
@@ -115,10 +124,11 @@
 | **전자 앨범** — 사진 등록(1080px JPEG)·미니 썸네일·확장 보기·10초 슬라이드·**정말 새 알림일 때만** 자동 꺼짐 (v1.2.1), ✕ 터치 영역 40dp·가운데 탭 닫기 (v1.3.0), ✕·닫기 = **앨범 모드 완전 종료** (v1.3.1) | `AlbumStore.kt`, `ui/IslandView.kt`, `IslandOverlayService.kt`, `AlertKeyTracker.kt`, `IslandRepository.kt` |
 | 권한 온보딩 + 미리보기 + 시뮬레이션 버튼 | `MainActivity.kt`, `ui/MainScreen.kt` |
 | 알약 UI/애니메이션 | `ui/IslandView.kt`, `ui/IslandWidth.kt` |
-| **동적 가로 폭 (v1.3.2)** — Idle 은 그릴 글자를 글꼴 그대로 잰 폭 + 홀 30dp, Compact 는 내용 글자 수로 240~296dp, `spring(0.78/380)` 으로 확장·축소. 카메라 홀 정렬을 위해 오버레이 창 X 를 보정 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.onIslandMetrics()` |
+| **동적 가로 폭 (v1.3.2)** — Idle 은 그릴 글자를 글꼴 그대로 잰 폭 + 홀 30dp, Compact 는 내용 글자 수로 240~296dp, 스프링으로 확장·축소(v1.6.0: 펼침 0.62/520 · 접힘 0.70/600). 카메라 홀 정렬을 위해 오버레이 창 X 를 보정 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandOverlayService.onIslandMetrics()` |
+| **펼침·접힘 스프링 모션 (v1.6.0)** — `IslandMotion` 에 펼침(0.62/520, 한 번 8.35% 오버슈트) · 접힘(0.70/600, 4.6% 스냅-바운스) 스프링을 두고 `Animatable` 로 방향별로 적용. 표시 크기는 화면 안전 상한(양끝 2dp)과 접힘 스쿼시 하한(가로 3dp · 세로 2dp)으로 클램프, 창에는 목표값만 전달. 분리형 미니 원도 같은 스프링으로 등장(0.62/520)하고, 데이터가 사라질 때 200ms 동안 자리를 지키며 접혀 나갑니다. 옆면 세로 기둥은 실측한 기둥 크기에서 카드로 스프링 부풀기 · 접힘 스프링 등장 | `ui/IslandMotion.kt`, `ui/IslandView.kt`, `IslandOverlayService.targetXFor()` |
 | **가로 길이 · 카메라 홀 위치 (v1.3.7)** — 화면별 `widthScale`(0.70~1.80×)은 Idle·Compact **가로 폭에만** 곱해지고(세로 두께 32/36dp·글자·아이콘은 `scale` 그대로), `cameraGapOffsetDp`(−40~+40dp)는 알약 안 30dp 홀 자리를 좌우로 옮기되 오버레이 창을 반대로 옮겨 홀은 실제 카메라 위에 유지. 값은 커버/메인 독립 저장·초기화 | `ui/IslandWidth.kt`, `ui/IslandView.kt`, `IslandPrefs.ScreenProfile`, `ui/MainScreen.kt` |
 | **분리형 미니 원 (v1.3.8)** — 카드가 2개 이상이고 설정이 켜져 있으면 2순위 활동을 알약 옆 **7dp 간격·30dp 원**으로 분리(자리가 좁으면 왼쪽·최소 22dp로 축소, 홀 양옆 여유를 미리 빼 두어 화면 밖으로 나가지 않음). 원을 탭하면 그 활동을 메인으로 올리고 확장 카드를 엶. 옆면 세로 기둥에서는 기둥 아래에 붙음 | `ui/MiniBubble.kt`, `ui/IslandView.kt`, `IslandOverlayService.promoteSecondary()`, `IslandPrefs.miniBubble` |
-| **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(≈320ms) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
+| **오버레이 창 크기 동기화 (v1.3.2)** — 창은 항상 `WRAP_CONTENT`(알약 바깥 투명 여백 0). 알약이 커지면 즉시 따라가고, 줄어들면 애니메이션이 끝난 뒤(접힘 스프링 기준 ≈360ms, v1.6.0) 창·터치 영역을 실제 알약 폭으로 확정 | `OverlayWindowPolicy.kt`, `IslandOverlayService.settleWindowSize()` |
 | **화면 회전·카메라 컷아웃 추적 (v1.3.4)** — `WindowManager.currentWindowMetrics.windowInsets.displayCutout` + 창 인셋 리스너로 회전·접힘/펼침마다 컷아웃 위치를 다시 읽어 어느 변(TOP/LEFT/RIGHT)인지 판정. 옆면이면 세로 알약, 위쪽이면 홀 중심 정렬 | `ui/CutoutPlacement.kt`, `IslandOverlayService.refreshCutout()` |
 | **옆면 정방향 세로쓰기 기둥 (v1.3.6)** — 글자를 회전하지 않고 **한 글자씩 위→아래**로 쌓아(상소문식) 폭 34dp(Compact 36dp)를 지킴. 시각은 `11`/`08` 두 줄, 6~8글자를 넘으면 세로 말줄임 `⋮`, 화면 높이에 맞춰 줄 수를 줄임. 30dp 홀은 컷아웃 중심에 맞춤. 메인 화면·토글 OFF 는 가로 알약 유지 | `ui/VerticalPill.kt`, `ui/IslandView.kt`, `IslandPrefs.landscapeIsland`, `ui/MainScreen.kt` |
 | **회전 각도별 위치 (v1.5.2)** — 메인 화면 90°/270° 를 따로 저장(`RotationProfile`: Y ±200dp · 가장자리 여백 ±40dp · 홀 자리 ±40dp). 지금 회전에 맞는 값만 `targetLayout()` 이 적용하고, 0° 는 기존 `ScreenProfile` 그대로. 설정은 `0° 세로`/`90° 왼쪽`/`270° 오른쪽` 칩 + 각도별 초기화 | `IslandPrefs.RotationProfile`, `IslandOverlayService.targetLayout()`, `ui/CutoutPlacement.pillarInsetPx()`, `ui/IslandView.VerticalIslandPill()`, `ui/MainScreen.kt` |
@@ -261,7 +271,7 @@
   가운데가 아닙니다. Compose 가 알려 준 보정값(dp)만큼 오버레이 **창 X 를 옮겨** 홀이 실제 카메라 홀에
   정확히 앉습니다. (화면별 X 보정값은 그대로 유지 — 그 위에 더해집니다)
 - **알림이 오면 가로로 늘어납니다**: Compact 는 내용 글자 수에 따라 **240dp(짧은 알림) ~ 296dp(긴 알림·곡 제목)**,
-  알약을 확인·삭제(`CLOSE`)하면 평소 폭으로 **다시 줄어듭니다**. 애니메이션은 `spring(dampingRatio 0.78, stiffness 380)`.
+  알약을 확인·삭제(`CLOSE`)하면 평소 폭으로 **다시 줄어듭니다**. 애니메이션은 `spring(dampingRatio 0.78, stiffness 380)` → v1.6.0 에서 펼침 `0.62/520` · 접힘 `0.70/600` 으로 나뉘었습니다.
 - **터치 통과**: 오버레이 창은 항상 `WRAP_CONTENT` 로 **알약과 정확히 같은 크기**입니다(투명 여백 0).
   알약이 커지면 창도 즉시 따라 커져 잘리지 않고, 줄어들면 애니메이션이 끝난 뒤(≈320ms)
   창 크기를 다시 계산해 확정합니다 — 작아진 알약 바깥이 아래 앱의 상단 버튼(뒤로가기·검색·메뉴) 터치를
@@ -323,6 +333,46 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.0 변경
+
+### 접고 펼칠 때 iOS 다이나믹 아일랜드처럼 부드럽고 통통 튀는 스프링 모션
+- **요청**: "다이나믹 아일랜드 접고 피고 할때 동작 좀더 부드럽게 가능할까 뭔가 통통 튀는 느낌으로 애플처럼"
+  — v1.4.1 의 단일 몸통 `spring(0.78/380)` 은 깔끔했지만 오버슈트가 2% 뿐이라 밋밋했습니다.
+- **스프링 물리 (`ui/IslandMotion.kt`)** — 펼침과 접힘을 **방향이 다른 두 스프링**으로 나눴습니다.
+  - **펼침** `EXPAND_DAMPING_RATIO = 0.62`, `EXPAND_STIFFNESS = 520` — 한 번 넘치는 비율
+    `exp(-πζ/√(1-ζ²)) = 8.35%`, 첫 정점 ≈ **176ms**, 약 **424ms** 에 앉습니다(151→344dp 카드 폭이면
+    정점 +16dp, 높이 32→236dp 면 +17dp).
+  - **접힘** `COLLAPSE_DAMPING_RATIO = 0.70`, `COLLAPSE_STIFFNESS = 600` — **4.6%** 만 스냅-바운스,
+    첫 정점 ≈ **180ms**, 진폭 0.5dp 아래까지 약 **350ms**(옛 0.78/380 은 394ms)에 멈춥니다.
+  - `specFor(expanding)`·`springProgress`·`springValue`·`settleMs` 는 화면 없이 검증하는 순수 함수입니다.
+- **몸통 스프링 (`ui/IslandView.kt`)** — 폭·높이·곡률을 `animateDpAsState` 대신 `Animatable` 으로 바꿔,
+  목표가 커지는지 작아지는지에 따라 **방향별 스프링**을 고릅니다. `LaunchedEffect` 키는 지금처럼
+  **목표값**뿐이라 애니메이션 중 서비스가 창을 다시 잡지 않습니다(떨림 방지). 내용 교차 페이드는
+  기존 220ms(80ms 늦게)/80ms 그대로 스프링 박자에 맞췄습니다.
+- **클리핑·찌그러짐 방지 (`IslandMotion.displaySizeDp`)** — 스프링 원값은 그대로 두고 **표시 크기만** 자릅니다.
+  - 펼침: 화면 양끝 `OVERSHOOT_EDGE_DP = 2dp` 를 남긴 안전 상한까지. 창은 `Gravity.CENTER_HORIZONTAL` +
+    x 보정이라 `overshootMaxWidthDp(화면폭, 창 x)` = `화면폭 − 2(|x| + 2)` — 예: 커버 360dp·기본 위치면
+    356dp(목표 344dp + 12dp 께지), 메인 725dp 면 699dp(오버슈트를 그대로 보여 줌).
+  - 접힘: 목표 알약보다 가로 `3dp` · 세로 `2dp` 만 더 줄어들 수 있습니다(32dp 알약 → 30dp = 카메라 홀 높이).
+    클램프가 없으면 접힘 정점에서 폭 151→142dp·높이 32→22.6dp 까지 내려가 시계·배터리가 잘렸습니다.
+  - **서비스 창 X 보정 (`IslandOverlayService.targetXFor`)** — 펼치는 중 `view.width` 가 아직 알약 폭이면
+    x 한계가 너무 넓어 카드가 화면 밖으로 나갈 수 있었습니다. 목표 폭(`islandWidthDp`)과 그린 폭 중 큰 쪽으로
+    가둬 스프링 오버슈트까지도 화면 안에 넣습니다.
+  - **창 정착 시점 (`OverlayWindowPolicy.SHRINK_SETTLE_MS`)** — 접힘 스프링 종료에 맞춰 320ms → 360ms
+    (`IslandMotion.COLLAPSE_SETTLE_MS`).
+- **분리형 미니 원 (v1.6.0)** — 등장 스프링을 0.52/640 → 펼침 스프링(0.62/520)으로 맞췄고, 2순위 활동이
+  끝나거나 메인으로 승격될 때는 자리(간격+지름)를 `MINI_BUBBLE_EXIT_MS = 200ms` 동안 지킨 채 스케일 1→0.45 ·
+  130ms 페이드로 접혀 나갑니다(창이 먼저 좁아져 잘리는 일 방지). 확장 카드·서랍·앨범으로 바뀔 때는 바로 치웁니다.
+- **가로모드 옆면 세로 기둥** — 기둥이 새로 나타날 때(카드에서 접힐 때·가로로 돌릴 때) 접힘 스프링 곡선으로
+  살짝 자라며(`0.86→1`, 창 밖 잘림 방지로 1 이하 클램프) 160ms 페이드 인합니다. 기둥을 탭해 펼치면 실측한
+  기둥 크기(폭 34/36dp × 높이)에서 가로 몸통이 **스프링으로 부풀어** 알림 카드·앱 서랍이 됩니다(기둥 높이를
+  `onPillSize` 로 받아 `Animatable` 을 그 크기로 맞춰 둠).
+- **검증**: 단위 테스트 **351개** 전부 통과(신규 7개 — 펼침/접힘 스펙 값, 8.35%·4.6% 오버슈트와 정점 시간,
+  정착 시간·창 정착 일치, 화면 안전 상한, 창 X 규칙, 표시 크기 클램프), `lintDebug` 오류 0(경고 12),
+  `assembleDebug` 성공, `apksigner verify` 통과(같은 debug 키 SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 37`, `versionName = "1.6.0"` → `downloads/fold-dynamic-island-v1.6.0.apk`.
 
 ## v1.5.9 변경
 
