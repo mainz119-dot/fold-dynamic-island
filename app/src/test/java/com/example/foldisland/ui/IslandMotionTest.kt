@@ -196,25 +196,6 @@ class IslandMotionTest {
         assertEquals(260, IslandMotion.MINI_BUBBLE_EXIT_FADE_MS)
     }
 
-    // ------------------------------------------- v1.6.3 고정 스테이지(매 프레임 창 재배치 방지)
-
-    @Test
-    fun `스테이지 여유는 목표에 펼침 오버슈트와 안전 여유를 더하되 화면 상한을 넘지 않는다`() {
-        // 펼침 오버슈트 12.63% + 1dp: 344dp → 344 * 1.1263 + 1 ≈ 388.4dp.
-        assertEquals(344f * 1.1263f + 1f, IslandMotion.expandHeadroomDp(344f, 699f), 0.05f)
-        // 화면 상한(커버 356dp)이 더 작으면 상한에서 멈춥니다.
-        assertEquals(356f, IslandMotion.expandHeadroomDp(344f, 356f), 0.001f)
-        // 상한이 목표보다 작아도 목표는 지킵니다.
-        assertEquals(344f, IslandMotion.expandHeadroomDp(344f, 300f), 0.001f)
-        // 접힌 알약 높이 32dp → 32 * 1.1263 + 1 ≈ 37.0dp.
-        assertEquals(32f * 1.1263f + 1f, IslandMotion.expandHeadroomDp(32f, 636f), 0.05f)
-        // 비정상 값은 0.
-        assertEquals(0f, IslandMotion.expandHeadroomDp(0f, 356f), 0.001f)
-        assertEquals(0f, IslandMotion.expandHeadroomDp(Float.NaN, 356f), 0.001f)
-        // 안전 여유를 0 으로 줄 수 있습니다.
-        assertEquals(344f * 1.1263f, IslandMotion.expandHeadroomDp(344f, 699f, padDp = 0f), 0.05f)
-    }
-
     @Test
     fun `서랍 모양 값`() {
         assertEquals(288f, IslandMotion.DRAWER_MAX_WIDTH_DP, 0.01f)

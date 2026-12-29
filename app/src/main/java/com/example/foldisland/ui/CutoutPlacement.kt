@@ -70,14 +70,6 @@ data class IslandMetrics(
      * 앱 서랍이 열려 창을 옮길 수 없을 때는 0 이고, 그때는 알약만 안쪽에서 옮깁니다.
      */
     val windowShiftDp: Float = 0f,
-    /**
-     * v1.6.3 — 지금 오버레이 창(Compose 루트 스테이지)이 실제로 감싸고 있는 크기(dp).
-     *
-     * 스프링이 도는 동안에는 오버슈트까지 담는 크기라 [widthDp]·[heightDp](목표)보다 클 수 있고,
-     * 스프링이 멈추면 목표 크기로 돌아옵니다. 0 이면 [widthDp]·[heightDp] 와 같다고 봅니다.
-     */
-    val stageWidthDp: Float = 0f,
-    val stageHeightDp: Float = 0f,
 )
 
 /** 오버레이 창의 가로 기준점. START=왼쪽 변, END=오른쪽 변, CENTER=화면 가운데. */

@@ -3,7 +3,6 @@ package com.example.foldisland.ui
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VectorConverter
@@ -56,8 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -74,7 +71,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
@@ -87,11 +83,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
-import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -253,15 +246,17 @@ fun IslandView(
     // 안 맞아"), 가로 길이를 바꾸면 폭만 변해도 홀이 따라 움직이는 것처럼 보였습니다.
     // 측정값은 폭과 무관한 값(내용 폭 차이)이라 가로 길이가 변해도 그대로이고, "가로 위치 X" 가
     // 곧 홀의 화면 자리가 됩니다.
-    // v1.6.3: 알약 중심·홀 중심의 **절대 X(px)** 는 레이아웃 콜백에서만 기억하고(상태 아님),
-    // 화면 계산에 쓰는 **홀 어긋남(offset)** 이 0.3dp 이상 바뀔 때만 상태를 갱신합니다.
-    // 폭 스프링이 도는 동안 두 절대 좌표는 매 프레임 함께 움직이지만 그 차이는 그대로입니다 —
-    // v1.6.2 까지는 이 콜백이 매 프레임 상태를 바꾸며 IslandView 를 다시 구성했습니다.
-    val holeMeasure = remember { HoleMeasure() }
-    var measuredHoleOffsetDp by remember { mutableFloatStateOf(Float.NaN) }
-    val publishHoleOffset: (Float) -> Unit = { offsetDp -> measuredHoleOffsetDp = offsetDp }
+    var pillCenterInRootPx by remember { mutableFloatStateOf(Float.NaN) }
+    var holeCenterInRootPx by remember { mutableFloatStateOf(Float.NaN) }
+    val measuredHoleOffsetDp: Float = if (pillCenterInRootPx.isNaN() || holeCenterInRootPx.isNaN()) {
+        Float.NaN
+    } else {
+        with(density) { (holeCenterInRootPx - pillCenterInRootPx).toDp().value }
+    }
     val onHoleCenterMeasured: (Float) -> Unit = { centerPx ->
-        holeMeasure.setHoleCenter(centerPx, density, publishHoleOffset)
+        if (!centerPx.isNaN() && (holeCenterInRootPx.isNaN() || abs(centerPx - holeCenterInRootPx) >= 0.3f)) {
+            holeCenterInRootPx = centerPx
+        }
     }
     val idleContentWidths = remember(
         idle,
@@ -529,105 +524,85 @@ fun IslandView(
     }
     val heightCeilDp: Float = (ui.screenHeightDp - 2f * IslandMotion.OVERSHOOT_EDGE_DP)
         .coerceAtLeast(targetHeight.value)
-    // --------------------------------------------------- v1.6.3 고정 스테이지·지연 읽기
-    // [핵심] 스프링 값(widthAnim·heightAnim·radiusAnim)은 **여기(컴포지션)에서 읽지 않습니다**.
-    // v1.6.2 까지 `widthAnim.value` 를 컴포지션에서 읽어 화면 크기를 만들었기 때문에 스프링이 도는
-    // 매 프레임 IslandView 전체(접힌 알약·카드·서랍·무지개 테두리·측정 콜백까지)가 재구성되고,
-    // 몸통 크기 변화가 부모 `WRAP_CONTENT` 창을 매 프레임 다시 잡았습니다 — 동작이 살짝 끊겨
-    // 보이던 원인입니다. 이제 스프링 값은 아래 세 곳에서만 읽습니다:
-    //   1) 몸통 크기 — `Modifier.layout` 의 측정 람다([islandBodySize], 재구성 없음)
-    //   2) 접힘 스케일 탄성·모서리 클립 — `graphicsLayer` 블록([islandBodyLayer], 레이어만 갱신)
-    //   3) 배경·테두리 — 그리기 람다([islandBodyChrome], 그림만 다시)
-    //
-    // 그리고 몸통을 감싸는 **스테이지**(Compose 루트) 크기는 스프링이 도는 동안 오버슈트까지 담는
-    // 크기로 고정했다가, 스프링이 **다 멈춘 뒤에만** 실제 목표 크기로 한 번에 줄입니다.
-    // 그래서 `WRAP_CONTENT` 창(서피스)은 전환 경계에서만 두어 번 바뀌고, 프레임마다 바뀌지 않습니다.
+    val width = IslandMotion.displaySizeDp(
+        rawDp = widthAnim.value.value,
+        targetDp = targetWidth.value,
+        collapsing = widthIsCollapsing,
+        maxDp = widthCeilDp,
+        squashDp = IslandMotion.COLLAPSE_SQUASH_WIDTH_DP * scale,
+    ).dp
+    val height = IslandMotion.displaySizeDp(
+        rawDp = heightAnim.value.value,
+        targetDp = targetHeight.value,
+        collapsing = heightIsCollapsing,
+        maxDp = heightCeilDp,
+        squashDp = IslandMotion.COLLAPSE_SQUASH_HEIGHT_DP * scale,
+    ).dp
+    // v1.6.1: 접힘 끝자락의 스케일 탄성 — 표시 크기의 스쿼시 하한(가로 3dp·세로 2dp)에 막혀
+    // 보이지 않던 접힘 바운스(9.5%)를 몸통 전체 스케일 1 → 0.95 → 1 로 옮겨 통통 튀게 합니다.
+    // 내용·테두리도 같은 비율로 줄었다 돌아와 잘리지 않습니다. 폭·높이 중 더 접힌 축을 따릅니다.
     val collapseSpec = IslandMotion.specFor(expanding = false)
-    // 축을 따로 봅니다 — 높이만 바뀌는 전환(답장 칸 추가 등)에서 폭 스테이지까지 넓었다 줄지 않게.
-    val widthRunning = widthAnim.isRunning
-    val heightRunning = heightAnim.isRunning
-    var stageWidthSettled by remember { mutableStateOf(true) }
-    var stageHeightSettled by remember { mutableStateOf(true) }
-    var heldStageWidth by remember { mutableFloatStateOf(0f) }
-    var heldStageHeight by remember { mutableFloatStateOf(0f) }
-    val latestTargetWidth by rememberUpdatedState(targetWidth)
-    val latestTargetHeight by rememberUpdatedState(targetHeight)
-    LaunchedEffect(widthRunning) {
-        if (widthRunning) {
-            stageWidthSettled = false
-            return@LaunchedEffect
-        }
-        // 스프링이 막 멈춘 직후에 바로 다른 전환이 이어질 수 있어(펼치자마자 다시 탭) 두 프레임 뒤에
-        // 다시 확인한 다음에만 창 폭(터치 영역)을 실제 목표 폭으로 한 번에 줄입니다.
-        delay(STAGE_SHRINK_RECHECK_MS)
-        if (!widthAnim.isRunning) {
-            heldStageWidth = latestTargetWidth.value
-            stageWidthSettled = true
-        }
-    }
-    LaunchedEffect(heightRunning) {
-        if (heightRunning) {
-            stageHeightSettled = false
-            return@LaunchedEffect
-        }
-        delay(STAGE_SHRINK_RECHECK_MS)
-        if (!heightAnim.isRunning) {
-            heldStageHeight = latestTargetHeight.value
-            stageHeightSettled = true
-        }
-    }
-    val stageBodyWidthDp = maxOf(
-        heldStageWidth,
-        if (stageWidthSettled) {
-            targetWidth.value
-        } else {
-            IslandMotion.expandHeadroomDp(targetWidth.value, widthCeilDp)
-        },
-    )
-    // 미니 원이 보이면 그 자리(간격+지름)만큼 스테이지를 더 넓힙니다(접힐 때 카드 옆에 붙는 원도
-    // 창 밖으로 잘리지 않게).
-    val miniExtraWidthDp = if (miniLayout != null) {
-        maxOf(0f, miniLayout.contentWidthDp - targetWidth.value)
+    val widthBounce = if (widthIsCollapsing) {
+        IslandMotion.collapseBounceScale(
+            rawDp = widthAnim.value.value,
+            targetDp = targetWidth.value,
+            startDp = widthCollapseFrom,
+            overshootFraction = collapseSpec.overshootFraction,
+        )
     } else {
-        0f
+        1f
     }
-    val stageWidthDp = stageBodyWidthDp + miniExtraWidthDp
-    val stageHeightDp = maxOf(
-        heldStageHeight,
-        if (stageHeightSettled) {
-            targetHeight.value
-        } else {
-            IslandMotion.expandHeadroomDp(targetHeight.value, heightCeilDp)
-        },
-    )
-    // 스테이지 안에서 30dp 홀 중심이 놓이는 자리(dp) — 몸통은 스테이지 가운데에 그려집니다.
-    val stageHoleCenterXDp = if (miniLayout != null) {
-        (stageWidthDp - miniLayout.contentWidthDp) / 2f + miniLayout.holeCenterXDp
+    val heightBounce = if (heightIsCollapsing) {
+        IslandMotion.collapseBounceScale(
+            rawDp = heightAnim.value.value,
+            targetDp = targetHeight.value,
+            startDp = heightCollapseFrom,
+            overshootFraction = collapseSpec.overshootFraction,
+        )
     } else {
-        stageWidthDp / 2f - windowGapShift
+        1f
     }
+    val collapseBounce = minOf(widthBounce, heightBounce)
+    val radius = radiusAnim.value
+    val shape = RoundedCornerShape(radius)
 
     // 창(오버레이)이 알약·카드·서랍을 함께 정확히 감싸도록 크기·홀 중심을 알려 줍니다.
     //
-    // 창에 알려 주는 값은 **목표 크기**(스프링 중간값이 아님)이고, 함께 보내는 스테이지 크기는
-    // 지금 실제로 창이 감싸고 있는 크기(애니메이션 중에는 오버슈트까지)입니다.
-    LaunchedEffect(
-        targetWidth, targetHeight, windowGapShift, verticalPill, miniLayout,
-        stageWidthDp, stageHeightDp,
-    ) {
+    // 창에 알려 주는 값은 **목표 크기**(스프링 중간값이 아님)입니다. 알림 카드와 똑같이 목표값만
+    // 알려 주어, 자라는 동안 서비스가 창을 다시 잡지 않습니다(v1.4.0 부터, v1.4.1 에서 서랍도 같은 경로).
+    LaunchedEffect(targetWidth, targetHeight, windowGapShift, verticalPill, miniLayout) {
         if (!verticalPill && targetWidth.value > 0f) {
-            val contentWidth = if (miniLayout != null) miniLayout.contentWidthDp else targetWidth.value
-            onIslandMetrics?.invoke(
-                IslandMetrics(
-                    widthDp = contentWidth,
-                    heightDp = targetHeight.value,
-                    gapCenterXDp = stageHoleCenterXDp,
-                    gapCenterYDp = targetHeight.value / 2f,
-                    windowShiftDp = miniLayout?.windowShiftDp ?: windowGapShift,
-                    stageWidthDp = stageWidthDp,
-                    stageHeightDp = stageHeightDp,
+            if (miniLayout != null) {
+                // 미니 원이 붙으면 창은 알약 + 간격 + 원 만큼 넓어집니다. 홀 중심은 그 안에서
+                // 알약 쪽에 있고, 넓어진 만큼 창을 옮겨 홀은 화면 제자리에 남깁니다.
+                onIslandMetrics?.invoke(
+                    IslandMetrics(
+                        widthDp = miniLayout.contentWidthDp,
+                        heightDp = targetHeight.value,
+                        gapCenterXDp = miniLayout.holeCenterXDp,
+                        gapCenterYDp = targetHeight.value / 2f,
+                        windowShiftDp = miniLayout.windowShiftDp,
+                    )
                 )
-            )
+            } else {
+                // 창 내용은 지금 그리는 몸통(알약·카드·서랍)의 목표 폭이고, 30dp 홀은 그 안의
+                // 알약 가운데 자리입니다. 창 보정값(windowShift)은 서랍이 열려도 **닫혀 있을 때와
+                // 같은 값**이라 창이 따로 움직이지 않습니다 — 알약이 제자리에 남는 이유입니다.
+                val box = IslandMotion.drawerBox(
+                    pillWidthDp = targetWidth.value,
+                    drawerWidthDp = targetWidth.value,
+                    gapShiftDp = windowGapShift,
+                )
+                onIslandMetrics?.invoke(
+                    IslandMetrics(
+                        widthDp = box.contentWidthDp,
+                        heightDp = targetHeight.value,
+                        gapCenterXDp = box.holeCenterXDp,
+                        gapCenterYDp = targetHeight.value / 2f,
+                        windowShiftDp = box.windowShiftDp,
+                    )
+                )
+            }
         }
     }
 
@@ -670,16 +645,6 @@ fun IslandView(
             onMiniTap = onMiniTap,
         )
     } else {
-    // v1.6.3 고정 스테이지 — 스프링이 도는 동안 이 상자 크기(= WRAP_CONTENT 창 크기)가 바뀌지 않습니다.
-    // 스테이지가 주는 정확한 크기 안에서 몸통(Row)이 가운데(옆면 모드에서는 그 변)에 놓입니다.
-    Box(
-        modifier = Modifier.islandStageBox(stageWidthDp, stageHeightDp),
-        contentAlignment = when {
-            !verticalMode -> Alignment.TopCenter
-            ui.cutoutSide == CutoutSide.RIGHT -> Alignment.TopEnd
-            else -> Alignment.TopStart
-        },
-    ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (miniLayout != null && miniLayout.side == MiniBubbleSide.LEFT) {
             MiniBubbleSlot(
@@ -692,36 +657,20 @@ fun IslandView(
         }
     Box(
         modifier = Modifier
-            // v1.6.3: 몸통 크기·모서리 곡률·접힘 스케일 탄성은 **그리는 순간** 읽습니다 —
-            // 스프링이 매 프레임 바뀌어도 IslandView 전체가 재구성되지 않습니다.
-            //   [islandBodySize]   측정(레이아웃) 단계에서 표시 크기 결정
-            //   [islandBodyLayer]  레이어 단계에서 모서리 클립·접힘 스케일 탄성(1 → 0.95 → 1)
-            //   [islandBodyChrome] 그리기 단계에서 배경(검정)·테두리(흰색 10%)
-            .islandBodySize(
-                widthAnim = widthAnim,
-                heightAnim = heightAnim,
-                targetWidthDp = targetWidth.value,
-                targetHeightDp = targetHeight.value,
-                widthCollapsing = widthIsCollapsing,
-                heightCollapsing = heightIsCollapsing,
-                maxWidthDp = widthCeilDp,
-                maxHeightDp = heightCeilDp,
-                squashWidthDp = IslandMotion.COLLAPSE_SQUASH_WIDTH_DP * scale,
-                squashHeightDp = IslandMotion.COLLAPSE_SQUASH_HEIGHT_DP * scale,
-            )
-            .islandBodyLayer(
-                widthAnim = widthAnim,
-                heightAnim = heightAnim,
-                radiusAnim = radiusAnim,
-                targetWidthDp = targetWidth.value,
-                targetHeightDp = targetHeight.value,
-                widthCollapsing = widthIsCollapsing,
-                heightCollapsing = heightIsCollapsing,
-                widthCollapseFrom = widthCollapseFrom,
-                heightCollapseFrom = heightCollapseFrom,
-                collapseOvershoot = collapseSpec.overshootFraction,
-            )
-            .islandBodyChrome(radiusAnim = radiusAnim)
+            // v1.6.1: 접힘 끝자락 스케일 탄성(1 → 0.95 → 1) — 접힐 때만, 크기 클램프와 별개로
+            // 몸통 전체를 비례해 살짝 눌렀다 튕겨 돌려 놓습니다.
+            .graphicsLayer {
+                scaleX = collapseBounce
+                scaleY = collapseBounce
+            }
+            // v1.3.9: 알약은 언제나 창의 가운데에 그립니다. 앱 서랍이 열려도 창 보정값이
+            // 그대로라 알약이 좌우로 움직이지 않습니다(v1.3.8 까지는 여기서 알약만 홀 쪽으로
+            // offset 을 주어 열리는 순간 튀었습니다).
+            .width(width)
+            .height(height)
+            .clip(shape)
+            .background(IslandBlack)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
             // 좌우 스와이프: 왼쪽으로 밀면 다음 카드(앨범은 다음 사진), 오른쪽으로 밀면 이전.
             // 카드가 하나뿐인 일반 카드는 제스처를 달지 않아 탭(확장)만 남습니다.
             // 앱 서랍이 열려 있을 때는 알약을 밀어 카드를 넘기지 않습니다(서랍 조작만).
@@ -766,7 +715,7 @@ fun IslandView(
         // 위쪽 가운데에 남습니다(몸통을 따라 세로로 늘어나면 시계·배터리가 흘러내려 보입니다).
         // 폭은 몸통 폭을 그대로 따라가되(idle↔compact·카드 접힘), 서랍이 열려 있을 때만 알약 폭에
         // 머뭍니다 — 사라지는 동안 시계·배터리가 양 끝으로 늘어나지 않습니다.
-        // v1.6.3: 폭은 측정 람다([islandCollapsedPillBox])에서 스프링 값을 읽어 정합니다.
+        val collapsedContentWidth = if (ui.drawerOpen) pillWidthDpNow else width
         androidx.compose.animation.AnimatedVisibility(
             visible = !ui.expanded && !ui.drawerOpen,
             enter = fadeIn(tween(IslandMotion.COLLAPSED_FADE_IN_MS)),
@@ -775,20 +724,14 @@ fun IslandView(
         ) {
             Box(
                 Modifier
-                    .islandCollapsedPillBox(
-                        widthAnim = widthAnim,
-                        lockedWidthDp = if (ui.drawerOpen) pillWidthDpNow.value else null,
-                        targetWidthDp = targetWidth.value,
-                        widthCollapsing = widthIsCollapsing,
-                        maxWidthDp = widthCeilDp,
-                        squashWidthDp = IslandMotion.COLLAPSE_SQUASH_WIDTH_DP * scale,
-                        heightDp = pillHeightDpNow.value,
-                    )
+                    .width(collapsedContentWidth)
+                    .height(pillHeightDpNow)
                     // v1.5.5: 홀 실측의 기준점 — 알약 가운데(창 안 알약 중심)를 기억해 둡니다.
-                    // v1.6.3: 절대 X 는 상태가 아니라 [HoleMeasure] 에만 기억합니다(매 프레임 재구성 방지).
                     .onGloballyPositioned { coords ->
                         val center = coords.positionInRoot().x + coords.size.width / 2f
-                        holeMeasure.setPillCenter(center, density, publishHoleOffset)
+                        if (pillCenterInRootPx.isNaN() || abs(center - pillCenterInRootPx) >= 0.3f) {
+                            pillCenterInRootPx = center
+                        }
                     }
             ) {
                 CollapsedPillContent(
@@ -815,35 +758,30 @@ fun IslandView(
             exit = fadeOut(tween(IslandMotion.CONTENT_FADE_OUT_MS)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // v1.6.3: 내용은 **펼친 최종 크기**로 한 번만 배치하고 몸통 밖은 클립해 보여 줍니다.
-            // 몸통이 스프링으로 자라는 동안 매 프레임 폭·높이가 바뀌며 글자 줄바꿈이 다시 계산되던
-            // 리플로우(끊김의 큰 원인)가 사라집니다 — 앱 서랍과 같은 방식입니다.
-            Box(Modifier.islandFixedContentBox(expandedWidth.value, expandedHeight.value)) {
-                Box(Modifier.fillMaxSize()) {
-                    val expandedStatus = data.status
-                    if (albumMode) {
-                        // 전자 앨범: 사진이 알약을 꽉 채우고, 10초마다 다음 사진으로 넘어갑니다.
-                        AlbumExpanded(
-                            data = data,
-                            scale = scale,
-                            onStep = onAlbumStep,
-                            onClose = { onAction(IslandAction.CLOSE) },
-                        )
-                    } else if (idleStatus && expandedStatus != null) {
-                        IdleStatusExpanded(expandedStatus, scale, onAction)
-                    } else {
-                        ExpandedContent(data, scale, onAction, onReply, onNotificationAction)
-                    }
-                    if (!albumMode && ui.itemCount >= 2) {
-                        PageDots(
-                            count = ui.itemCount,
-                            index = ui.activeIndex,
-                            scale = scale,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 7.dp * scale),
-                        )
-                    }
+            Box(Modifier.fillMaxSize()) {
+                val expandedStatus = data.status
+                if (albumMode) {
+                    // 전자 앨범: 사진이 알약을 꽉 채우고, 10초마다 다음 사진으로 넘어갑니다.
+                    AlbumExpanded(
+                        data = data,
+                        scale = scale,
+                        onStep = onAlbumStep,
+                        onClose = { onAction(IslandAction.CLOSE) },
+                    )
+                } else if (idleStatus && expandedStatus != null) {
+                    IdleStatusExpanded(expandedStatus, scale, onAction)
+                } else {
+                    ExpandedContent(data, scale, onAction, onReply, onNotificationAction)
+                }
+                if (!albumMode && ui.itemCount >= 2) {
+                    PageDots(
+                        count = ui.itemCount,
+                        index = ui.activeIndex,
+                        scale = scale,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 7.dp * scale),
+                    )
                 }
             }
         }
@@ -909,8 +847,7 @@ fun IslandView(
         // 글자·아이콘·카메라 홀을 가리지 않습니다. 펼친 카드·앱 서랍에서는 스스로 숨습니다.
         RainbowPillRim(
             modifier = Modifier.matchParentSize(),
-            // v1.6.3: 곡률 스프링 값은 무지개 빛이 그릴 때만 읽습니다(재구성 방지).
-            cornerRadiusDp = { radiusAnim.value.value },
+            cornerRadiusDp = radius.value,
             pulseAt = ui.rainbowPulseAt,
             pulseEnabled = ui.rainbowNotification,
             musicEnabled = ui.rainbowMusic,
@@ -924,15 +861,7 @@ fun IslandView(
         if (ui.showHoleGuide && !ui.expanded && !ui.drawerOpen) {
             Canvas(Modifier.matchParentSize()) {
                 val strokePx = 2.dp.toPx()
-                // v1.6.3: 그리는 순간의 몸통 폭(스프링 값)으로 홀 자리를 계산합니다.
-                val shownWidthDp = IslandMotion.displaySizeDp(
-                    rawDp = widthAnim.value.value,
-                    targetDp = targetWidth.value,
-                    collapsing = widthIsCollapsing,
-                    maxDp = widthCeilDp,
-                    squashDp = IslandMotion.COLLAPSE_SQUASH_WIDTH_DP * scale,
-                )
-                val cx = (shownWidthDp / 2f - gapShift) * this.density
+                val cx = (width.value / 2f - gapShift) * this.density
                 val cy = size.height / 2f
                 val radiusPx = (IslandWidth.CAMERA_GAP_DP * scale / 2f).dp.toPx() - strokePx / 2f
                 drawCircle(
@@ -954,10 +883,9 @@ fun IslandView(
                 onTap = onMiniTap,
             )
         }
-    } // Row
-    } // 스테이지 Box
-    } // else
-    } // Column
+    }
+    }
+    }
 }
 
 /** 카드가 몇 개 중 몇 번째인지 알려 주는 아주 작은 점. */
@@ -1264,13 +1192,6 @@ private val CompactSidePadding = 11.dp
  * 배치의 값이 남은 경우이므로) 버리고 추정값을 씹니다.
  */
 private const val HOLE_MEASURE_TOLERANCE_DP = 12f
-
-/**
- * v1.6.3 — 스프링이 멈춘 것을 보고 고정 스테이지(창 크기·터치 영역)를 목표 크기로 줄이기 전에
- * 다시 확인하는 시간(ms). 펼치자마자 다시 탭하는 것처럼 전환이 바로 이어질 때 창이 먼저 작아져
- * 몸통이 잘리는 일을 막습니다.
- */
-private const val STAGE_SHRINK_RECHECK_MS = 48L
 
 /**
  * 카메라 홀을 알약 안에서 좌우로 옮기는 빈 자리 (v1.3.7).
@@ -2536,7 +2457,7 @@ private fun VerticalIslandPill(
         // v1.4.0: 같은 무지개 테두리 빛 — 세로 기둥의 곡률(폭의 절반)을 그대로 따릅니다.
         RainbowPillRim(
             modifier = Modifier.matchParentSize(),
-            cornerRadiusDp = { widthDp / 2f },
+            cornerRadiusDp = widthDp / 2f,
             pulseAt = ui.rainbowPulseAt,
             pulseEnabled = ui.rainbowNotification,
             musicEnabled = ui.rainbowMusic,
@@ -3999,214 +3920,5 @@ private fun AlbumExpanded(
                 }
             }
         }
-    }
-}
-
-// ------------------------------------------------ v1.6.3 모션 끊김 개선용 모디파이어·측정기
-
-/**
- * 알약 중심·카메라 홀 중심의 **절대 X(px)** 를 레이아웃 콜백에서만 기억하는 작은 측정기 (v1.6.3).
- *
- * 둘 다 `onGloballyPositioned` 에서 들어오고, 화면 계산에 실제로 쓰는 값은 그 **차이(홀 어긋남, dp)**
- * 하나입니다. v1.6.2 까지는 절대 좌표를 상태로 두어 폭 스프링이 도는 동안(둘 다 매 프레임 함께
- * 움직임) 콜백이 매 프레임 상태를 바꾸며 `IslandView` 를 다시 구성했습니다. 이제 절대 좌표는
- * 여기에만 두고, 차이가 0.3dp 이상 바뀔 때(모드가 바뀔 때 등)만 상태를 갱신합니다.
- */
-private class HoleMeasure {
-    private var pillCenterPx: Float = Float.NaN
-    private var holeCenterPx: Float = Float.NaN
-    private var lastOffsetDp: Float = Float.NaN
-
-    fun setPillCenter(px: Float, density: Density, publish: (Float) -> Unit) {
-        if (px.isNaN()) return
-        pillCenterPx = px
-        publishOffset(density, publish)
-    }
-
-    fun setHoleCenter(px: Float, density: Density, publish: (Float) -> Unit) {
-        if (px.isNaN()) return
-        holeCenterPx = px
-        publishOffset(density, publish)
-    }
-
-    private fun publishOffset(density: Density, publish: (Float) -> Unit) {
-        if (pillCenterPx.isNaN() || holeCenterPx.isNaN()) return
-        val offsetDp = with(density) { (holeCenterPx - pillCenterPx).toDp().value }
-        if (lastOffsetDp.isNaN() || abs(offsetDp - lastOffsetDp) >= 0.3f) {
-            lastOffsetDp = offsetDp
-            publish(offsetDp)
-        }
-    }
-}
-
-/**
- * v1.6.3 — 몸통을 감싸는 **고정 스테이지** 상자. 안쪽 내용은 `widthDp × heightDp` 로 정확히 측정되고,
- * 부모가 그보다 좁을 때(설정 화면 미리보기 카드)만 부모 폭으로 보고하며 가운데 정렬해 잘림이 대칭이 됩니다.
- * 오버레이 창(`WRAP_CONTENT`)에서는 스테이지 크기가 그대로 Compose 루트(=창) 크기가 되고,
- * 스테이지 크기는 전환 경계에서만 바뀌므로 창이 프레임마다 다시 잡히지 않습니다.
- */
-private fun Modifier.islandStageBox(widthDp: Float, heightDp: Float): Modifier = this.layout { measurable, constraints ->
-    val wPx = widthDp.dp.roundToPx().coerceAtLeast(0)
-    val hPx = heightDp.dp.roundToPx().coerceAtLeast(0)
-    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    val outW = constraints.constrainWidth(wPx)
-    val outH = constraints.constrainHeight(hPx)
-    layout(outW, outH) {
-        placeable.place((outW - wPx) / 2, 0)
-    }
-}
-
-/**
- * v1.6.3 — 몸통 `Box` 의 크기를 **측정(레이아웃) 단계**에서 스프링 값으로 정합니다.
- *
- * 스프링 값(`Animatable.value`)을 이 람다 안에서만 읽으므로 스냅샷 읽기가 레이아웃 단계에만
- * 등록됩니다 — 스프링이 매 프레임 바뀌어도 컴포지션(재구성)은 일어나지 않고 몸통의 측정·배치만
- * 갱신됩니다. 표시 크기 클램프는 v1.6.0 그대로 [IslandMotion.displaySizeDp] 가 맡습니다.
- */
-private fun Modifier.islandBodySize(
-    widthAnim: Animatable<Dp, AnimationVector1D>,
-    heightAnim: Animatable<Dp, AnimationVector1D>,
-    targetWidthDp: Float,
-    targetHeightDp: Float,
-    widthCollapsing: Boolean,
-    heightCollapsing: Boolean,
-    maxWidthDp: Float,
-    maxHeightDp: Float,
-    squashWidthDp: Float,
-    squashHeightDp: Float,
-): Modifier = this.layout { measurable, _ ->
-    val wDp = IslandMotion.displaySizeDp(
-        rawDp = widthAnim.value.value,
-        targetDp = targetWidthDp,
-        collapsing = widthCollapsing,
-        maxDp = maxWidthDp,
-        squashDp = squashWidthDp,
-    )
-    val hDp = IslandMotion.displaySizeDp(
-        rawDp = heightAnim.value.value,
-        targetDp = targetHeightDp,
-        collapsing = heightCollapsing,
-        maxDp = maxHeightDp,
-        squashDp = squashHeightDp,
-    )
-    val wPx = wDp.dp.roundToPx().coerceAtLeast(0)
-    val hPx = hDp.dp.roundToPx().coerceAtLeast(0)
-    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    layout(wPx, hPx) { placeable.place(0, 0) }
-}
-
-/**
- * v1.6.3 — 몸통 레이어: 모서리 곡률 클립과 접힘 스케일 탄성을 **레이어 단계**에서 스프링 값으로
- * 갱신합니다(`graphicsLayer` 블록 안의 읽기는 재구성·재측정 없이 레이어만 갱신).
- *
- * v1.6.2 의 `Modifier.clip(RoundedCornerShape(radiusAnim.value))`·`graphicsLayer { scaleX = … }` 는
- * 둘 다 컴포지션에서 스프링 값을 읽어 매 프레임 새 모디파이어를 만들었습니다. 품질(클립·스케일)은
- * 그대로입니다 — 클립은 같은 RenderNode 레이어 클립이고, 스케일은 몸통 중심 기준입니다.
- */
-private fun Modifier.islandBodyLayer(
-    widthAnim: Animatable<Dp, AnimationVector1D>,
-    heightAnim: Animatable<Dp, AnimationVector1D>,
-    radiusAnim: Animatable<Dp, AnimationVector1D>,
-    targetWidthDp: Float,
-    targetHeightDp: Float,
-    widthCollapsing: Boolean,
-    heightCollapsing: Boolean,
-    widthCollapseFrom: Float,
-    heightCollapseFrom: Float,
-    collapseOvershoot: Float,
-): Modifier = this.graphicsLayer {
-    val wBounce = if (widthCollapsing) {
-        IslandMotion.collapseBounceScale(
-            rawDp = widthAnim.value.value,
-            targetDp = targetWidthDp,
-            startDp = widthCollapseFrom,
-            overshootFraction = collapseOvershoot,
-        )
-    } else {
-        1f
-    }
-    val hBounce = if (heightCollapsing) {
-        IslandMotion.collapseBounceScale(
-            rawDp = heightAnim.value.value,
-            targetDp = targetHeightDp,
-            startDp = heightCollapseFrom,
-            overshootFraction = collapseOvershoot,
-        )
-    } else {
-        1f
-    }
-    val bounce = minOf(wBounce, hBounce)
-    scaleX = bounce
-    scaleY = bounce
-    shape = RoundedCornerShape(radiusAnim.value.value.dp)
-    clip = true
-}
-
-/**
- * v1.6.3 — 몸통 배경(리얼 블랙)과 얇은 테두리(흰색 10%)를 **그리기 단계**에서 모서리 곡률 스프링
- * 값으로 그립니다. 매 프레임 새 `Shape` 을 넘겨 체인을 다시 만드는 대신 그림만 다시 그립니다.
- */
-private fun Modifier.islandBodyChrome(
-    radiusAnim: Animatable<Dp, AnimationVector1D>,
-): Modifier = this
-    .drawBehind {
-        val radiusPx = radiusAnim.value.value * density
-        drawRoundRect(color = IslandBlack, cornerRadius = CornerRadius(radiusPx))
-    }
-    .drawWithContent {
-        drawContent()
-        val radiusPx = radiusAnim.value.value * density
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.10f),
-            cornerRadius = CornerRadius(radiusPx),
-            style = Stroke(width = 1.dp.toPx()),
-        )
-    }
-
-/**
- * v1.6.3 — 접힌 알약 내용 상자의 폭을 측정 단계에서 스프링 값으로 정합니다(높이는 알약 높이 그대로).
- * 서랍이 열려 있으면 [lockedWidthDp](알약 폭)에 멈춰서 사라지는 동안 시계·배터리가 양 끝으로
- * 늘어나지 않습니다(v1.4.1 규칙 그대로).
- */
-private fun Modifier.islandCollapsedPillBox(
-    widthAnim: Animatable<Dp, AnimationVector1D>,
-    lockedWidthDp: Float?,
-    targetWidthDp: Float,
-    widthCollapsing: Boolean,
-    maxWidthDp: Float,
-    squashWidthDp: Float,
-    heightDp: Float,
-): Modifier = this.layout { measurable, _ ->
-    val wDp = lockedWidthDp ?: IslandMotion.displaySizeDp(
-        rawDp = widthAnim.value.value,
-        targetDp = targetWidthDp,
-        collapsing = widthCollapsing,
-        maxDp = maxWidthDp,
-        squashDp = squashWidthDp,
-    )
-    val wPx = wDp.dp.roundToPx().coerceAtLeast(0)
-    val hPx = heightDp.dp.roundToPx().coerceAtLeast(0)
-    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    layout(wPx, hPx) { placeable.place(0, 0) }
-}
-
-/**
- * v1.6.3 — 펼친 카드·앨범 내용을 **펼친 최종 크기**(width × height)로 한 번만 측정·배치하고
- * 부모(몸통)의 가로 가운데·위쪽에 놓습니다. 몸통이 스프링으로 자라는 동안에도 내용이 매 프레임
- * 다시 줄바꿈되던 리플로우를 없앱니다 — 몸통 밖은 몸통 레이어 클립이 잘라 보여 줍니다.
- *
- * 보고하는 레이아웃 크기는 부모가 준 크기(몸통) 그대로이고, 내용만 최종 크기로 놓입니다.
- */
-private fun Modifier.islandFixedContentBox(
-    widthDp: Float,
-    heightDp: Float,
-): Modifier = this.layout { measurable, constraints ->
-    val wPx = widthDp.dp.roundToPx().coerceAtLeast(0)
-    val hPx = heightDp.dp.roundToPx().coerceAtLeast(0)
-    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    val outW = if (constraints.maxWidth == Constraints.Infinity) wPx else constraints.maxWidth
-    val outH = if (constraints.maxHeight == Constraints.Infinity) hPx else constraints.maxHeight
-    layout(outW, outH) {
-        placeable.place((outW - wPx) / 2, 0)
     }
 }

@@ -1265,18 +1265,6 @@ class IslandOverlayService : Service() {
         } else {
             view.height
         }
-        // v1.6.3: 창(Compose 스테이지)이 실제로 차지하는 크기 — 스프링이 도는 동안에는 오버슈트까지
-        // 들어가 목표(metrics)보다 크고, 멈추면 목표 크기로 돌아옵니다. 화면 안으로 가두는 계산에 씁니다.
-        val stageWidthPx = if (metrics.stageWidthDp > 0f) {
-            (metrics.stageWidthDp * density).roundToInt()
-        } else {
-            widthPx
-        }
-        val stageHeightPx = if (metrics.stageHeightDp > 0f) {
-            (metrics.stageHeightDp * density).roundToInt()
-        } else {
-            heightPx
-        }
         // 지금 몸통 높이(dp) — 접힌 알약(32/36dp)인지 서랍·카드(≈380dp)인지 가르는 기준 (v1.5.6).
         val measuredHeightDp = if (metrics.heightDp > 0f) metrics.heightDp else heightPx / density
         val gapX = metrics.gapCenterXDp * density
@@ -1318,7 +1306,7 @@ class IslandOverlayService : Service() {
                     side = cutoutEffectiveSide,
                     cutoutCenterYPx = centerY,
                     gapCenterYPx = gapY,
-                    windowHeightPx = stageHeightPx,
+                    windowHeightPx = heightPx,
                     displayHeightPx = bounds.heightPx,
                     inwardInsetPx = inward,
                     marginPx = marginPx,
@@ -1340,8 +1328,8 @@ class IslandOverlayService : Service() {
                     cutoutCenterYPx = rect.centerY + dpToPx(rotationProfile.yOffsetDp),
                     gapCenterXPx = gapX,
                     gapCenterYPx = gapY,
-                    windowWidthPx = stageWidthPx,
-                    windowHeightPx = stageHeightPx,
+                    windowWidthPx = widthPx,
+                    windowHeightPx = heightPx,
                     display = bounds,
                     marginPx = marginPx,
                 )

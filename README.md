@@ -82,14 +82,13 @@
   폭·높이·모서리 곡률이 함께 스프링하고 내용은 교차 페이드(420ms·120ms 지연 / 185ms, v1.6.3)됩니다. 가로모드 옆면
   세로 기둥도 같은 물리(기둥에서 카드로 스프링으로 부풀기 · 접힐 때 스프링 등장)를 씁니다. 오버슈트로 창이
   화면 끝에서 잘리지 않도록 **표시 크기만** 화면 양끝 2dp 여유 안에서 자르고, 접힐 때는 알약보다 가로 3dp·
-  세로 2dp(32→30dp = 카메라 홀 높이)까지만 더 줄어들게 막습니다. 창에는 목표 크기만 알려 주고, **v1.6.3**
-  부터는 몸통을 감싸는 고정 스테이지 위에서 스프링을 그려 애니메이션 중 창이 프레임마다 다시 잡히지 않습니다.
-- **모션 끊김 개선 (v1.6.3)**: v1.6.2 실기기 피드백 “속도·탄성은 마음에 드는데 동작 사이에 약간 끊기는 느낌”을
-  잡았습니다 — ① 스프링 값을 컴포지션에서 읽어 매 프레임 `IslandView` 전체가 재구성되던 것(측정·레이어·그리기
-  단계로 지연 읽기), ② 펼친 카드 내용이 자라는 몸통 폭에 맞춰 매 프레임 줄바꿈이 다시 계산되던 리플로우(펼친 최종
-  크기로 한 번 배치하고 몸통 클립으로 가림), ③ `WRAP_CONTENT` 창이 몸통 크기를 따라 매 프레임 다시 배치되던 것
-  (오버슈트까지 담는 **고정 스테이지**를 두고 스프링이 멈춘 뒤에만 목표 크기로 한 번 줄임), ④ 내용 전환의 15ms
-  빈 틈(펼친 내용 페이드 인 지연 185 → 120ms). 속도(145/175)·탄성(0.55/0.60, 접힘 스케일 0.95)은 그대로입니다.
+  세로 2dp(32→30dp = 카메라 홀 높이)까지만 더 줄어들게 막습니다. 창에는 목표 크기만 알려 주며, **v1.6.4**
+  에서는 v1.6.2 와 같은 `WRAP_CONTENT` 창 동작으로 돌아갔습니다(v1.6.3 의 고정 스테이지 방식은 펼치고 접을 때
+  위치가 튀어 되돌림).
+- **모션 끊김 개선 시도 (v1.6.3) → 되돌림 (v1.6.4)**: v1.6.2 실기기 피드백 “속도·탄성은 마음에 드는데 동작 사이에 약간 끊기는 느낌”을
+  잡으려 v1.6.3 에서 지연 읽기·펼친 내용 고정 배치·고정 스테이지·창 지연 축소를 넣었으나, 실기기에서 펼치고 접을 때
+  다른 위치로 갔다가 순간이동으로 원래 자리로 오는 현상이 생겨 **스테이지·지연 읽기 관련 변경을 모두 v1.6.2 기준으로 되돌렸습니다**.
+  v1.6.3 에서 안전하게 검증된 **내용 전환 120ms 겹침**(`CONTENT_FADE_IN_DELAY_MS` 185 → 120)과 접근성 꺼짐 알림 보완만 남았습니다.
 - **접근성 꺼짐 원탭 복구 알림 (v1.5.9 → v1.6.3 보완)**: 갤럭시(One UI)에서 하루 이틀에 한 번꼴로 상태바 터치용
   접근성 서비스(`IslandAccessibilityService`) 연결이 끊겨 일반 오버레이로 폴백되는 문제를 위해,
   아일랜드가 켜져 있는데 접근성이 끊긴 채 2초 넘게 이어지면 **"접근성 오버레이가 꺼졌어요 — 탭해서
@@ -346,7 +345,40 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
 
+## v1.6.4 변경
+
+### v1.6.2 모션·창 위치로 복구 (v1.6.3 실기기 피드백)
+- **피드백**: "오히려 더 이상해 졌어 펼치고 접을때 다른 위치로 갔다가 다시 순간이동으로 원래 위치로가. 개선이 어려우면 그냥 이전 버전으로 쓸께"
+- **원인**: v1.6.3 의 **고정 스테이지**(`islandStageBox` — 스프링 동안 오버슈트까지 담는 여유 크기 `expandHeadroomDp` 로 창을
+  고정했다가 스프링이 멈춘 뒤 목표 크기로 지연 축소)가 창 크기·홀 중심·컷아웃 정렬 계산을 바꿨습니다. 펼칠 때는 창이 여유
+  크기로 커지며 위치가 이동하고, 1.5초 뒤 축소될 때 다시 제자리로 순간이동해 그렇게 보였습니다.
+- **되돌림 (v1.6.2 `3337b3ab` 과 파일 단위로 동일)**:
+  - `ui/IslandView.kt` — `islandStageBox`·`islandBodySize`·`islandBodyLayer`·`islandBodyChrome`·`islandCollapsedPillBox`·
+    `islandFixedContentBox`·`HoleMeasure`·스테이지 상태(`stageWidthSettled`·`heldStageWidth` 등)·`STAGE_SHRINK_RECHECK_MS` 를
+    모두 제거하고 v1.6.2 의 `Modifier.width(width)`·`Modifier.height(height)`·`clip(shape)`·`graphicsLayer { scaleX/scaleY }`
+    구조로 복구.
+  - `ui/IslandMotion.kt` — `STAGE_HEADROOM_PAD_DP`·`expandHeadroomDp()` 제거.
+  - `ui/CutoutPlacement.kt` — `IslandMetrics.stageWidthDp`·`stageHeightDp` 제거.
+  - `ui/RainbowRim.kt` — `cornerRadiusDp: () -> Float` 지연 람다 → v1.6.2 의 `Float` 인자로 복구.
+  - `IslandOverlayService.kt` — `stageWidthPx`·`stageHeightPx` 와 이를 쓰는 `windowWidthPx`·`windowHeightPx`(컷아웃 정렬) 계산을
+    v1.6.2 의 `widthPx`·`heightPx` 로 복구.
+- **유지한 것**:
+  - `CONTENT_FADE_IN_DELAY_MS = 120` (접힌 내용 페이드 아웃 170ms 와 겹쳤던 15ms 빈 틈 제거).
+  - v1.6.3 의 **접근성 꺼짐 알림 누락 보완**(끊김 시각 영속 저장·실제로 띄운 뒤에만 가드 기록·`setOnlyAlertOnce` 제거·
+    `RECONNECT_STABLE_MS` 짧은 재연결 보호·서비스 시작 시 즉시 판정)과 `IslandAccessibilityService` 예외 안전성 — 아래 v1.6.3 절 그대로.
+  - v1.6.2 의 스프링 물리(펼침 0.55/145, 접힘 0.60/175, 접힘 스케일 탄성 0.95)·페이드·미니 버블 박자.
+- **검증**: `IslandView.kt`·`CutoutPlacement.kt`·`RainbowRim.kt` 가 v1.6.2 와 바이트 단위로 같고(`git diff 3337b3ab` 없음),
+  `IslandMotion.kt` 는 페이드 지연 상수 1곳만 다릅니다. 단위 테스트 **357개** 전부 통과(v1.6.3 의 스테이지 여유 테스트 1개 제거),
+  `lintDebug` 오류 0(경고 17·정보 5 — v1.6.2 와 같음), `assembleDebug` 성공, `apksigner verify` 통과(같은 debug 키 SHA-256
+  `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 41`, `versionName = "1.6.4"` → `downloads/fold-dynamic-island-v1.6.4.apk`
+  (10,029,176 bytes, SHA-256 `c91df6fb5c1b104a51336b2811c8b95d8c97ff5af26f34b49cbc5a046345c618`).
+
 ## v1.6.3 변경
+
+> **v1.6.4 에서 되돌린 부분**: 이 절의 모션 끊김 개선(지연 읽기·고정 스테이지·창 지연 축소·펼친 내용 고정 배치)과
+> `IslandMetrics.stageWidthDp/stageHeightDp`·`expandHeadroomDp`·`RainbowPillRim` 람다 인자는 위치 튐 때문에 되돌렸습니다.
+> `CONTENT_FADE_IN_DELAY_MS = 120` 과 접근성 꺼짐 알림 보완·`IslandAccessibilityService` 예외 안전성은 유지합니다.
 
 ### 동작 사이에 살짝 끊기는 느낌 — 원인 네 가지를 고침 (v1.6.2 실기기 피드백)
 - **피드백**: "속도 탄성 둘다 맘에 드는데 뭐랄까 약간 동작간 끊기는 느낌이 들어." — 속도(펼침 145 · 접힘 175)와
