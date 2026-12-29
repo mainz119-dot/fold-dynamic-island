@@ -134,6 +134,8 @@ fun MainScreen(
     onAutoHideMirroringChange: (Boolean) -> Unit,
     /** 접근성 오버레이가 끊기면 다시 켜도록 알릴지 저장합니다 (v1.5.9). */
     onRemindAccessibilityDropChange: (Boolean) -> Unit,
+    /** 펴고 접을 때 효과음("삐욕 / 삐곡") 토글을 저장합니다 (v1.6.7). */
+    onExpandSoundChange: (Boolean) -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
     /** 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2). */
     onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
@@ -499,6 +501,23 @@ fun MainScreen(
                 Switch(
                     checked = settings.miniBubble,
                     onCheckedChange = onMiniBubbleChange,
+                )
+            }
+            // ------------------------------------------------ v1.6.7 펼침·접힘 효과음
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("🔊 펴고 접을 때 효과음", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "알약을 눌러 펼치면 '삐욕~', 접으면 '삐곡~' 짧은 소리가 납니다. " +
+                            "앱 서랍·전자 앨범을 열고 닫을 때도 한 번 울리고, 음악·영상은 멈추지 않습니다. " +
+                            "기기가 무음·진동 모드일 때는 울리지 않습니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = settings.expandSound,
+                    onCheckedChange = onExpandSoundChange,
                 )
             }
             // ------------------------------------------------ v1.4.0 무지개 테두리 빛

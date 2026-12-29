@@ -60,6 +60,14 @@ const val DEFAULT_AUTO_HIDE_MIRRORING = true
 const val DEFAULT_REMIND_ACCESSIBILITY_DROP = true
 
 /**
+ * `펴고 접을 때 효과음` 토글의 기본값 — 켜 둡니다 (v1.6.7).
+ *
+ * 켜 두면 알약을 눌러 펼칠 때 "삐욕~", 접을 때 "삐곡~" 짧은 효과음이 납니다.
+ * 앱 서랍·전자 앨범을 열고 닫을 때도 한 번 울리며, 기기가 무음·진동 모드이면 울리지 않습니다.
+ */
+const val DEFAULT_EXPAND_SOUND = true
+
+/**
  * `카메라 홀 가이드 원 표시` 토글의 기본값 — 꺼 둡니다 (v1.5.3).
  *
  * 켜면 알약 안 30dp 카메라 홀 자리 테두리에 하얀 원을 그려 위치를 맞추기 쉽게 합니다.
@@ -311,6 +319,8 @@ data class IslandSettings(
     val coverRotation270: RotationProfile = RotationProfile.DEFAULT,
     /** `카메라 홀 가이드 원 표시` 토글 (v1.5.3, 기본 OFF). */
     val showHoleGuide: Boolean = DEFAULT_SHOW_HOLE_GUIDE,
+    /** `펴고 접을 때 효과음` 토글 (v1.6.7, 기본 ON). */
+    val expandSound: Boolean = DEFAULT_EXPAND_SOUND,
     /**
      * 알약을 눌러 펼친 카드의 **가로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00 = v1.6.5 크기).
      *
@@ -390,6 +400,9 @@ object IslandPrefs {
     private const val KEY_DRAWER_TAB = "drawer_tab"
     private const val KEY_SHOW_HOLE_GUIDE = "show_hole_guide"
 
+    // v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 토글
+    private const val KEY_EXPAND_SOUND = "expand_sound"
+
     // v1.6.6 — 펼친 카드(확장 상태) 가로·세로 크기 배율 (커버·메인 공통)
     private const val KEY_EXPAND_WIDTH_SCALE = "expand_width_scale"
     private const val KEY_EXPAND_HEIGHT_SCALE = "expand_height_scale"
@@ -423,6 +436,11 @@ object IslandPrefs {
     /** `카메라 홀 가이드 원 표시` 토글을 저장합니다 (v1.5.3). */
     fun setShowHoleGuide(show: Boolean) {
         commit { it.putBoolean(KEY_SHOW_HOLE_GUIDE, show) }
+    }
+
+    /** `펴고 접을 때 효과음` 토글을 저장합니다 (v1.6.7). */
+    fun setExpandSound(enabled: Boolean) {
+        commit { it.putBoolean(KEY_EXPAND_SOUND, enabled) }
     }
 
     /** 펼친 카드 가로 크기 배율을 0.75~1.35 로 자른 뒤 저장합니다 (v1.6.6). */
@@ -690,6 +708,7 @@ object IslandPrefs {
             coverRotation90 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_90),
             coverRotation270 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_270),
             showHoleGuide = p.getBoolean(KEY_SHOW_HOLE_GUIDE, DEFAULT_SHOW_HOLE_GUIDE),
+            expandSound = p.getBoolean(KEY_EXPAND_SOUND, DEFAULT_EXPAND_SOUND),
             expandWidthScale = ExpandedSize.clampWidthFactor(
                 p.getFloat(KEY_EXPAND_WIDTH_SCALE, ExpandedSize.DEFAULT_WIDTH_FACTOR),
             ),

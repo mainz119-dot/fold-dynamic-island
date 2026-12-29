@@ -91,6 +91,12 @@
   v1.6.3 에서 안전하게 검증된 **내용 전환 120ms 겹침**(`CONTENT_FADE_IN_DELAY_MS` 185 → 120)과 접근성 꺼짐 알림 보완만 남겼고,
   **v1.6.5** 에서는 v1.6.4 의 창 크기·위치 계산(`WRAP_CONTENT` 창)을 100% 그대로 둔 채 순수 UI/성능 최적화 2가지
   (스프링 값 지연 읽기 · 펼친 내용 고정 박스 리플로우 방지)만 다시 적용했습니다.
+- **펴고 접을 때 효과음 (v1.6.7)**: 알약을 눌러 펼칠 때 **"삐욕~"**, 접을 때 **"삐곡~"** 짧은(약 115ms) 효과음이 납니다.
+  펼침은 590Hz→920Hz→1240Hz 로 부드럽게 솟고, 접힘은 980Hz→720Hz→450Hz 로 꺾여 내려가며, 앞뒤를 raised-cosine 페이드로
+  여닫아 딱딱거리는 팝 노이즈가 없습니다. 앱 서랍·전자 앨범을 열고 닫을 때도 한 번 울리고(펼친 카드에서 서랍으로 넘어가는
+  동안은 '펼침'이 이어지므로 울리지 않음), 무음·진동 모드에서는 기기 설정과 상관없이 조용합니다.
+  `SoundPool` + `USAGE_ASSISTANCE_SONIFICATION` 으로 오디오 포커스를 잡지 않아 음악·영상을 멈추지 않습니다.
+  설정의 **`🔊 펴고 접을 때 효과음`**(기본 ON)으로 끌 수 있고, 설정 미리보기에서도 같은 소리를 들을 수 있습니다.
 - **펼침 카드 크기 조절 · 커버 화면 아이콘 잘림 수정 (v1.6.6)**: 알약을 눌러 크게 펼쳤을 때의 카드 크기를 설정의
   **`펼침 가로 크기 (Width)` · `펼침 세로 크기 (Height)`** 슬라이더(0.75×~1.35×, 기본 1.00× = v1.6.5 크기)로
   각각 조절합니다. 슬라이더를 움직이면 바로 저장되고 실행 중인 오버레이에 즉시 반영됩니다. 기본 376dp(가로)와
@@ -353,6 +359,43 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.7 변경
+
+### 1) 펼침·접힘 효과음 "삐욕 / 삐곡"
+- **요청**: 박희준 님 `"다이나믹 아일랜드 펴고 접을때 효과음 넣어줘 삐욕 삐곡 이런 느낌으로"`.
+- **효과음 파일 (`app/src/main/res/raw/`, `tools/generate_island_sounds.py` 로 재생성 가능)**
+  - `island_expand.wav` — **펼침 "삐욕~"**: 44.1kHz · 16-bit mono PCM · 115ms, 590Hz → 920Hz → 1240Hz 로 치고 올라가는 톤
+    (2·3배음을 약하게 섞은 부드러운 사인 합성, 피크 0.512).
+  - `island_collapse.wav` — **접힘 "삐곡~"**: 같은 형식 · 115ms, 980Hz → 720Hz → 450Hz 로 살짝 꺾이며 내려 닫히는 톤 (피크 0.466).
+  - 앞 6~7ms raised-cosine 페이드 인, 끝 30~32ms 페이드 아웃으로 시작·끝 샘플이 0 — 클리핑이나 딱딱거리는 팝 노이즈가 없습니다.
+- **재생 (`IslandSoundPlayer.kt`)**
+  - `SoundPool`(maxStreams 2) 로 미리 읽어 두고 `play()` 한 번으로 지연 없이 재생합니다.
+  - `AudioAttributes` 는 `USAGE_ASSISTANCE_SONIFICATION` + `CONTENT_TYPE_SONIFICATION` — 오디오 포커스를 요청하지 않아
+    **재생 중인 음악·영상을 멈추지 않습니다**.
+- **언제 울리는지 (`IslandSoundPolicy.kt` — 순수 정책, `IslandSoundPolicyTest` 로 고정)**
+  - 확장 카드(`expanded`) · 앱 서랍(`drawerOpen`) · 전자 앨범(`albumActive`)을 하나의 **통합 '펼침' 상태**로 봅니다.
+    접힘 → 펼침이면 `EXPAND`, 펼침 → 접힘이면 `COLLAPSE`, 상태가 같으면(리컴포지션·중복 콜백) `NONE`.
+  - `IslandExpandSoundTracker` 가 마지막 상태를 기억해 실제 전이에서만 **1회** 재생합니다. 서비스 시작 초기 상태(접힘)나
+    같은 상태의 반복 보고, 설정 화면 리컴포지션에서는 울리지 않습니다.
+  - 펼친 카드에서 앱 서랍으로 넘어가는 전환은 `drawerOpen` 을 먼저 켜 두어 '열림'이 이어진 것으로 처리 — 접힘 소리 → 펼침 소리가
+    연달아 나지 않고 한 번만 울립니다. 당겨서 새 알림이 앨범을 닫는 등 실제로 접히는 경우는 접힘 소리가 납니다.
+  - 전체화면·미러링 자동 숨김(`collapseForHide`)은 사용자 동작이 아니므로 `reset` 으로 소리 없이 추적 상태만 맞춥니다.
+  - **설정 OFF** (`IslandPrefs.settings.expandSound`) 또는 기기가 **무음(`RINGER_MODE_SILENT`)·진동(`RINGER_MODE_VIBRATE`)** 모드면
+    `AudioManager.ringerMode` 확인 후 재생하지 않습니다. 소리가 꺼진 동안의 전이도 상태로 기록되어, 다시 켰을 때 엉뚱한 소리가 나지 않습니다.
+- **설정 (`IslandPrefs.kt`, `ui/MainScreen.kt`, `MainActivity.kt`)**
+  - `펴고 접을 때 효과음` 토글 추가 — 저장 키 `expand_sound`, 기본값 **ON**(`DEFAULT_EXPAND_SOUND`).
+    설정 화면 `아일랜드 표시` 패널의 `분리형 미니 버블` 아래에 `🔊 펴고 접을 때 효과음` 스위치로 있습니다.
+  - 설정 화면 미리보기에서 알약을 펼치고 접을 때도 같은 효과음이 들립니다(현재 토글·소리 모드 그대로 적용).
+
+### 2) 검증
+- 단위 테스트 **383개 전체 통과** (`IslandSoundPolicyTest` 13개 추가 — 전이 방향, 중복 차단, 시작 초기 상태, 설정 OFF, 무음·진동 차단,
+  통합 펼침 상태, WAV 형식·길이·클리핑·페이드·음높이 방향 포함).
+- `lintDebug` 오류 0 (경고 17 · 정보 5 — v1.6.6 과 같음), `assembleDebug` 성공,
+  `apksigner verify` 통과(같은 debug 키 SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 44`, `versionName = "1.6.7"` → `downloads/fold-dynamic-island-v1.6.7.apk`
+  (10,082,844 bytes, SHA-256 `a9e2556921ffa3a02c693a8dfd0023412b97295301e8b37dd76705856fc0add7`).
+- **실기기 확인은 아직 없습니다** — 설치 후 펼침·접힘 소리, 설정 토글, 무음·진동 모드에서 조용한지 확인해 주세요.
 
 ## v1.6.6 변경
 

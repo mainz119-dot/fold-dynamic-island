@@ -1,0 +1,334 @@
+package com.example.foldisland
+
+import android.media.AudioManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+/**
+ * v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 정책 검증.
+ *
+ * - 실제 상태 전이에서만 1회 (리컴포지션·중복 콜백·서비스 시작 초기 상태는 조용)
+ * - 설정 OFF · 무음 · 진동 모드 차단, 벨소리 모드에서만 재생
+ * - `res/raw` WAV 두 개의 형식(16-bit PCM 모노) · 길이 · 클리핑 · 페이드 · 음높이 방향
+ */
+class IslandSoundPolicyTest {
+
+    private val normal = AudioManager.RINGER_MODE_NORMAL
+    private val silent = AudioManager.RINGER_MODE_SILENT
+    private val vibrate = AudioManager.RINGER_MODE_VIBRATE
+
+    // ------------------------------------------------ 전이 판정
+
+    @Test
+    fun `접힘에서 펼침으로 바뀔 때 펼침 소리, 펼침에서 접힘으로 바뀔 때 접힘 소리`() {
+        assertEquals(
+            IslandSoundEvent.EXPAND,
+            IslandSoundPolicy.eventFor(previousOpen = false, open = true),
+        )
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            IslandSoundPolicy.eventFor(previousOpen = true, open = false),
+        )
+    }
+
+    @Test
+    fun `상태가 그대로면 소리를 내지 않는다`() {
+        assertEquals(IslandSoundEvent.NONE, IslandSoundPolicy.eventFor(false, false))
+        assertEquals(IslandSoundEvent.NONE, IslandSoundPolicy.eventFor(true, true))
+        // 직전 상태를 모르는 첫 보고(서비스 시작 초기 상태)도 조용합니다.
+        assertEquals(IslandSoundEvent.NONE, IslandSoundPolicy.eventFor(null, true))
+        assertEquals(IslandSoundEvent.NONE, IslandSoundPolicy.eventFor(null, false))
+    }
+
+    @Test
+    fun `설정이 켜져 있고 벨소리 모드일 때만 재생한다`() {
+        assertTrue(IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = normal))
+        assertFalse("설정 OFF", IslandSoundPolicy.shouldPlay(enabled = false, ringerMode = normal))
+        assertFalse("무음 모드", IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = silent))
+        assertFalse("진동 모드", IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = vibrate))
+        assertFalse(
+            "설정 OFF + 무음",
+            IslandSoundPolicy.shouldPlay(enabled = false, ringerMode = silent),
+        )
+    }
+
+    @Test
+    fun `decide 는 전이 방향과 설정·소리 모드를 모두 반영한다`() {
+        assertEquals(
+            IslandSoundEvent.EXPAND,
+            IslandSoundPolicy.decide(false, true, enabled = true, ringerMode = normal),
+        )
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            IslandSoundPolicy.decide(true, false, enabled = true, ringerMode = normal),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(false, true, enabled = false, ringerMode = normal),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(false, true, enabled = true, ringerMode = silent),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(true, false, enabled = true, ringerMode = vibrate),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(true, true, enabled = true, ringerMode = normal),
+        )
+    }
+
+    // ------------------------------------------------ 추적기 — 1회 재생·중복 차단
+
+    @Test
+    fun `같은 상태가 반복 보고되어도 소리는 전이마다 한 번만 난다`() {
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+
+        // 시작 직후 접힘 상태 보고 — 초기 상태라 조용합니다.
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+
+        // 펼침: 한 번만 울리고, 같은 상태가 다시 보고되면(리컴포지션·중복 콜백) 조용합니다.
+        assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+
+        // 접힘: 한 번만 울리고, 반복 보고는 조용합니다.
+        assertEquals(IslandSoundEvent.COLLAPSE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+
+        // 다시 펼치면 다시 울립니다.
+        assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        assertTrue(tracker.isOpen)
+    }
+
+    @Test
+    fun `무음이나 진동 모드에서는 울리지 않지만 상태는 기록되어 다음 전이가 맞는 소리를 낸다`() {
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+
+        // 무음 모드에서 펼침 → 조용. 그래도 '펼쳐짐'으로 기억합니다.
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = silent))
+        assertTrue(tracker.isOpen)
+
+        // 그 상태에서 같은 '펼침' 보고가 벨소리 모드로 와도 새 전이가 아니므로 조용합니다.
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+
+        // 이제 벨소리 모드로 접으면 접힘 소리가 납니다.
+        assertEquals(IslandSoundEvent.COLLAPSE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+
+        // 진동 모드에서 다시 펼치면 조용하고,
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = vibrate))
+        // 벨소리 모드로 접으면 접힘 소리가 납니다.
+        assertEquals(IslandSoundEvent.COLLAPSE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+    }
+
+    @Test
+    fun `설정을 끈 동안의 전이는 조용하고 설정을 켜도 새 전이가 없으면 울리지 않는다`() {
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+        // 설정 OFF 중 펼침 → 조용하지만 상태는 기록됩니다.
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = false, ringerMode = normal))
+        // 설정을 다시 켜도 같은 상태면 새 전이가 아니라 조용합니다.
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        // 켠 뒤 접으면 접힘 소리가 납니다.
+        assertEquals(IslandSoundEvent.COLLAPSE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+    }
+
+    @Test
+    fun `통합 펼침 상태 — 펼친 카드에서 서랍으로 넘어가는 동안은 열림이 이어져 소리가 나지 않는다`() {
+        // 서비스는 expanded || drawerOpen || albumActive 를 하나의 '펼침'으로 봅니다.
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+
+        // 접힌 알약 → 펼친 카드
+        assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        // 펼친 카드 → 앱 서랍 (expanded=false, drawerOpen=true → 여전히 열림): 소리 없음
+        assertEquals(IslandSoundEvent.NONE, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        // 서랍 닫음 → 완전히 접힘: 접힘 소리 한 번
+        assertEquals(IslandSoundEvent.COLLAPSE, tracker.onStateChanged(false, enabled = true, ringerMode = normal))
+    }
+
+    @Test
+    fun `자동 숨김처럼 소리 없이 접을 때는 reset 으로 추적 상태만 맞춘다`() {
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+        assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+        // 자동 숨김으로 소리 없이 접힘 → 상태만 false
+        tracker.reset(false)
+        assertFalse(tracker.isOpen)
+        // 다음에 사용자가 다시 펼치면 펼침 소리가 납니다.
+        assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+    }
+
+    // ------------------------------------------------ 설정 저장
+
+    @Test
+    fun `펴고 접을 때 효과음 토글은 기본으로 켜져 있다`() {
+        assertTrue(DEFAULT_EXPAND_SOUND)
+        assertTrue(IslandSettings().expandSound)
+        val off = IslandSettings().copy(expandSound = false)
+        assertFalse(off.expandSound)
+        // 다른 토글은 그대로입니다.
+        assertTrue(off.miniBubble)
+        assertTrue(off.rainbowNotification)
+    }
+
+    @Test
+    fun `펴고 접을 때 효과음 저장은 실제 저장소에 쓰이고 읽힌다`() {
+        val storage = FakeSharedPreferences()
+        IslandPrefs.attachStorageForTest(storage)
+        try {
+            assertTrue("기본값은 켜짐", IslandPrefs.settings.expandSound)
+
+            IslandPrefs.setExpandSound(false)
+
+            assertFalse(storage.getBoolean("expand_sound", true))
+            assertFalse(IslandPrefs.settings.expandSound)
+            // 다른 토글은 기본값 그대로입니다.
+            assertTrue(IslandPrefs.settings.miniBubble)
+            assertTrue(IslandPrefs.settings.rainbowNotification)
+
+            IslandPrefs.setExpandSound(true)
+            assertTrue(storage.getBoolean("expand_sound", false))
+            assertTrue(IslandPrefs.settings.expandSound)
+        } finally {
+            // 다른 테스트가 기본 설정으로 시작하도록 저장소를 새 가짜 저장소로 되돌립니다.
+            IslandPrefs.attachStorageForTest(FakeSharedPreferences())
+        }
+    }
+
+    // ------------------------------------------------ WAV 효과음 파일
+
+    private data class Wav(
+        val formatTag: Int,
+        val channels: Int,
+        val sampleRate: Int,
+        val bitsPerSample: Int,
+        val samples: ShortArray,
+    )
+
+    private fun le16(b: ByteArray, o: Int): Int =
+        (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)
+
+    private fun le32(b: ByteArray, o: Int): Int = le16(b, o) or (le16(b, o + 2) shl 16)
+
+    /** 안드로이드 단위 테스트 클래스패스에는 javax.sound 가 없어 RIFF 청크를 직접 읽습니다. */
+    private fun readWav(name: String): Wav {
+        val candidates = listOf(
+            File("src/main/res/raw/$name"),
+            File("app/src/main/res/raw/$name"),
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("효과음 파일을 찾을 수 없습니다: $name (from ${File(".").absolutePath})")
+        val bytes = file.readBytes()
+        require(bytes.size > 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF") { "$name RIFF 아님" }
+        require(String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE") { "$name WAVE 아님" }
+
+        var formatTag = 0
+        var channels = 0
+        var sampleRate = 0
+        var bitsPerSample = 0
+        var samples = ShortArray(0)
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val id = String(bytes, pos, 4, Charsets.US_ASCII)
+            val chunkSize = le32(bytes, pos + 4)
+            val body = pos + 8
+            when (id) {
+                "fmt " -> {
+                    formatTag = le16(bytes, body)
+                    channels = le16(bytes, body + 2)
+                    sampleRate = le32(bytes, body + 4)
+                    bitsPerSample = le16(bytes, body + 14)
+                }
+                "data" -> {
+                    val count = chunkSize / 2
+                    samples = ShortArray(count) { i ->
+                        le16(bytes, body + i * 2).toShort()
+                    }
+                }
+            }
+            pos = body + chunkSize + (chunkSize and 1)
+        }
+        return Wav(formatTag, channels, sampleRate, bitsPerSample, samples)
+    }
+
+    private fun zeroCrossings(samples: ShortArray, from: Int, to: Int): Int {
+        var count = 0
+        for (i in (from + 1) until to) {
+            val a = samples[i - 1].toInt()
+            val b = samples[i].toInt()
+            if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) count++
+        }
+        return count
+    }
+
+    @Test
+    fun `효과음 WAV 두 개는 16bit PCM 모노로 약 115ms 이고 클리핑이나 딱딱거리는 끝이 없다`() {
+        for (name in listOf("island_expand.wav", "island_collapse.wav")) {
+            val wav = readWav(name)
+            val samples = wav.samples
+            assertEquals("$name 채널", 1, wav.channels)
+            assertEquals("$name 샘플 크기", 16, wav.bitsPerSample)
+            assertEquals("$name PCM(format tag 1)", 1, wav.formatTag)
+            assertEquals("$name 샘플레이트", 44100, wav.sampleRate)
+
+            val ms = samples.size * 1000f / wav.sampleRate
+            assertTrue("$name 길이 ${ms}ms 은 80~150ms", ms in 80f..150f)
+
+            // 클리핑(±32767) 없음 — 피크는 정상 범위이고 사인 합성 톤이라 너무 작지도 않습니다.
+            val peak = samples.maxOf { abs(it.toInt()) }
+            assertTrue("$name 피크 $peak 은 클리핑에 닿지 않는다", peak in 8000..30000)
+
+            // 페이드 인/아웃 — 시작과 끝 샘플이 0 에서 출발하고 0 으로 끝납니다.
+            assertTrue("$name 시작 샘플 ${samples.first()}", abs(samples.first().toInt()) <= 4)
+            assertTrue("$name 끝 샘플 ${samples.last()}", abs(samples.last().toInt()) <= 4)
+
+            // 첫 1ms 와 마지막 1ms 의 평균 진폭이 전체보다 작아야 부드럽게 여닫힙니다.
+            val head = samples.copyOfRange(0, 44).maxOf { abs(it.toInt()) }
+            val tail = samples.copyOfRange(samples.size - 44, samples.size).maxOf { abs(it.toInt()) }
+            assertTrue("$name 시작이 부드럽다 (head=$head)", head < peak / 2)
+            assertTrue("$name 끝이 부드럽다 (tail=$tail)", tail < peak / 2)
+        }
+    }
+
+    @Test
+    fun `펼침은 음이 올라가고 접힘은 내려간다`() {
+        val expand = readWav("island_expand.wav").samples
+        val collapse = readWav("island_collapse.wav").samples
+
+        // 출발 직후 15% 구간과 끝나기 직전 15% 구간(둘 다 0.15n 길이)의 영교차 횟수(≈ 음높이)를 비교합니다.
+        fun startEnd(samples: ShortArray): Pair<Int, Int> {
+            val n = samples.size
+            val a = n * 5 / 100
+            val b = n * 20 / 100
+            val c = n * 80 / 100
+            val d = n * 95 / 100
+            return zeroCrossings(samples, a, b) to zeroCrossings(samples, c, d)
+        }
+        // 0.15n 구간의 실제 길이(초) — 파일이 44.1kHz 115ms 라 약 0.01725초입니다.
+        val windowSec = expand.size * 0.15 / readWav("island_expand.wav").sampleRate
+
+        val (expandEarly, expandLate) = startEnd(expand)
+        assertTrue(
+            "펼침은 뒤쪽 음이 더 높아야 합니다 (early=$expandEarly, late=$expandLate)",
+            expandLate > expandEarly,
+        )
+        val expandEarlyHz = expandEarly / windowSec / 2.0
+        val expandLateHz = expandLate / windowSec / 2.0
+        assertTrue("펼침 시작 음높이 ${expandEarlyHz}Hz", expandEarlyHz in 550.0..720.0)
+        assertTrue("펼침 끝 음높이 ${expandLateHz}Hz", expandLateHz in 1050.0..1280.0)
+
+        val (collapseEarly, collapseLate) = startEnd(collapse)
+        assertTrue(
+            "접힘은 뒤쪽 음이 더 낮아야 합니다 (early=$collapseEarly, late=$collapseLate)",
+            collapseLate < collapseEarly,
+        )
+        val collapseEarlyHz = collapseEarly / windowSec / 2.0
+        val collapseLateHz = collapseLate / windowSec / 2.0
+        assertTrue("접힘 시작 음높이 ${collapseEarlyHz}Hz", collapseEarlyHz in 850.0..1050.0)
+        assertTrue("접힘 끝 음높이 ${collapseLateHz}Hz", collapseLateHz in 430.0..600.0)
+    }
+}

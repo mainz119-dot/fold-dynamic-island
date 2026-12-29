@@ -21,6 +21,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.media.MediaRouter
 import android.os.BatteryManager
 import android.os.Build
@@ -267,6 +268,15 @@ class IslandOverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val uiState = MutableStateFlow(IslandUiState())
+
+    // ------------------------------------------ 펼침·접힘 효과음 (v1.6.7)
+    /** "삐욕 / 삐곡" 효과음을 내는 SoundPool 플레이어. 생성에 실패하면 null 이고 조용히 넘어갑니다. */
+    private var soundPlayer: IslandSoundPlayer? = null
+    /**
+     * 통합 '펼침' 상태(확장 카드 · 앱 서랍 · 전자 앨범 중 하나라도 열림)의 마지막 값을 기억해
+     * 실제 전이에서만 한 번 소리를 냅니다. 서비스 시작 시점은 접힘(false)이라 첫 상태로 울리지 않습니다.
+     */
+    private val expandSoundTracker = IslandExpandSoundTracker(initialOpen = false)
 
     private var expanded = false
     private var simulatedScenes = linkedSetOf<String>()
@@ -518,6 +528,7 @@ class IslandOverlayService : Service() {
         SnippetStore.init(this)
         AppDrawer.ensureDefaults(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        soundPlayer = runCatching { IslandSoundPlayer(this) }.getOrNull()
         displayRotation = readDisplayRotation()
         registerDisplayListener()
         // 앱이 켜질 때 이미 스마트뷰·DeX 로 비치고 있었어도 첫 프레임부터 숨깁니다 (v1.5.7).
@@ -689,6 +700,8 @@ class IslandOverlayService : Service() {
         composeView = null
         hostManager = null
         if (::overlayOwner.isInitialized) overlayOwner.destroy()
+        soundPlayer?.release()
+        soundPlayer = null
         scope.cancel()
         running = false
         super.onDestroy()
@@ -1036,6 +1049,8 @@ class IslandOverlayService : Service() {
             uiState.update { it.copy(expanded = false) }
         }
         if (albumActive) albumActive = false
+        // 자동 숨김은 사용자 동작이 아니므로 접힘 효과음 없이 추적 상태만 맞춥니다 (v1.6.7).
+        syncExpandSound(silent = true)
     }
 
     /** 숨겼던 창을 지금 권한·접근성 상태에 맞는 WindowManager 에 다시 붙입니다. */
@@ -1517,6 +1532,7 @@ class IslandOverlayService : Service() {
                 } else if (albumIndex > list.lastIndex) {
                     albumIndex = list.lastIndex
                 }
+                syncExpandSound()
                 refreshIsland()
             }
         }
@@ -1611,6 +1627,38 @@ class IslandOverlayService : Service() {
         // 접힌 알약으로 돌아온 창을 화면에 다시 붙입니다(서랍 닫기와 같은 처리).
         if (!value) updateFullscreenSignal()
         refreshVisibility()
+        // v1.6.7: 실제로 펼쳐지거나 접혔을 때만 한 번 "삐욕 / 삐곡" 소리를 냅니다.
+        syncExpandSound()
+    }
+
+    // ------------------------------------------------------ 펼침·접힘 효과음 (v1.6.7)
+
+    /** 지금 통합 '펼친 패널'(확장 카드 · 앱 서랍 · 전자 앨범)이 열려 있는지. */
+    private fun isPanelOpen(): Boolean = expanded || drawerOpen || albumActive
+
+    /**
+     * 통합 펼침 상태가 **실제로 바뀐 순간에만** 효과음을 한 번 냅니다 (v1.6.7).
+     *
+     * 같은 상태가 반복되면(리컴포지션·중복 호출) 아무것도 하지 않고, 설정이 꺼져 있거나
+     * 기기가 무음·진동 모드이면 [IslandSoundPolicy] 가 조용히 넘어갑니다. 그래도 추적 상태는 기록해
+     * 다음 전이가 맞는 방향(펼침/접힘)으로 판단되게 합니다.
+     *
+     * [silent] 가 true 면 소리 없이 추적 상태만 지금 상태로 맞춥니다(자동 숨김용).
+     */
+    private fun syncExpandSound(silent: Boolean = false) {
+        val open = isPanelOpen()
+        if (silent) {
+            expandSoundTracker.reset(open)
+            return
+        }
+        val player = soundPlayer
+        val ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL
+        val event = expandSoundTracker.onStateChanged(
+            open = open,
+            enabled = IslandPrefs.settings.expandSound,
+            ringerMode = ringerMode,
+        )
+        if (event != IslandSoundEvent.NONE) player?.play(event)
     }
 
     // ---------------------------------------------------------- 앱 서랍
@@ -1621,9 +1669,11 @@ class IslandOverlayService : Service() {
             closeDrawer()
             return
         }
+        // v1.6.7: 펼친 카드·앨범에서 서랍으로 넘어갈 때도 통합 '펼침' 상태는 이어지므로,
+        // 서랍 표시를 먼저 켜 두어 접힘 소리 → 펼침 소리가 연달아 나지 않고 한 번만 울리게 합니다.
+        drawerOpen = true
         if (albumActive) leaveAlbumForAlert()
         setExpanded(false)
-        drawerOpen = true
         if (drawerShortcuts.isEmpty()) refreshDrawerShortcuts()
         uiState.update {
             it.copy(
@@ -1637,6 +1687,7 @@ class IslandOverlayService : Service() {
         // 가로 회전의 세로 기둥은 서랍이 펼쳐지면 컷아웃을 피해 안쪽으로 들어가야 합니다.
         applyWindowPosition(animated = true)
         refreshVisibility()
+        syncExpandSound()
     }
 
     /** 패널 위쪽의 앱 서랍 ↔ 상용구·메모 탭을 바꿉니다. 마지막 탭은 저장해 둡니다. */
@@ -1662,6 +1713,7 @@ class IslandOverlayService : Service() {
         // v1.5.6: 서랍이 열려 있던 동안의 낡은 전체화면 신호를 다시 읽어, 닫는 순간 창이 숨지 않게 합니다.
         updateFullscreenSignal()
         refreshVisibility()
+        syncExpandSound()
     }
 
     // --------------------------------------------------- 상용구 · 빠른 메모
@@ -1793,6 +1845,7 @@ class IslandOverlayService : Service() {
         closeDrawer()
         setExpanded(true)
         refreshIsland()
+        syncExpandSound()
     }
 
     /** 앨범에서 수동으로 사진을 넘깁니다(좌우 스와이프·탭). 자동 넘김이 다시 10초를 기다립니다. */
@@ -1813,6 +1866,7 @@ class IslandOverlayService : Service() {
         albumActive = false
         setExpanded(false)
         refreshIsland()
+        syncExpandSound()
     }
 
     /** 지금 보여 줄 사진의 썸네일을 확보하고, 확장용 큰 사진은 캐시·백그라운드로 읽습니다. */
@@ -1997,6 +2051,7 @@ class IslandOverlayService : Service() {
         albumLastAdvance = 0L
         setExpanded(false)
         refreshIsland()
+        syncExpandSound()
         // 목록을 다시 만든 뒤에 옮겨야 앨범 카드의 이웃(알림·음악·타이머)이 있습니다.
         if (IslandRepository.selectAside(ALBUM_KEY)) refreshIsland()
     }

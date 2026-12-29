@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -140,6 +141,23 @@ class MainActivity : ComponentActivity() {
                 // 테스트 장면은 여러 개를 동시에 켤 수 있습니다(좌우 스와이프 확인용).
                 var scenes by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var previewExpanded by remember { mutableStateOf(false) }
+                // v1.6.7: 설정 미리보기에서도 알약을 펼치고 접을 때 실제와 같은 효과음을 들려줍니다.
+                val previewSoundPlayer = remember(context) {
+                    runCatching { IslandSoundPlayer(context) }.getOrNull()
+                }
+                DisposableEffect(previewSoundPlayer) {
+                    onDispose { previewSoundPlayer?.release() }
+                }
+                val previewSoundTracker = remember { IslandExpandSoundTracker(initialOpen = false) }
+                LaunchedEffect(previewExpanded) {
+                    val player = previewSoundPlayer
+                    val event = previewSoundTracker.onStateChanged(
+                        open = previewExpanded,
+                        enabled = IslandPrefs.settings.expandSound,
+                        ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL,
+                    )
+                    if (event != IslandSoundEvent.NONE) player?.play(event)
+                }
                 var previewIndex by remember { mutableStateOf(0) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }
                 var previewMusicPlaying by remember { mutableStateOf(true) }
@@ -394,6 +412,7 @@ class MainActivity : ComponentActivity() {
                     onAutoHideFullscreenChange = { IslandPrefs.setAutoHideFullscreen(it) },
                     onAutoHideMirroringChange = { IslandPrefs.setAutoHideMirroring(it) },
                     onRemindAccessibilityDropChange = { IslandPrefs.setRemindAccessibilityDrop(it) },
+                    onExpandSoundChange = { IslandPrefs.setExpandSound(it) },
                     onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
                     onMainRotationProfileChange = { rotation, updated ->
                         IslandPrefs.setMainRotationProfile(rotation, updated)
