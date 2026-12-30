@@ -100,6 +100,10 @@
   `USAGE_MEDIA` 스트림으로 그 기기(이어폰)에 들립니다(스피커폰·유선 이어폰만 있을 때는 무음·진동 모드에서
   여전히 조용).
   설정의 **`🔊 펴고 접을 때 효과음`**(기본 ON)으로 끌 수 있고, 설정 미리보기에서도 같은 소리를 들을 수 있습니다.
+  **v1.6.9** 부터는 기기 볼륨을 실시간으로 따라갑니다 — 재생 직전에 기준 스트림(미디어 스트림이면 `STREAM_MUSIC`,
+  아니면 `STREAM_SYSTEM`) 볼륨이 **0이면 소리를 내지 않고**, 1 이상이면 볼륨 비율을 지각 곡선(지수 1.3, 30% 이하
+  약한 추가 감쇠)으로 접어 좌우 볼륨에 곱합니다. 스위치 바로 아래 **`효과음 크기` 슬라이더(10~100%, 기본 60%)**로
+  효과음 자체의 크기를 기기 볼륨과 별도로 조절하고, 놓으면 그 크기로 바로 미리 들려줍니다.
 - **펼침 카드 크기 조절 · 커버 화면 아이콘 잘림 수정 (v1.6.6)**: 알약을 눌러 크게 펼쳤을 때의 카드 크기를 설정의
   **`펼침 가로 크기 (Width)` · `펼침 세로 크기 (Height)`** 슬라이더(0.75×~1.35×, 기본 1.00× = v1.6.5 크기)로
   각각 조절합니다. 슬라이더를 움직이면 바로 저장되고 실행 중인 오버레이에 즉시 반영됩니다. 기본 376dp(가로)와
@@ -362,6 +366,41 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.9 변경
+
+### 1) 효과음이 기기 볼륨을 따라가고 크기를 슬라이더로 조절
+- **요청**: 박희준 님 `"다이나믹 아일랜드 소리를 음량에 따라 조절되게 가능할까 소리를 작게 해도 효과음은 크네"`.
+- **원인**: `IslandSoundPlayer` 가 `SoundPool.play(id, 1f, 1f, …)` 로 항상 100% 로 재생했고, 시스템 스트림
+  (`STREAM_SYSTEM`)은 사용자가 줄이는 미디어·벨소리 볼륨과 따로 움직여 다른 스트림이 크게 들릴 수 있었습니다.
+- **기기 볼륨 반영 (`IslandSoundPolicy.kt`, `IslandSoundPlayer.kt`)**
+  - 재생 직전에 기준 스트림의 `AudioManager.getStreamVolume` / `getStreamMaxVolume` 을 읽습니다.
+    기준 스트림은 `mediaStream == true`(블루투스 연결 · 무음/진동 모드)면 `STREAM_MUSIC`,
+    `false`(벨소리 모드 + 블루투스 없음)면 `STREAM_SYSTEM` (`IslandSoundPolicy.referenceStream`).
+  - **스트림 볼륨이 0이면 재생하지 않습니다** (`playVolume == 0` → `play()` 가 `false` 반환, 다른 스트림으로 새지 않음).
+  - 1 이상이면 `linear^1.3` 지각 곡선 + 30% 이하 구간에서 최대 20% 약한 추가 감쇠(`streamVolumeFactor`)를
+    `SoundPool.play()` 좌우 볼륨에 적용합니다. `SoundPool` 이 스트림 볼륨을 한 번 더 곱하므로 지수는 1.6 보다
+    완만한 1.3 으로 두어 낮은 볼륨에서 안 들리는 일을 막았고, 볼륨 0 만 0이며 1 이상 단계는 모두 > 0 입니다.
+  - 최종 좌우 볼륨 = `사용자 슬라이더(10~100%) × streamVolumeFactor` (`IslandSoundPolicy.playVolume`).
+- **설정 (`IslandPrefs.kt`, `ui/MainScreen.kt`, `MainActivity.kt`)**
+  - `soundVolumePercent` 추가(저장 키 `sound_volume_percent`, 기본 **60**, 범위 **10~100** — `clampSoundVolumePercent`).
+  - 설정의 `🔊 펴고 접을 때 효과음` 스위치 **바로 아래**에 `효과음 크기` 슬라이더(기존 `SliderRow` 톤, `-10/-5/+5/+10`
+    칩, 1% 단위)를 추가했습니다. 스위치가 꺼져 있으면 숨깁니다.
+  - 슬라이더를 놓거나 칩을 누르면 그 크기로 바로 한 번 미리 들려주고, `▶ 미리 듣기 (펼침)` · `기본값 (60%)` 버튼을
+    두었습니다. 미리듣기도 실제와 같은 스트림·볼륨 규칙(무음·진동 + 블루투스 없음이면 조용)을 따릅니다.
+  - `IslandOverlayService.syncExpandSound()` · `MainActivity` 미리보기가 `IslandPrefs.settings.soundVolumePercent` 를
+    `play()` 에 전달합니다.
+
+### 2) 검증
+- 단위 테스트 **397개 전체 통과** (`IslandSoundPolicyTest` 27개 — v1.6.8 20개 + 신규 7개: 기본값·슬라이더 클램핑
+  10~100, 기준 스트림(`STREAM_MUSIC`/`STREAM_SYSTEM`), 볼륨 0 음소거·최대 볼륨 감쇠 없음, 지각 곡선·30% 이하 약한
+  추가 감쇠·0 아님, 최종 볼륨 = 슬라이더×기기 곡선, 벨소리 모드 + `STREAM_SYSTEM` 0이면 재생 안 함, 저장·클램핑).
+- `lintDebug` 오류 0 (경고 13), `assembleDebug` 성공, `apksigner verify` 통과
+  (v1.6.8 과 같은 debug 키 SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 46`, `versionName = "1.6.9"` → `downloads/fold-dynamic-island-v1.6.9.apk`
+  (10,082,844 bytes, SHA-256 `93ad6513c8cf84d1dc36ff3737ca8e152a087d6c69d11ad9f1efc650e9987df5`).
+- **실기기 확인은 아직 없습니다** — 설치 후 볼륨을 낮췄을 때 효과음이 함께 작아지는지, 슬라이더 10~100% 와
+  기본 60% 체감, 볼륨 0에서 조용한지 확인해 주세요.
 
 ## v1.6.8 변경
 

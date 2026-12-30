@@ -12,10 +12,12 @@ import kotlin.math.abs
 
 /**
  * v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 정책 검증. v1.6.8 — 블루투스 오디오 연결 보완.
+ * v1.6.9 — 기기 볼륨 비율 반영·효과음 크기 슬라이더(10~100%, 기본 60%)·볼륨 0 음소거.
  *
  * - 실제 상태 전이에서만 1회 (리컴포지션·중복 콜백·서비스 시작 초기 상태는 조용)
  * - 설정 OFF · 무음 · 진동 모드 차단, 벨소리 모드에서만 재생
  * - v1.6.8: 무음·진동 모드라도 블루투스 오디오 출력이 연결돼 있으면 재생 · 미디어 스트림 사용
+ * - v1.6.9: 기준 스트림 볼륨 0이면 재생 안 함 · 지각 곡선(지수 1.3) + 30% 이하 약한 추가 감쇠 · 슬라이더 10~100
  * - `res/raw` WAV 두 개의 형식(16-bit PCM 모노) · 길이 · 클리핑 · 페이드 · 음높이 방향
  */
 class IslandSoundPolicyTest {
@@ -389,6 +391,148 @@ class IslandSoundPolicyTest {
         assertFalse(tracker.isOpen)
         // 다음에 사용자가 다시 펼치면 펼침 소리가 납니다.
         assertEquals(IslandSoundEvent.EXPAND, tracker.onStateChanged(true, enabled = true, ringerMode = normal))
+    }
+
+    // ------------------------------------------------ v1.6.9 효과음 음량 조절
+
+    @Test
+    fun `효과음 크기 기본값은 60퍼센트이고 10에서 100 사이로 자른다`() {
+        assertEquals(60, IslandSoundPolicy.DEFAULT_SOUND_VOLUME_PERCENT)
+        assertEquals(10, IslandSoundPolicy.SOUND_VOLUME_MIN_PERCENT)
+        assertEquals(100, IslandSoundPolicy.SOUND_VOLUME_MAX_PERCENT)
+        assertEquals(60, IslandSettings().soundVolumePercent)
+
+        assertEquals("0 → 하한 10", 10, IslandSoundPolicy.clampSoundVolumePercent(0))
+        assertEquals("음수 → 하한 10", 10, IslandSoundPolicy.clampSoundVolumePercent(-5))
+        assertEquals("경계 10", 10, IslandSoundPolicy.clampSoundVolumePercent(10))
+        assertEquals("중간 35", 35, IslandSoundPolicy.clampSoundVolumePercent(35))
+        assertEquals("경계 100", 100, IslandSoundPolicy.clampSoundVolumePercent(100))
+        assertEquals("150 → 상한 100", 100, IslandSoundPolicy.clampSoundVolumePercent(150))
+    }
+
+    @Test
+    fun `기준 스트림은 미디어 스트림이면 STREAM_MUSIC 아니면 STREAM_SYSTEM 이다`() {
+        assertEquals(AudioManager.STREAM_MUSIC, IslandSoundPolicy.referenceStream(mediaStream = true))
+        assertEquals(AudioManager.STREAM_SYSTEM, IslandSoundPolicy.referenceStream(mediaStream = false))
+    }
+
+    @Test
+    fun `스트림 볼륨이 0이면 소리를 내지 않고 최대 볼륨이면 기기 감쇠는 없다`() {
+        // 볼륨 0 — 재생하지 않는다(다른 스트림으로 새지 않도록 playVolume 자체가 0).
+        assertEquals(0f, IslandSoundPolicy.streamVolumeFactor(0, 15), 0f)
+        assertEquals(0f, IslandSoundPolicy.playVolume(100, 0, 15), 0f)
+        assertEquals(0f, IslandSoundPolicy.playVolume(60, 0, 15), 0f)
+        assertFalse(IslandSoundPolicy.isStreamAudible(0, 15))
+        // 최대 볼륨도 0 이거나 읽지 못한 경우.
+        assertEquals(0f, IslandSoundPolicy.streamVolumeFactor(5, 0), 0f)
+        assertFalse(IslandSoundPolicy.isStreamAudible(5, 0))
+        // 최대 볼륨 → 기기 감쇠 없음(1.0), 최종 볼륨은 슬라이더 값 그대로.
+        assertEquals(1f, IslandSoundPolicy.streamVolumeFactor(15, 15), 0f)
+        assertEquals(0.6f, IslandSoundPolicy.playVolume(60, 15, 15), 1e-4f)
+        assertEquals(1f, IslandSoundPolicy.playVolume(100, 15, 15), 1e-4f)
+        assertEquals(0.1f, IslandSoundPolicy.playVolume(10, 15, 15), 1e-4f)
+        assertTrue(IslandSoundPolicy.isStreamAudible(1, 15))
+    }
+
+    @Test
+    fun `기기 볼륨이 낮을수록 지각 곡선으로 완만하게 더 줄어들되 0은 아니다`() {
+        // 지수 1.3 — 선형 비율보다 조금 낮게(지각 곡선) 접힌다.
+        val half = IslandSoundPolicy.streamVolumeFactor(5, 10)
+        val third = IslandSoundPolicy.streamVolumeFactor(3, 10)
+        val low = IslandSoundPolicy.streamVolumeFactor(1, 10)
+        assertTrue("50% ($half) 는 선형 0.5 보다 조금 낮다", half in 0.39f..0.42f)
+        assertTrue("30% ($third) 는 선형 0.3 보다 낮다", third in 0.19f..0.22f)
+        assertTrue("10% ($low) 도 0 보다 크다", low > 0f)
+        assertTrue("10% < 30%", low < third)
+        assertTrue("30% < 50%", third < half)
+        // 30% 이하 추가 감쇠는 약하다 — 30% 이하 구간에서 지수 곡선 대비 최대 20% 까지.
+        val curveOnly = Math.pow(0.1, IslandSoundPolicy.STREAM_VOLUME_CURVE_EXPONENT.toDouble()).toFloat()
+        assertTrue("10% 추가 감쇠는 20% 이하", low <= curveOnly && low >= curveOnly * 0.8f)
+        // 볼륨 0 만 0, 그 위 정수 단계는 모두 들릴 수 있는 값(> 0).
+        for (v in 1..15) {
+            assertTrue("볼륨 $v 단계는 0 보다 크다", IslandSoundPolicy.playVolume(60, v, 15) > 0f)
+        }
+        // 범위를 넘는 값도 0~1 로 자른다.
+        assertEquals(1f, IslandSoundPolicy.streamVolumeFactor(20, 15), 0f)
+    }
+
+    @Test
+    fun `최종 재생 볼륨은 슬라이더 크기 곱하기 기기 볼륨 곡선이고 기본 60퍼센트로 부드러워진다`() {
+        // 기본 60% — v1.6.8 의 100% 보다 작다.
+        val fullDefault = IslandSoundPolicy.playVolume(60, 15, 15)
+        val fullMax = IslandSoundPolicy.playVolume(100, 15, 15)
+        assertTrue(fullDefault < fullMax)
+        assertEquals(0.6f, fullDefault, 1e-4f)
+
+        // 슬라이더 값은 자동으로 10~100 으로 잘려 적용된다.
+        assertEquals(
+            IslandSoundPolicy.playVolume(100, 5, 15),
+            IslandSoundPolicy.playVolume(300, 5, 15),
+            0f,
+        )
+        assertEquals(
+            IslandSoundPolicy.playVolume(10, 5, 15),
+            IslandSoundPolicy.playVolume(0, 5, 15),
+            0f,
+        )
+        // 낮은 기기 볼륨에서는 기본 설정이어도 최대 대비 충분히 작아진다.
+        val lowDevice = IslandSoundPolicy.playVolume(60, 3, 15)
+        assertTrue("30% 기기 볼륨 $lowDevice", lowDevice < fullDefault * 0.35f && lowDevice > 0f)
+    }
+
+    @Test
+    fun `삼성 등에서 STREAM_SYSTEM 볼륨이 0인데 벨소리 모드면 시스템 스트림 재생을 하지 않는다`() {
+        // 벨소리 모드 + 블루투스 없음 → 시스템 스트림.
+        val ringer = normal
+        val bluetooth = false
+        assertTrue(IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = ringer, bluetoothConnected = bluetooth))
+        assertFalse(IslandSoundPolicy.usesMediaStream(ringer, bluetooth))
+        val stream = IslandSoundPolicy.referenceStream(mediaStream = IslandSoundPolicy.usesMediaStream(ringer, bluetooth))
+        assertEquals(AudioManager.STREAM_SYSTEM, stream)
+        // STREAM_SYSTEM 이 0이면(시스템 소리 음소거·제조사별 분리 볼륨) 재생하지 않는다.
+        assertEquals(0f, IslandSoundPolicy.playVolume(60, streamVolume = 0, streamMaxVolume = 7), 0f)
+        assertFalse(IslandSoundPolicy.isStreamAudible(0, 7))
+        // 1 이상이면 슬라이더 크기와 시스템 볼륨 곡선으로 재생한다.
+        assertTrue(IslandSoundPolicy.playVolume(60, streamVolume = 1, streamMaxVolume = 7) > 0f)
+        assertEquals(0.6f, IslandSoundPolicy.playVolume(60, streamVolume = 7, streamMaxVolume = 7), 1e-4f)
+
+        // 블루투스 연결·무음/진동 → 미디어 스트림은 STREAM_MUSIC 볼륨을 따른다.
+        assertTrue(IslandSoundPolicy.usesMediaStream(silent, bluetoothConnected = true))
+        assertEquals(
+            AudioManager.STREAM_MUSIC,
+            IslandSoundPolicy.referenceStream(
+                mediaStream = IslandSoundPolicy.usesMediaStream(silent, bluetoothConnected = true),
+            ),
+        )
+        // 미디어 볼륨이 0이면 무음·진동+블루투스라도 소리를 내지 않는다.
+        assertEquals(0f, IslandSoundPolicy.playVolume(60, streamVolume = 0, streamMaxVolume = 15), 0f)
+    }
+
+    @Test
+    fun `효과음 크기 설정은 저장소에 쓰이고 읽히며 10에서 100으로 자른다`() {
+        val storage = FakeSharedPreferences()
+        IslandPrefs.attachStorageForTest(storage)
+        try {
+            assertEquals("기본값 60%", 60, IslandPrefs.settings.soundVolumePercent)
+
+            IslandPrefs.setSoundVolumePercent(35)
+            assertEquals(35, storage.getInt("sound_volume_percent", -1))
+            assertEquals(35, IslandPrefs.settings.soundVolumePercent)
+
+            IslandPrefs.setSoundVolumePercent(5)
+            assertEquals("하한 10% 로 자른다", 10, storage.getInt("sound_volume_percent", -1))
+            assertEquals(10, IslandPrefs.settings.soundVolumePercent)
+
+            IslandPrefs.setSoundVolumePercent(150)
+            assertEquals("상한 100% 로 자른다", 100, storage.getInt("sound_volume_percent", -1))
+            assertEquals(100, IslandPrefs.settings.soundVolumePercent)
+
+            // 다른 설정은 그대로다.
+            assertTrue(IslandPrefs.settings.expandSound)
+            assertTrue(IslandPrefs.settings.miniBubble)
+        } finally {
+            IslandPrefs.attachStorageForTest(FakeSharedPreferences())
+        }
     }
 
     // ------------------------------------------------ 설정 저장

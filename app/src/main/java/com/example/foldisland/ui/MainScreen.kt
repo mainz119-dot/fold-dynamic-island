@@ -75,6 +75,7 @@ import com.example.foldisland.IslandAppShortcut
 import com.example.foldisland.IslandMode
 import com.example.foldisland.IslandSimulation
 import com.example.foldisland.IslandSettings
+import com.example.foldisland.IslandSoundPolicy
 import com.example.foldisland.IslandUiState
 import com.example.foldisland.MAIN_LANDSCAPE_Y_LIMIT_DP
 import com.example.foldisland.MAIN_ROTATION_EDGE_LIMIT_DP
@@ -136,6 +137,10 @@ fun MainScreen(
     onRemindAccessibilityDropChange: (Boolean) -> Unit,
     /** 펴고 접을 때 효과음("삐욕 / 삐곡") 토글을 저장합니다 (v1.6.7). */
     onExpandSoundChange: (Boolean) -> Unit,
+    /** 효과음 크기(10~100%)를 저장합니다 (v1.6.9). */
+    onSoundVolumeChange: (Int) -> Unit,
+    /** 지금 크기 설정 그대로 펼침 효과음을 한 번 미리 들려줍니다 (v1.6.9). */
+    onPreviewExpandSound: () -> Unit,
     onMainLandscapeFallbackChange: (MainLandscapeFallback) -> Unit,
     /** 메인 화면 회전 각도(90°/270°)별 위치 보정값을 저장합니다 (v1.5.2). */
     onMainRotationProfileChange: (Int, RotationProfile) -> Unit,
@@ -519,6 +524,46 @@ fun MainScreen(
                     checked = settings.expandSound,
                     onCheckedChange = onExpandSoundChange,
                 )
+            }
+            // ------------------------------------------------ v1.6.9 효과음 크기 슬라이더
+            // 스위치 바로 아래에 두어 켜져 있을 때만 보입니다. 기기 볼륨과 별도로 '삐욕·삐곡' 자체의
+            // 크기를 10~100%(기본 60%)로 조절하고, 슬라이더를 놓으면 그 크기로 바로 들려줍니다.
+            if (settings.expandSound) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SliderRow(
+                        label = "효과음 크기",
+                        value = settings.soundVolumePercent.toFloat(),
+                        range = IslandSoundPolicy.SOUND_VOLUME_MIN_PERCENT.toFloat()..
+                            IslandSoundPolicy.SOUND_VOLUME_MAX_PERCENT.toFloat(),
+                        valueText = "${settings.soundVolumePercent}%",
+                        chipSteps = SOUND_VOLUME_CHIP_STEPS,
+                        quantize = 1f,
+                        unitLabel = "1% 단위",
+                        onCommit = onPreviewExpandSound,
+                    ) { value -> onSoundVolumeChange(value.roundToInt()) }
+                    Text(
+                        text = "기기 볼륨과 별도로 효과음 자체의 크기를 정합니다(10~100%, 기본 60%). " +
+                            "기기 볼륨이 낮을수록 더 완만하게 줄어들어 밤에도 튀지 않고, 기준 스트림 볼륨이 0이면 " +
+                            "소리가 나지 않습니다. 슬라이더를 놓거나 버튼을 누르면 지금 크기로 바로 한 번 들려줍니다",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MiniButton("▶ 미리 듣기 (펼침)", false) { onPreviewExpandSound() }
+                        MiniButton("기본값 (60%)", false) {
+                            onSoundVolumeChange(IslandSoundPolicy.DEFAULT_SOUND_VOLUME_PERCENT)
+                            onPreviewExpandSound()
+                        }
+                    }
+                }
             }
             // ------------------------------------------------ v1.4.0 무지개 테두리 빛
             // 알약(pill)이 접혀 있을 때만 둘레에 빛이 돕니다. 펼친 카드·앱 서랍에서는 숨습니다.
@@ -1237,6 +1282,10 @@ private fun SliderRow(
     chipSteps: List<Float> = DEFAULT_CHIP_STEPS,
     /** 저장 단위 — 정수 값은 1f, 배율은 0.01f. 칩과 드래그 모두 이 단위로 반올림합니다. */
     quantize: Float = 1f,
+    /** 슬라이더 아래 단위 안내 글자. null 이면 quantize 로 `1dp 단위`/`0.01 단위` 를 고릅니다. */
+    unitLabel: String? = null,
+    /** 드래그를 놓거나 칩을 누른 뒤 한 번 불립니다(미리듣기 등, v1.6.9). */
+    onCommit: (() -> Unit)? = null,
     onValueChange: (Float) -> Unit,
 ) {
     // v1.5.3: 손가락을 따라가는 **소수 그대로의 초안(draft)** 을 따로 둡니다.
@@ -1261,7 +1310,10 @@ private fun SliderRow(
             value = draft,
             range = range,
             onDragStart = { dragging = true },
-            onDragEnd = { dragging = false },
+            onDragEnd = {
+                dragging = false
+                onCommit?.invoke()
+            },
             onValueChange = { raw ->
                 draft = raw
                 // 같은 정수로 저장되는 미세한 움직임은 설정 저장(SharedPreferences 재기록 + 오버레이
@@ -1278,12 +1330,13 @@ private fun SliderRow(
                         val next = quantized(value + step, range, quantize)
                         draft = next
                         onValueChange(next)
+                        onCommit?.invoke()
                     },
                 )
             }
             Spacer(Modifier.width(2.dp))
             Text(
-                text = if (quantize >= 1f) "1dp 단위" else "0.01 단위",
+                text = unitLabel ?: if (quantize >= 1f) "1dp 단위" else "0.01 단위",
                 color = TextMuted,
                 fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.CenterVertically),
@@ -1294,6 +1347,9 @@ private fun SliderRow(
 
 /** `-5 / -1 / +1 / +5` — 위치·크기 보정의 기본 미세 조절 폭. */
 private val DEFAULT_CHIP_STEPS = StepAdjust.DEFAULT_STEPS
+
+/** 효과음 크기(%) 미세 조절 폭 — `-10 / -5 / +5 / +10` (v1.6.9). */
+private val SOUND_VOLUME_CHIP_STEPS = listOf(-10f, -5f, 5f, 10f)
 
 /** 미세 조절 칩의 표시 글자 — 소수 배율이면 `-0.05` 처럼 두 자리로 보여 줍니다. */
 private fun stepLabel(step: Float): String = StepAdjust.label(step)

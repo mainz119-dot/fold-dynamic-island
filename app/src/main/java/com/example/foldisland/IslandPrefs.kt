@@ -322,6 +322,12 @@ data class IslandSettings(
     /** `펴고 접을 때 효과음` 토글 (v1.6.7, 기본 ON). */
     val expandSound: Boolean = DEFAULT_EXPAND_SOUND,
     /**
+     * 효과음 크기(%) (v1.6.9, 10~100 범위, 기본 60%).
+     *
+     * 기기 볼륨과 별도로 '삐욕·삐곡' 자체의 크기를 정합니다([IslandSoundPolicy.clampSoundVolumePercent]).
+     */
+    val soundVolumePercent: Int = IslandSoundPolicy.DEFAULT_SOUND_VOLUME_PERCENT,
+    /**
      * 알약을 눌러 펼친 카드의 **가로 크기 배율** (v1.6.6, 0.75~1.35, 기본 1.00 = v1.6.5 크기).
      *
      * 커버·메인 화면 공통값입니다. 기본 `376dp × scale` 에 곱하고 `화면폭 − 16dp` 로 자릅니다.
@@ -403,6 +409,9 @@ object IslandPrefs {
     // v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 토글
     private const val KEY_EXPAND_SOUND = "expand_sound"
 
+    // v1.6.9 — 펼침·접힘 효과음 크기(%) 10~100, 기본 60
+    private const val KEY_SOUND_VOLUME = "sound_volume_percent"
+
     // v1.6.6 — 펼친 카드(확장 상태) 가로·세로 크기 배율 (커버·메인 공통)
     private const val KEY_EXPAND_WIDTH_SCALE = "expand_width_scale"
     private const val KEY_EXPAND_HEIGHT_SCALE = "expand_height_scale"
@@ -441,6 +450,16 @@ object IslandPrefs {
     /** `펴고 접을 때 효과음` 토글을 저장합니다 (v1.6.7). */
     fun setExpandSound(enabled: Boolean) {
         commit { it.putBoolean(KEY_EXPAND_SOUND, enabled) }
+    }
+
+    /** 효과음 크기(%)를 10~100 으로 자른 뒤 저장합니다 (v1.6.9). */
+    fun setSoundVolumePercent(percent: Int) {
+        commit {
+            it.putInt(
+                KEY_SOUND_VOLUME,
+                IslandSoundPolicy.clampSoundVolumePercent(percent),
+            )
+        }
     }
 
     /** 펼친 카드 가로 크기 배율을 0.75~1.35 로 자른 뒤 저장합니다 (v1.6.6). */
@@ -709,6 +728,9 @@ object IslandPrefs {
             coverRotation270 = readCoverRotationProfile(p, CutoutPlacement.ROTATION_270),
             showHoleGuide = p.getBoolean(KEY_SHOW_HOLE_GUIDE, DEFAULT_SHOW_HOLE_GUIDE),
             expandSound = p.getBoolean(KEY_EXPAND_SOUND, DEFAULT_EXPAND_SOUND),
+            soundVolumePercent = IslandSoundPolicy.clampSoundVolumePercent(
+                p.getInt(KEY_SOUND_VOLUME, IslandSoundPolicy.DEFAULT_SOUND_VOLUME_PERCENT),
+            ),
             expandWidthScale = ExpandedSize.clampWidthFactor(
                 p.getFloat(KEY_EXPAND_WIDTH_SCALE, ExpandedSize.DEFAULT_WIDTH_FACTOR),
             ),

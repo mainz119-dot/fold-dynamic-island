@@ -149,6 +149,26 @@ class MainActivity : ComponentActivity() {
                     onDispose { previewSoundPlayer?.release() }
                 }
                 val previewSoundTracker = remember { IslandExpandSoundTracker(initialOpen = false) }
+                // v1.6.9: 설정 화면에서 '미리 듣기'로 지금 크기 설정 그대로 펼침 효과음을 한 번 들려줍니다.
+                val previewExpandSound: () -> Unit = {
+                    val player = previewSoundPlayer
+                    if (player != null) {
+                        val ringerMode = player.ringerMode()
+                        val bluetoothConnected = player.bluetoothAudioConnected()
+                        if (IslandSoundPolicy.shouldPlay(
+                                IslandPrefs.settings.expandSound,
+                                ringerMode,
+                                bluetoothConnected,
+                            )
+                        ) {
+                            player.play(
+                                IslandSoundEvent.EXPAND,
+                                mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected),
+                                volumePercent = IslandPrefs.settings.soundVolumePercent,
+                            )
+                        }
+                    }
+                }
                 LaunchedEffect(previewExpanded) {
                     val player = previewSoundPlayer
                     val ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL
@@ -160,7 +180,11 @@ class MainActivity : ComponentActivity() {
                         bluetoothConnected = bluetoothConnected,
                     )
                     if (event != IslandSoundEvent.NONE) {
-                        player?.play(event, mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected))
+                        player?.play(
+                            event,
+                            mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected),
+                            volumePercent = IslandPrefs.settings.soundVolumePercent,
+                        )
                     }
                 }
                 var previewIndex by remember { mutableStateOf(0) }
@@ -418,6 +442,8 @@ class MainActivity : ComponentActivity() {
                     onAutoHideMirroringChange = { IslandPrefs.setAutoHideMirroring(it) },
                     onRemindAccessibilityDropChange = { IslandPrefs.setRemindAccessibilityDrop(it) },
                     onExpandSoundChange = { IslandPrefs.setExpandSound(it) },
+                    onSoundVolumeChange = { IslandPrefs.setSoundVolumePercent(it) },
+                    onPreviewExpandSound = previewExpandSound,
                     onMainLandscapeFallbackChange = { IslandPrefs.setMainLandscapeFallback(it) },
                     onMainRotationProfileChange = { rotation, updated ->
                         IslandPrefs.setMainRotationProfile(rotation, updated)

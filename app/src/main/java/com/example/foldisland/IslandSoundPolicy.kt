@@ -3,6 +3,7 @@ package com.example.foldisland
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import kotlin.math.pow
 
 /**
  * 다이나믹 아일랜드 **펼침·접힘 효과음 종류** (v1.6.7).
@@ -30,8 +31,90 @@ enum class IslandSoundEvent { NONE, EXPAND, COLLAPSE }
  *    (`RINGER_MODE_VIBRATE`) 모드에서는 조용히 넘어갑니다.
  * 4. **스트림 선택** — 블루투스 오디오가 연결돼 있거나 벨소리 모드가 아니면 [usesMediaStream] 이 true 라
  *    `USAGE_MEDIA` 스트림으로 재생해, 무음·진동 모드에서도 시스템 스트림 음소거에 막히지 않고 이어폰으로 들립니다.
+ * 5. **기기 볼륨 비율 반영 (v1.6.9)** — 재생 직전에 기준 스트림([referenceStream])의 현재/최대 볼륨을 읽어,
+ *    볼륨이 0이면 소리를 내지 않고([playVolume] == 0), 1 이상이면 기기 볼륨 비율을 지각 곡선
+ *    ([streamVolumeFactor])으로 접어 `SoundPool.play()` 좌우 볼륨에 사용자 슬라이더 배율([clampSoundVolumePercent])과
+ *    함께 곱합니다.
  */
 object IslandSoundPolicy {
+
+    // ------------------------------------------------ v1.6.9 효과음 음량
+
+    /** 효과음 크기 슬라이더 최소값(%). 0% 로 완전히 꺼져 안 들리는 일을 막기 위해 10% 를 하한으로 둡니다. */
+    const val SOUND_VOLUME_MIN_PERCENT = 10
+
+    /** 효과음 크기 슬라이더 최대값(%). */
+    const val SOUND_VOLUME_MAX_PERCENT = 100
+
+    /** 효과음 크기 기본값(%) — v1.6.7~1.6.8 의 100% 보다 살짝 부드럽고 작게 들리도록 60%. */
+    const val DEFAULT_SOUND_VOLUME_PERCENT = 60
+
+    /**
+     * 지각 음량 곡선의 지수 (v1.6.9).
+     *
+     * `SoundPool.play()` 의 좌우 볼륨은 **시스템이 그 스트림 볼륨을 다시 한 번 곱한 뒤** 출력됩니다.
+     * 그래서 앱에서 지수 1.6 을 그대로 쓰면 낮은 볼륨에서 이중으로 감쇠돼(예: 30% → 0.30×0.146) 거의
+     * 들리지 않을 수 있습니다. 기기 볼륨이 낮을수록 완만하게 더 줄어들되 들릴 수 있도록 지수는 1.3 으로 둡니다.
+     */
+    const val STREAM_VOLUME_CURVE_EXPONENT = 1.3f
+
+    /** 이 비율 이하의 기기 볼륨에는 약한 추가 감쇠를 겁니다 (전체의 30%). */
+    const val LOW_STREAM_VOLUME_RATIO = 0.3f
+
+    /** 30% 이하 구간에서 비율이 0에 가까워질 때의 최대 추가 감쇠 폭(20%). 0으로 만들지는 않습니다. */
+    const val LOW_STREAM_VOLUME_EXTRA_ATTENUATION = 0.2f
+
+    /** 효과음 크기(%)를 10~100 으로 자릅니다. */
+    fun clampSoundVolumePercent(percent: Int): Int =
+        percent.coerceIn(SOUND_VOLUME_MIN_PERCENT, SOUND_VOLUME_MAX_PERCENT)
+
+    /**
+     * 재생 시 음량을 읽을 **기준 스트림** (v1.6.9).
+     *
+     * - `mediaStream == true` (블루투스 연결 · 무음·진동 모드) → `STREAM_MUSIC`.
+     * - `mediaStream == false` (벨소리 모드 + 블루투스 없음) → `STREAM_SYSTEM`
+     *   (`USAGE_ASSISTANCE_SONIFICATION` 이 실제로 따르는 시스템 볼륨).
+     */
+    fun referenceStream(mediaStream: Boolean): Int =
+        if (mediaStream) AudioManager.STREAM_MUSIC else AudioManager.STREAM_SYSTEM
+
+    /**
+     * 기기 스트림 볼륨 비율(`streamVolume / streamMaxVolume`)을 지각 음량 배율(0~1)로 접습니다.
+     *
+     * - 최대 볼륨(비율 1.0) → `1.0`.
+     * - 비율 0 또는 최대값 0 → `0f` — **재생하지 않습니다**.
+     * - 1 이상의 비율 → `linear^1.3` 으로 낮은 볼륨에서 더 완만하게 줄입니다.
+     * - 비율 30% 이하 → 비율이 낮을수록 최대 20%까지 약하게 더 줄이되 0으로 만들지는 않습니다.
+     */
+    fun streamVolumeFactor(streamVolume: Int, streamMaxVolume: Int): Float {
+        if (streamVolume <= 0 || streamMaxVolume <= 0) return 0f
+        val linear = (streamVolume.toFloat() / streamMaxVolume.toFloat()).coerceIn(0f, 1f)
+        val perceptual = linear.pow(STREAM_VOLUME_CURVE_EXPONENT)
+        val lowExtra = if (linear < LOW_STREAM_VOLUME_RATIO) {
+            1f - LOW_STREAM_VOLUME_EXTRA_ATTENUATION *
+                (1f - (linear / LOW_STREAM_VOLUME_RATIO).coerceIn(0f, 1f))
+        } else {
+            1f
+        }
+        return (perceptual * lowExtra).coerceIn(0f, 1f)
+    }
+
+    /**
+     * `SoundPool.play()` 의 좌우 볼륨에 넣을 최종 값 (0~1) (v1.6.9).
+     *
+     * `사용자 슬라이더(10~100%, 기본 60%) × 기기 스트림 볼륨 곡선`.
+     * 기준 스트림 볼륨이 0이면 `0f` 를 돌려주며, 호출 쪽은 이때 재생하지 않습니다.
+     */
+    fun playVolume(percent: Int, streamVolume: Int, streamMaxVolume: Int): Float {
+        val factor = streamVolumeFactor(streamVolume, streamMaxVolume)
+        if (factor <= 0f) return 0f
+        val scale = clampSoundVolumePercent(percent) / 100f
+        return (scale * factor).coerceIn(0f, 1f)
+    }
+
+    /** 이 스트림 볼륨으로 소리가 실제로 날 수 있는지 — 볼륨이 0이면 소리를 내지 않습니다. */
+    fun isStreamAudible(streamVolume: Int, streamMaxVolume: Int): Boolean =
+        streamVolume > 0 && streamMaxVolume > 0
 
     /** 이전 상태([previousOpen])에서 지금 상태([open])로 바뀌었을 때 낼 효과음. */
     fun eventFor(previousOpen: Boolean?, open: Boolean): IslandSoundEvent = when {

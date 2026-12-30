@@ -1663,7 +1663,11 @@ class IslandOverlayService : Service() {
             bluetoothConnected = bluetoothConnected,
         )
         if (event != IslandSoundEvent.NONE) {
-            player?.play(event, mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected))
+            player?.play(
+                event,
+                mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected),
+                volumePercent = IslandPrefs.settings.soundVolumePercent,
+            )
         }
     }
 
