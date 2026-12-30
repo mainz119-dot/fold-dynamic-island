@@ -1,6 +1,8 @@
 package com.example.foldisland
 
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,10 +11,11 @@ import java.io.File
 import kotlin.math.abs
 
 /**
- * v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 정책 검증.
+ * v1.6.7 — 펼침·접힘 효과음("삐욕 / 삐곡") 정책 검증. v1.6.8 — 블루투스 오디오 연결 보완.
  *
  * - 실제 상태 전이에서만 1회 (리컴포지션·중복 콜백·서비스 시작 초기 상태는 조용)
  * - 설정 OFF · 무음 · 진동 모드 차단, 벨소리 모드에서만 재생
+ * - v1.6.8: 무음·진동 모드라도 블루투스 오디오 출력이 연결돼 있으면 재생 · 미디어 스트림 사용
  * - `res/raw` WAV 두 개의 형식(16-bit PCM 모노) · 길이 · 클리핑 · 페이드 · 음높이 방향
  */
 class IslandSoundPolicyTest {
@@ -81,6 +84,232 @@ class IslandSoundPolicyTest {
         assertEquals(
             IslandSoundEvent.NONE,
             IslandSoundPolicy.decide(true, true, enabled = true, ringerMode = normal),
+        )
+    }
+
+    // ------------------------------------------------ v1.6.8 블루투스 오디오 연결 보완
+
+    @Test
+    fun `무음이나 진동 모드라도 블루투스 오디오가 연결돼 있으면 재생을 허용한다`() {
+        assertTrue(
+            "무음 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = silent, bluetoothConnected = true),
+        )
+        assertTrue(
+            "진동 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = vibrate, bluetoothConnected = true),
+        )
+        assertTrue(
+            "벨소리 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = normal, bluetoothConnected = true),
+        )
+        // 블루투스 연결이 없으면 무음·진동 모드는 그대로 조용합니다.
+        assertFalse(
+            "무음 + 블루투스 없음",
+            IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = silent, bluetoothConnected = false),
+        )
+        assertFalse(
+            "진동 + 블루투스 없음",
+            IslandSoundPolicy.shouldPlay(enabled = true, ringerMode = vibrate, bluetoothConnected = false),
+        )
+    }
+
+    @Test
+    fun `설정이 꺼져 있으면 블루투스 오디오가 연결돼 있어도 재생하지 않는다`() {
+        assertFalse(
+            "설정 OFF + 무음 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = false, ringerMode = silent, bluetoothConnected = true),
+        )
+        assertFalse(
+            "설정 OFF + 진동 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = false, ringerMode = vibrate, bluetoothConnected = true),
+        )
+        assertFalse(
+            "설정 OFF + 벨소리 + 블루투스",
+            IslandSoundPolicy.shouldPlay(enabled = false, ringerMode = normal, bluetoothConnected = true),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(
+                previousOpen = false,
+                open = true,
+                enabled = false,
+                ringerMode = silent,
+                bluetoothConnected = true,
+            ),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(
+                previousOpen = true,
+                open = false,
+                enabled = false,
+                ringerMode = vibrate,
+                bluetoothConnected = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `진동이나 무음 모드와 블루투스 연결에서는 펼침과 접힘 소리를 모두 허용한다`() {
+        assertEquals(
+            IslandSoundEvent.EXPAND,
+            IslandSoundPolicy.decide(false, true, enabled = true, ringerMode = silent, bluetoothConnected = true),
+        )
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            IslandSoundPolicy.decide(true, false, enabled = true, ringerMode = silent, bluetoothConnected = true),
+        )
+        assertEquals(
+            IslandSoundEvent.EXPAND,
+            IslandSoundPolicy.decide(false, true, enabled = true, ringerMode = vibrate, bluetoothConnected = true),
+        )
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            IslandSoundPolicy.decide(true, false, enabled = true, ringerMode = vibrate, bluetoothConnected = true),
+        )
+        // 블루투스가 없으면 같은 전이도 조용합니다.
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(false, true, enabled = true, ringerMode = silent, bluetoothConnected = false),
+        )
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(true, false, enabled = true, ringerMode = vibrate, bluetoothConnected = false),
+        )
+        // 전이가 아니면 블루투스가 있어도 조용합니다.
+        assertEquals(
+            IslandSoundEvent.NONE,
+            IslandSoundPolicy.decide(true, true, enabled = true, ringerMode = vibrate, bluetoothConnected = true),
+        )
+    }
+
+    @Test
+    fun `블루투스 연결이 있으면 이어폰으로 라우팅되도록 항상 미디어 스트림을 쓴다`() {
+        // 벨소리 + 블루투스 없음 → 시스템 sonification 스트림
+        assertFalse(
+            "벨소리 + 블루투스 없음",
+            IslandSoundPolicy.usesMediaStream(ringerMode = normal, bluetoothConnected = false),
+        )
+        // 블루투스가 연결돼 있으면(벨소리 모드 포함) 미디어 스트림 → 연결된 이어폰·스피커로 나갑니다.
+        assertTrue(
+            "벨소리 + 블루투스",
+            IslandSoundPolicy.usesMediaStream(ringerMode = normal, bluetoothConnected = true),
+        )
+        assertTrue(
+            "무음 + 블루투스",
+            IslandSoundPolicy.usesMediaStream(ringerMode = silent, bluetoothConnected = true),
+        )
+        assertTrue(
+            "진동 + 블루투스",
+            IslandSoundPolicy.usesMediaStream(ringerMode = vibrate, bluetoothConnected = true),
+        )
+        // 무음·진동 모드는 블루투스가 없어도(재생은 정책에서 막힘) 시스템 스트림 음소거를 피해 미디어 스트림입니다.
+        assertTrue("무음", IslandSoundPolicy.usesMediaStream(ringerMode = silent, bluetoothConnected = false))
+        assertTrue("진동", IslandSoundPolicy.usesMediaStream(ringerMode = vibrate, bluetoothConnected = false))
+    }
+
+    @Test
+    fun `블루투스 오디오 출력 기기 종류만 판별하고 스피커폰과 유선 이어폰은 제외한다`() {
+        val latest = Build.VERSION_CODES.TIRAMISU
+        // 블루투스 오디오 출력 — 포함
+        assertTrue("A2DP", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, latest))
+        assertTrue("SCO", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, latest))
+        assertTrue("보청기", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_HEARING_AID, latest))
+        assertTrue("BLE 헤드셋", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_HEADSET, latest))
+        assertTrue("BLE 스피커", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_SPEAKER, latest))
+        assertTrue(
+            "BLE 브로드캐스트",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_BROADCAST, latest),
+        )
+        // 스피커폰(내장 스피커·수화부) · 유선 이어폰 · USB 오디오 — 제외
+        assertFalse("내장 스피커", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, latest))
+        assertFalse("수화부", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, latest))
+        assertFalse("유선 헤드셋", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_WIRED_HEADSET, latest))
+        assertFalse(
+            "유선 이어폰",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, latest),
+        )
+        assertFalse("USB 헤드셋", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_USB_HEADSET, latest))
+        assertFalse("알 수 없음", IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_UNKNOWN, latest))
+    }
+
+    @Test
+    fun `BLE 기기 종류는 지원 API 버전에서만 블루투스 오디오로 판별한다`() {
+        // API 26 (O) — A2DP·SCO 만
+        assertTrue(IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, Build.VERSION_CODES.O))
+        assertFalse(
+            "O 에서 보청기 상수는 미지원",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_HEARING_AID, Build.VERSION_CODES.O),
+        )
+        // API 28 (P) — 보청기 추가, BLE 헤드셋·스피커는 아직
+        assertTrue(
+            "P 에서 보청기",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_HEARING_AID, Build.VERSION_CODES.P),
+        )
+        assertFalse(
+            "P 에서 BLE 헤드셋 미지원",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.P),
+        )
+        // API 30 (R) — BLE 헤드셋·스피커 아직 미지원
+        assertFalse(
+            "R 에서 BLE 스피커 미지원",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_SPEAKER, Build.VERSION_CODES.R),
+        )
+        // API 31 (S) — BLE 헤드셋·스피커 추가, BLE 브로드캐스트는 아직
+        assertTrue(
+            "S 에서 BLE 헤드셋",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.S),
+        )
+        assertTrue(
+            "S 에서 BLE 스피커",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_SPEAKER, Build.VERSION_CODES.S),
+        )
+        assertFalse(
+            "S 에서 BLE 브로드캐스트 미지원",
+            IslandSoundPolicy.isBluetoothAudioDevice(AudioDeviceInfo.TYPE_BLE_BROADCAST, Build.VERSION_CODES.S),
+        )
+        // API 33 (TIRAMISU) — BLE 브로드캐스트 추가
+        assertTrue(
+            "T 에서 BLE 브로드캐스트",
+            IslandSoundPolicy.isBluetoothAudioDevice(
+                AudioDeviceInfo.TYPE_BLE_BROADCAST,
+                Build.VERSION_CODES.TIRAMISU,
+            ),
+        )
+    }
+
+    @Test
+    fun `추적기는 무음·진동 + 블루투스 연결에서 전이를 기록하고 다음 전이도 맞게 낸다`() {
+        val tracker = IslandExpandSoundTracker(initialOpen = false)
+
+        // 무음 + 블루투스: 펼침 소리가 나고 상태는 열림으로 기록됩니다.
+        assertEquals(
+            IslandSoundEvent.EXPAND,
+            tracker.onStateChanged(true, enabled = true, ringerMode = silent, bluetoothConnected = true),
+        )
+        assertTrue(tracker.isOpen)
+        // 같은 상태 반복 보고는 블루투스가 있어도 조용합니다.
+        assertEquals(
+            IslandSoundEvent.NONE,
+            tracker.onStateChanged(true, enabled = true, ringerMode = silent, bluetoothConnected = true),
+        )
+        // 진동 + 블루투스로 접으면 접힘 소리.
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            tracker.onStateChanged(false, enabled = true, ringerMode = vibrate, bluetoothConnected = true),
+        )
+        assertFalse(tracker.isOpen)
+        // 블루투스가 끊기고 무음 모드에서 펼치면 조용하지만 상태는 기록됩니다.
+        assertEquals(
+            IslandSoundEvent.NONE,
+            tracker.onStateChanged(true, enabled = true, ringerMode = silent, bluetoothConnected = false),
+        )
+        assertTrue(tracker.isOpen)
+        // 다시 블루투스가 붙어서 접으면 접힘 소리가 납니다.
+        assertEquals(
+            IslandSoundEvent.COLLAPSE,
+            tracker.onStateChanged(false, enabled = true, ringerMode = silent, bluetoothConnected = true),
         )
     }
 

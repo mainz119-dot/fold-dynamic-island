@@ -1631,7 +1631,7 @@ class IslandOverlayService : Service() {
         syncExpandSound()
     }
 
-    // ------------------------------------------------------ 펼침·접힘 효과음 (v1.6.7)
+    // ------------------------------------------------------ 펼침·접힘 효과음 (v1.6.7, v1.6.8 블루투스 보완)
 
     /** 지금 통합 '펼친 패널'(확장 카드 · 앱 서랍 · 전자 앨범)이 열려 있는지. */
     private fun isPanelOpen(): Boolean = expanded || drawerOpen || albumActive
@@ -1640,8 +1640,10 @@ class IslandOverlayService : Service() {
      * 통합 펼침 상태가 **실제로 바뀐 순간에만** 효과음을 한 번 냅니다 (v1.6.7).
      *
      * 같은 상태가 반복되면(리컴포지션·중복 호출) 아무것도 하지 않고, 설정이 꺼져 있거나
-     * 기기가 무음·진동 모드이면 [IslandSoundPolicy] 가 조용히 넘어갑니다. 그래도 추적 상태는 기록해
-     * 다음 전이가 맞는 방향(펼침/접힘)으로 판단되게 합니다.
+     * 기기가 무음·진동 모드이면 [IslandSoundPolicy] 가 조용히 넘어갑니다. 단, v1.6.8 부터는
+     * 블루투스 오디오 출력 기기(이어폰·스피커 등)가 연결돼 있으면 무음·진동 모드에서도 이어폰으로
+     * 울리고, 그때는 시스템 스트림 음소거에 막히지 않도록 `USAGE_MEDIA` 스트림으로 재생합니다.
+     * 그래도 추적 상태는 기록해 다음 전이가 맞는 방향(펼침/접힘)으로 판단되게 합니다.
      *
      * [silent] 가 true 면 소리 없이 추적 상태만 지금 상태로 맞춥니다(자동 숨김용).
      */
@@ -1653,12 +1655,16 @@ class IslandOverlayService : Service() {
         }
         val player = soundPlayer
         val ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL
+        val bluetoothConnected = player?.bluetoothAudioConnected() ?: false
         val event = expandSoundTracker.onStateChanged(
             open = open,
             enabled = IslandPrefs.settings.expandSound,
             ringerMode = ringerMode,
+            bluetoothConnected = bluetoothConnected,
         )
-        if (event != IslandSoundEvent.NONE) player?.play(event)
+        if (event != IslandSoundEvent.NONE) {
+            player?.play(event, mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected))
+        }
     }
 
     // ---------------------------------------------------------- 앱 서랍

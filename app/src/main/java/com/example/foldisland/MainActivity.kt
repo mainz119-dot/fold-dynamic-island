@@ -151,12 +151,17 @@ class MainActivity : ComponentActivity() {
                 val previewSoundTracker = remember { IslandExpandSoundTracker(initialOpen = false) }
                 LaunchedEffect(previewExpanded) {
                     val player = previewSoundPlayer
+                    val ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL
+                    val bluetoothConnected = player?.bluetoothAudioConnected() ?: false
                     val event = previewSoundTracker.onStateChanged(
                         open = previewExpanded,
                         enabled = IslandPrefs.settings.expandSound,
-                        ringerMode = player?.ringerMode() ?: AudioManager.RINGER_MODE_NORMAL,
+                        ringerMode = ringerMode,
+                        bluetoothConnected = bluetoothConnected,
                     )
-                    if (event != IslandSoundEvent.NONE) player?.play(event)
+                    if (event != IslandSoundEvent.NONE) {
+                        player?.play(event, mediaStream = IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected))
+                    }
                 }
                 var previewIndex by remember { mutableStateOf(0) }
                 var previewTimerRemaining by remember { mutableStateOf(142) }

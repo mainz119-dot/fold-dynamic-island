@@ -96,6 +96,9 @@
   여닫아 딱딱거리는 팝 노이즈가 없습니다. 앱 서랍·전자 앨범을 열고 닫을 때도 한 번 울리고(펼친 카드에서 서랍으로 넘어가는
   동안은 '펼침'이 이어지므로 울리지 않음), 무음·진동 모드에서는 기기 설정과 상관없이 조용합니다.
   `SoundPool` + `USAGE_ASSISTANCE_SONIFICATION` 으로 오디오 포커스를 잡지 않아 음악·영상을 멈추지 않습니다.
+  **v1.6.8** 부터는 무음·진동 모드라도 **블루투스 이어폰 등 블루투스 오디오 출력 기기**가 연결돼 있으면
+  `USAGE_MEDIA` 스트림으로 그 기기(이어폰)에 들립니다(스피커폰·유선 이어폰만 있을 때는 무음·진동 모드에서
+  여전히 조용).
   설정의 **`🔊 펴고 접을 때 효과음`**(기본 ON)으로 끌 수 있고, 설정 미리보기에서도 같은 소리를 들을 수 있습니다.
 - **펼침 카드 크기 조절 · 커버 화면 아이콘 잘림 수정 (v1.6.6)**: 알약을 눌러 크게 펼쳤을 때의 카드 크기를 설정의
   **`펼침 가로 크기 (Width)` · `펼침 세로 크기 (Height)`** 슬라이더(0.75×~1.35×, 기본 1.00× = v1.6.5 크기)로
@@ -359,6 +362,39 @@ Android Studio 에서는 `File → Open` 으로 이 폴더를 열면 됩니다.
 저장소에 `.github/workflows/*.yml` 을 직접 올릴 권한이 없는 경우를 대비해 같은 내용을
 `ci/build-apk.yml` 에도 두었습니다. 웹에서 `ci/build-apk.yml` 내용을 복사해
 `.github/workflows/build-apk.yml` 로 커밋하면 됩니다.
+
+## v1.6.8 변경
+
+### 1) 무음·진동 모드에서도 블루투스 이어폰으로 효과음
+- **요청**: 진동·무음 모드여도 블루투스 이어폰(오디오 기기)이 연결돼 있으면 '삐욕·삐곡' 효과음이 이어폰으로 들리도록 수정.
+- **판별 (`IslandSoundPolicy.kt`, `IslandSoundPlayer.kt`)**
+  - `IslandSoundPolicy.shouldPlay(enabled, ringerMode, bluetoothConnected = false)` · `decide(...)` ·
+    `IslandExpandSoundTracker.onStateChanged(...)` 에 `bluetoothConnected` 를 추가해
+    `enabled && (벨소리 모드 || 블루투스 오디오 연결)` 일 때 재생을 허용합니다.
+  - `IslandSoundPlayer.bluetoothAudioConnected()` 가 `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` 로
+    출력 기기를 읽어 **별도 블루투스 권한 없이** 판별합니다. `BLUETOOTH_A2DP` · `BLUETOOTH_SCO` ·
+    `HEARING_AID`(API 28+) · `BLE_HEADSET` · `BLE_SPEAKER`(API 31+) · `BLE_BROADCAST`(API 33+) 만 포함하고,
+    내장 스피커·수화부(스피커폰) · 유선 이어폰 · USB 오디오는 제외합니다(`IslandSoundPolicy.isBluetoothAudioDevice`).
+- **스트림 분리 (`IslandSoundPlayer.kt`)**
+  - `SoundPool` 을 두 벌로 나눴습니다 — ① `USAGE_ASSISTANCE_SONIFICATION`(시스템 스트림, 벨소리 모드 + 블루투스 없음)
+    ② `USAGE_MEDIA` + `CONTENT_TYPE_SONIFICATION`(미디어 스트림, 블루투스 연결 시 이어폰 라우팅 · 무음/진동 모드).
+  - 무음·진동 모드에서 시스템 스트림이 0으로 음소거돼도 미디어 스트림은 살아 있어 이어폰으로 소리가 납니다.
+    `SoundPool` 은 오디오 포커스를 요청하지 않아 재생 중인 음악·영상은 멈추지 않습니다.
+  - 선택 규칙은 `IslandSoundPolicy.usesMediaStream(ringerMode, bluetoothConnected)` — 블루투스 연결 시 항상
+    미디어 스트림, 벨소리 모드가 아니면 미디어 스트림, 그 외는 시스템 스트림입니다.
+- **호출부·문구**
+  - `IslandOverlayService.syncExpandSound()` · `MainActivity` 설정 미리보기가 블루투스 연결을 읽어 정책과 스트림에 전달합니다.
+  - 설정 스위치 부제(`ui/MainScreen.kt`): "무음·진동 모드에서는 조용히 넘어가며, 블루투스 이어폰(오디오 기기)이
+    연결돼 있으면 이어폰으로 들립니다".
+
+### 2) 검증
+- 단위 테스트 **390개 전체 통과** (`IslandSoundPolicyTest` 20개 — v1.6.7 13개 + 신규 7개: 무음/진동+블루투스 허용,
+  설정 OFF 차단, `decide` 전이, `usesMediaStream`, 기기 종류 판별(스피커폰·유선 제외), API 버전별 BLE 종류, 추적기 기록).
+- `lintDebug` 오류 0 (경고 17), `assembleDebug` 성공, `apksigner verify` 통과
+  (v1.6.7 과 같은 debug 키 SHA-256 `45887948f1b87275cc2c2d17a650c463138168d67878a663ea518e683951fd09`).
+- `versionCode = 45`, `versionName = "1.6.8"` → `downloads/fold-dynamic-island-v1.6.8.apk`
+  (10,082,844 bytes, SHA-256 `9e232826af32c40aaee5cf7497ebf9393f720d2a0f37941c18c1c85d0c2e895a`).
+- **실기기 확인은 아직 없습니다** — 블루투스 이어폰 연결 + 진동/무음 모드에서 펼침·접힘 소리가 이어폰으로 들리는지 확인해 주세요.
 
 ## v1.6.7 변경
 
